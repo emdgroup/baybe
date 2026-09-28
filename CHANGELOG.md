@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
   the attribute immutable. Serialization is unaffected
 
+### Changed
+- Transfer-learning convergence benchmarks now build the naive baseline from a
+  `TaskParameter` with `override_transfer_learning_mode="IDENTITY"` instead of dropping
+  the task parameter, keeping it alongside the default transfer-learning variant
+
 ### Fixed
 - Serialization of nested pure recommenders no longer silently drops
   subclass-specific settings when the enclosing field is annotated with an abstract
