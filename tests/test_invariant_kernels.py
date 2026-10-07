@@ -1,5 +1,6 @@
 """Tests for symmetry-invariant Gaussian process kernels."""
 
+import gpytorch
 import numpy as np
 import pandas as pd
 import pytest
@@ -15,13 +16,20 @@ from baybe.parameters import (
     CustomDiscreteParameter,
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
+    TaskParameter,
 )
 from baybe.searchspace import SearchSpace
 from baybe.surrogates import GaussianProcessSurrogate
+from baybe.surrogates.gaussian_process._override import iter_gpytorch_kernel_tree
 from baybe.surrogates.gaussian_process._symmetry import make_symmetric_kernel
+from baybe.surrogates.gaussian_process.components._gpytorch import (
+    DependencyGatedKernel,
+    PermutationInvariantKernel,
+)
 from baybe.surrogates.gaussian_process.core import _ModelContext
 from baybe.symmetries import DependencySymmetry, MirrorSymmetry, PermutationSymmetry
 from baybe.targets import NumericalTarget
+from baybe.utils.dataframe import create_fake_input
 
 _PARAMETERS = {
     p.name: p
@@ -39,6 +47,7 @@ _PARAMETERS = {
         NumericalDiscreteParameter("y", (0, 5, 10)),
         NumericalContinuousParameter("yc", (0, 10)),
         NumericalContinuousParameter("z", (0, 1)),
+        TaskParameter("task", ("A", "B")),
         CustomDiscreteParameter(
             "custom",
             pd.DataFrame(
@@ -97,8 +106,8 @@ def _randomize(kernel):
     return kernel
 
 
-def _make_inputs(searchspace, symmetries, transform, n_rows):
-    """Make random inputs and their symmetry-equivalent counterparts.
+def _make_candidates(searchspace, symmetries, n_rows):
+    """Make random candidates together with their symmetry-equivalent counterparts.
 
     The counterparts are created via data augmentation, which keeps the index of the
     original row, so that all rows sharing an index are equivalent.
@@ -114,6 +123,12 @@ def _make_inputs(searchspace, symmetries, transform, n_rows):
     )
     for symmetry in symmetries:
         df = symmetry.augment_measurements(df, searchspace)
+    return df
+
+
+def _make_inputs(searchspace, symmetries, transform, n_rows):
+    """Make normalized kernel inputs and the equivalence groups they belong to."""
+    df = _make_candidates(searchspace, symmetries, n_rows)
     comp = torch.tensor(searchspace.transform(df).to_numpy(), dtype=torch.float64)
     return df.index.to_numpy(), transform.transform(comp)
 
@@ -154,6 +169,39 @@ def test_tied_hyperparameters_keep_bounds():
     assert bounds["base_kernel.parametrizations.raw_lengthscale.original"][0] > 0
 
 
+def test_symmetric_kernel_structure():
+    """Symmetries wrap the resolved kernel, keeping overrides and sharing parameters."""
+    parameters = [
+        NumericalDiscreteParameter("o1", (0, 1, 2), override_kernel=RBFKernel()),
+        NumericalDiscreteParameter("o2", (0, 1, 2), override_kernel=RBFKernel()),
+        NumericalContinuousParameter("x", (0, 1)),
+        CategoricalParameter("s", ("on", "off")),
+        NumericalDiscreteParameter("y", (0, 1, 2)),
+    ]
+    symmetries = [
+        PermutationSymmetry([["o1", "o2"]]),
+        DependencySymmetry("s", SubSelectionCondition(["on"]), ["y"]),
+    ]
+    searchspace = SearchSpace.from_product(parameters)
+    context = _ModelContext(
+        searchspace, NumericalTarget("t").to_objective(), pd.DataFrame()
+    )
+    kernel = GaussianProcessSurrogate(symmetries=symmetries)._resolve_kernel(context)
+
+    assert isinstance(kernel, PermutationInvariantKernel)
+    assert isinstance(gated := kernel.base_kernel, DependencyGatedKernel)
+    assert gated.affected_columns == [
+        list(searchspace.get_comp_rep_parameter_indices("y"))
+    ]
+    n_columns = len(searchspace.comp_rep_columns)
+    o1, o2 = (
+        k
+        for k, _ in iter_gpytorch_kernel_tree(gated.base_kernel, n_columns)
+        if isinstance(k, gpytorch.kernels.RBFKernel)
+    )
+    assert o1.raw_lengthscale is o2.raw_lengthscale
+
+
 @pytest.mark.parametrize(
     ("causing", "condition", "error", "match"),
     [
@@ -181,3 +229,38 @@ def test_dependency_activity_must_be_identifiable(causing, condition, error, mat
     with pytest.raises(error, match=match):
         kernel, _, _ = _make_kernels(searchspace, [symmetry])
         kernel(x, x).to_dense()
+
+
+@pytest.mark.parametrize(
+    ("parameter_names", "symmetries"),
+    [
+        *(
+            c
+            for c in _CASES
+            if c.id in ("perm_lockstep_onehot", "mirror", "dependency")
+        ),
+        param(
+            ["o1", "o2", "m", "c", "y", "task", "z"],
+            [
+                PermutationSymmetry([["o1", "o2"]]),
+                _MIRROR,
+                DependencySymmetry("c", SubSelectionCondition(["on"]), ["y"]),
+            ],
+            id="combined_multitask",
+        ),
+    ],
+)
+def test_posterior_invariance(monkeypatch, parameter_names, symmetries):
+    """Posteriors of a Gaussian process with symmetries are invariant under them."""
+    # Invariance holds for any hyperparameters, so their optimization can be skipped
+    monkeypatch.setattr("botorch.fit.fit_gpytorch_mll", lambda mll: None)
+    searchspace = SearchSpace.from_product([_PARAMETERS[n] for n in parameter_names])
+    target = NumericalTarget("t")
+    measurements = create_fake_input(searchspace.parameters, [target], n_rows=6)
+    surrogate = GaussianProcessSurrogate(symmetries=symmetries)
+    surrogate.fit(searchspace, target.to_objective(), measurements)
+
+    candidates = _make_candidates(searchspace, symmetries, n_rows=3)
+    stats = surrogate.posterior_stats(candidates)
+    spread = stats.groupby(candidates.index.to_numpy()).agg(np.ptp)
+    assert (spread.to_numpy() < 1e-6).all()
