@@ -30,12 +30,16 @@ from baybe.surrogates.gaussian_process._rgpe import (
     RGPEModel,
     _sample_loocv_predictions,
 )
+from baybe.surrogates.gaussian_process.components._gpytorch import (
+    MirrorInvariantKernel,
+)
 from baybe.surrogates.gaussian_process.core import _ModelContext
 from baybe.surrogates.gaussian_process.presets.edbo import EDBOKernelFactory
 from baybe.surrogates.gaussian_process.presets.hvarfner import (
     HvarfnerLikelihoodFactory,
     HvarfnerMeanFactory,
 )
+from baybe.symmetries import MirrorSymmetry
 from baybe.targets import NumericalTarget
 from baybe.utils.dataframe import to_tensor
 
@@ -495,10 +499,13 @@ def test_members_match_naive_gps(make_surrogate):
 
 @pytest.mark.usefixtures("no_fit")
 def test_members_get_copied_components():
-    """Each member gets its own copy of the components."""
+    """Each member gets its own copy of the components, including symmetric kernels."""
     mean, likelihood = ConstantMean(), GaussianLikelihood()
     model = _fit(
-        _MEASUREMENTS, mean_or_factory=mean, likelihood_or_factory=likelihood
+        _MEASUREMENTS,
+        mean_or_factory=mean,
+        likelihood_or_factory=likelihood,
+        symmetries=[MirrorSymmetry("x", mirror_point=2.5)],
     ).to_botorch()
 
     for name in ("input_transform", "mean_module", "covar_module", "likelihood"):
@@ -506,6 +513,9 @@ def test_members_get_copied_components():
         assert len({id(m) for m in modules}) == len(modules)
     assert all(m.mean_module is not mean for m in model._members)
     assert all(m.likelihood is not likelihood for m in model._members)
+    assert all(
+        isinstance(m.covar_module, MirrorInvariantKernel) for m in model._members
+    )
 
 
 @pytest.mark.usefixtures("no_fit")
