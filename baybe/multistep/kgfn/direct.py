@@ -73,8 +73,33 @@ class TerminalSearchProfile(SerialMixin):
     num_network_samples: int = field(default=64, validator=[_INTEGER_VALIDATOR, gt(0)])
     """The number of complete network-path samples per terminal evaluation."""
 
+    reference_num_samples: int = field(
+        default=512, validator=[_INTEGER_VALIDATOR, gt(0)]
+    )
+    """The number of network paths estimating ``x*_n`` and ``ν*_n``."""
+
+    reference_num_restarts: int = field(
+        default=20, validator=[_INTEGER_VALIDATOR, gt(0)]
+    )
+    """The number of restarts maximizing ``x*_n`` and ``ν*_n``."""
+
+    reference_raw_samples: int = field(
+        default=1024, validator=[_INTEGER_VALIDATOR, gt(0)]
+    )
+    """The number of raw starts for the ``x*_n``/``ν*_n`` optimizers."""
+
     num_ts: int = field(default=10, validator=[_INTEGER_VALIDATOR, gt(0)])
     """The number of Thompson-sampling maximizers included in the search set."""
+
+    ts_num_restarts_per_dim: int = field(
+        default=10, validator=[_INTEGER_VALIDATOR, gt(0)]
+    )
+    """The Thompson-sampling restarts per search-space dimension."""
+
+    ts_raw_samples_per_dim: int = field(
+        default=100, validator=[_INTEGER_VALIDATOR, gt(0)]
+    )
+    """The Thompson-sampling raw starts per search-space dimension."""
 
     num_local: int = field(default=10, validator=[_INTEGER_VALIDATOR, gt(0)])
     """The number of local points drawn around the current best design."""
@@ -103,6 +128,11 @@ class TerminalSearchProfile(SerialMixin):
         if self.raw_samples < self.num_restarts:
             raise ValueError(
                 "raw_samples must be greater than or equal to num_restarts."
+            )
+        if self.reference_raw_samples < self.reference_num_restarts:
+            raise ValueError(
+                "reference_raw_samples must be greater than or equal to "
+                "reference_num_restarts."
             )
 
 

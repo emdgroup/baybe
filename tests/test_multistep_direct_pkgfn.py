@@ -56,6 +56,11 @@ def test_terminal_search_profile_defaults_and_immutability():
     assert profile.raw_samples == 64
     assert profile.num_restarts == 10
     assert profile.tolerance == 1e-9
+    assert profile.reference_num_samples == 512
+    assert profile.reference_num_restarts == 20
+    assert profile.reference_raw_samples == 1024
+    assert profile.ts_num_restarts_per_dim == 10
+    assert profile.ts_raw_samples_per_dim == 100
     with pytest.raises(AttributeError):
         profile.optimizer_seed
     with pytest.raises(AttributeError):
@@ -66,6 +71,24 @@ def test_terminal_search_profile_rejects_fewer_raw_samples_than_restarts():
     """A profile cannot seed more restarts than it draws raw samples."""
     with pytest.raises(ValueError, match="raw_samples"):
         TerminalSearchProfile(raw_samples=1, num_restarts=2)
+
+
+def test_terminal_search_profile_rejects_short_reference_budget():
+    """The reference optimizer needs at least one raw sample per restart."""
+    with pytest.raises(ValueError, match="reference_raw_samples"):
+        TerminalSearchProfile(reference_num_restarts=20, reference_raw_samples=19)
+
+
+def test_terminal_search_profile_roundtrips_the_reference_budgets():
+    """Every new budget survives serialization unchanged."""
+    profile = TerminalSearchProfile(
+        reference_num_samples=64,
+        reference_num_restarts=4,
+        reference_raw_samples=8,
+        ts_num_restarts_per_dim=3,
+        ts_raw_samples_per_dim=7,
+    )
+    assert TerminalSearchProfile.from_dict(profile.to_dict()) == profile
 
 
 def test_terminal_search_profile_ignores_removed_fields():

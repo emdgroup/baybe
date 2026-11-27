@@ -91,13 +91,14 @@ def _terminal_mean_max(
     seed = _derive_seed(profile.sampling_seed, part)
     return _maximize_value(
         model,
-        profile,
         value=lambda points: _terminal_means_from_model(
             model,
             points.unsqueeze(-2),
-            num_network_samples=profile.num_network_samples,
+            num_network_samples=profile.reference_num_samples,
             sampling_seed=seed,
         ),
+        num_restarts=profile.reference_num_restarts,
+        raw_samples=profile.reference_raw_samples,
         seed=seed,
         part=part,
     )
@@ -105,9 +106,10 @@ def _terminal_mean_max(
 
 def _maximize_value(
     model: MultiStepModel,
-    profile: TerminalSearchProfile,
     *,
     value: Callable[[Tensor], Tensor],
+    num_restarts: int,
+    raw_samples: int,
     seed: int,
     part: str,
 ) -> tuple[Tensor, Tensor]:
@@ -123,8 +125,8 @@ def _maximize_value(
         model,
         make_comp_rep_acquisition(model, value),
         sampling_seed=_derive_seed(seed, "optimizer"),
-        num_restarts=profile.num_restarts,
-        raw_samples=profile.raw_samples,
+        num_restarts=num_restarts,
+        raw_samples=raw_samples,
     )
     if point.ndim != 2 or point.shape[0] != 1:
         raise IncompatibilityError(
@@ -150,6 +152,9 @@ def _ts_maximizers(
     """
     import torch
 
+    dimension = len(model.dag._configuration_space.comp_rep_columns)
+    num_restarts = max(1, profile.ts_num_restarts_per_dim * dimension)
+    raw_samples = max(1, profile.ts_raw_samples_per_dim * dimension)
     points = []
     for index in range(profile.num_ts):
         part = f"ts:{index}"
@@ -162,8 +167,9 @@ def _ts_maximizers(
 
         _, point = _maximize_value(
             model,
-            profile,
             value=value,
+            num_restarts=num_restarts,
+            raw_samples=raw_samples,
             seed=seed,
             part=part,
         )

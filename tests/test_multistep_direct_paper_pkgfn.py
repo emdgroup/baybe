@@ -48,6 +48,11 @@ def _profile(**overrides):
         "raw_samples": 4,
         "num_restarts": 2,
         "tolerance": 1e-6,
+        "reference_num_samples": 3,
+        "reference_num_restarts": 2,
+        "reference_raw_samples": 4,
+        "ts_num_restarts_per_dim": 1,
+        "ts_raw_samples_per_dim": 2,
     }
     values.update(overrides)
     return TerminalSearchProfile(**values)
@@ -277,6 +282,7 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
     profile = _profile(num_network_samples=7, num_ts=3)
     path_seeds = []
     mean_samples = []
+    budgets = []
 
     def fake_terminal_path(points, *, sampling_seed):
         path_seeds.append(sampling_seed)
@@ -286,22 +292,39 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
         mean_samples.append(num_network_samples)
         return torch.zeros(points.shape[:-1], dtype=points.dtype)
 
+    def fake_optimizer(model, acquisition, *, sampling_seed, num_restarts, raw_samples):
+        budgets.append((num_restarts, raw_samples))
+        return torch.tensor([[0.5]], dtype=torch.double)
+
     monkeypatch.setattr(model, "draw_terminal_path", fake_terminal_path, raising=False)
     monkeypatch.setattr(references, "_terminal_means_from_model", fake_terminal_means)
     monkeypatch.setattr(
         "baybe.multistep._configuration_acquisition.optimize_configuration_comp_rep",
-        lambda *args, **kwargs: torch.tensor([[0.5]], dtype=torch.double),
+        fake_optimizer,
     )
 
     points = references._ts_maximizers(model, profile)
 
+    dimension = len(model.dag._configuration_space.comp_rep_columns)
     assert points.shape == (profile.num_ts, 1, 1)
     assert len(path_seeds) == profile.num_ts
     assert len(set(path_seeds)) == profile.num_ts
     assert mean_samples == []
+    assert (
+        budgets
+        == [
+            (
+                profile.ts_num_restarts_per_dim * dimension,
+                profile.ts_raw_samples_per_dim * dimension,
+            )
+        ]
+        * profile.num_ts
+    )
 
+    budgets.clear()
     references._terminal_mean_max(model, profile, part="baseline")
-    assert mean_samples == [profile.num_network_samples]
+    assert mean_samples == [profile.reference_num_samples]
+    assert budgets == [(profile.reference_num_restarts, profile.reference_raw_samples)]
 
 
 def _ackley(value):
