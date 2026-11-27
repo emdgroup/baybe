@@ -82,6 +82,8 @@ from .data import (
 from .node import MultiStepNode
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import torch
     from botorch.models.model import Model
     from botorch.models.model import Model as _ModelBase
@@ -2271,6 +2273,46 @@ class _MultiStepModelBase(_ModelBase):
             sampling_seed=sampling_seed,
         )[0]
 
+    def draw_terminal_path(
+        self,
+        X: Tensor,
+        *,
+        sampling_seed: int | None = None,
+    ) -> Tensor:
+        """Evaluate one coherent posterior path at the DAG's terminal objective.
+
+        Unlike :meth:`draw_network_samples`, the drawn path is a deterministic
+        function of the candidate configuration: the same point always receives
+        the same value, independent of its position in the batch. This is the
+        function Thompson-sampling maximizers optimize.
+
+        Args:
+            X: Global candidate configurations in computational representation.
+            sampling_seed: Optional seed overriding the model's default seed.
+
+        Returns:
+            Terminal utility values with shape ``(*batch..., q)``.
+
+        Raises:
+            ValueError: If ``sampling_seed`` is invalid.
+            ModelNotTrainedError: If the DAG is not fully fitted.
+            IncompatibilityError: If the input width is incompatible.
+        """
+        from .kgfn.gain import compute_terminal_means_from_network_samples
+
+        self._validate_posterior_arguments(X, None, False, {})
+        seed = self.sampling_seed if sampling_seed is None else sampling_seed
+        _validate_sampling_seed(seed)
+        snapshot = _make_path_snapshot(
+            self,
+            seed_for=lambda node_name, output_index: _derive_seed(
+                seed, node_name, f"path:{output_index}"
+            ),
+        )
+        samples = snapshot.draw_network_samples(X, 1, sampling_seed=0)
+        values = compute_terminal_means_from_network_samples(self.dag, samples)
+        return values.reshape(*X.shape[:-2], X.shape[-2])
+
     def draw_network_outcomes(
         self,
         X: Tensor,
@@ -3253,6 +3295,140 @@ def _sample_node_posterior(model: Model, inputs: Tensor, sampling_seed: int) -> 
     return samples
 
 
+def _draw_node_path(
+    component: Model,
+    *,
+    seed: int,
+    prior_sampler: Callable[..., Any] | None = None,
+) -> Any:
+    """Draw one deterministic posterior path for a single node output.
+
+    Args:
+        component: The fitted single-output model of one node output.
+        seed: The local seed owning this path's random features.
+        prior_sampler: Optional ``draw_kernel_feature_paths``-compatible callable
+            selecting the pathwise prior.
+
+    Returns:
+        A callable path with a fixed random realization.
+    """
+    import torch
+    from botorch.sampling.pathwise.posterior_samplers import draw_matheron_paths
+    from botorch.sampling.pathwise.prior_samplers import draw_kernel_feature_paths
+
+    sampler = draw_kernel_feature_paths if prior_sampler is None else prior_sampler
+    device = next(component.parameters()).device
+    devices = (
+        [device.index if device.index is not None else torch.cuda.current_device()]
+        if device.type == "cuda"
+        else []
+    )
+    targets = getattr(component, "train_targets", None)
+    with torch.random.fork_rng(devices=devices):
+        torch.manual_seed(seed)
+        if targets is not None and targets.numel() == 0:
+            return sampler(component, sample_shape=torch.Size([1]))
+        return draw_matheron_paths(
+            component,
+            sample_shape=torch.Size([1]),
+            prior_sampler=sampler,
+        )
+
+
+def _make_path_node_model(
+    paths: tuple[Any, ...],
+    output_names: tuple[str, ...],
+    node_name: str,
+) -> Model:
+    """Wrap fixed output paths as one deterministic node model."""
+    import torch
+    from botorch.models.deterministic import GenericDeterministicModel
+
+    def evaluate(inputs: Tensor) -> Tensor:
+        output_values = []
+        for output_name, path in zip(output_names, paths, strict=True):
+            path_values = path(inputs)
+            expected_shape = inputs.shape[:-1]
+            if tuple(path_values.shape) != expected_shape:
+                raise IncompatibilityError(
+                    f"Posterior path for node '{node_name}', output "
+                    f"'{output_name}' returned shape {tuple(path_values.shape)}, "
+                    f"expected {expected_shape}."
+                )
+            if not torch.isfinite(path_values).all():
+                raise IncompatibilityError(
+                    f"Posterior path for node '{node_name}', output "
+                    f"'{output_name}' returned nonfinite values."
+                )
+            output_values.append(path_values.unsqueeze(-1))
+        return torch.cat(output_values, dim=-1)
+
+    return GenericDeterministicModel(evaluate, num_outputs=len(paths))
+
+
+def _make_path_snapshot(
+    model: MultiStepModel,
+    *,
+    seed_for: Callable[[str, int], int],
+    prior_sampler: Callable[..., Any] | None = None,
+) -> MultiStepModel:
+    """Return a snapshot whose node models evaluate fixed posterior paths.
+
+    Args:
+        model: The fitted network model.
+        seed_for: Maps ``(node_name, output_index)`` to the path's local seed.
+        prior_sampler: Optional ``draw_kernel_feature_paths``-compatible callable
+            selecting the pathwise prior.
+
+    Returns:
+        A model snapshot that propagates the drawn paths deterministically.
+
+    Raises:
+        IncompatibilityError: If a node model's output count does not match its
+            declared outputs.
+    """
+    from botorch.models.model_list_gp_regression import ModelListGP
+
+    snapshot = _snapshot_model(model)
+    for node_name in model.dag.topological_order:
+        node_model = model.get_node_model(node_name)
+        components = (
+            tuple(node_model.models)
+            if isinstance(node_model, ModelListGP)
+            else (node_model,)
+        )
+        output_names = model.dag.node_by_name[node_name].output_names
+        if len(components) != len(output_names):
+            raise IncompatibilityError(
+                f"The node model of '{node_name}' exposes {len(components)} "
+                f"outputs, but the node declares {output_names}."
+            )
+        paths = tuple(
+            _draw_node_path(
+                component,
+                seed=seed_for(node_name, output_index),
+                prior_sampler=prior_sampler,
+            )
+            for output_index, component in enumerate(components)
+        )
+        snapshot._node_models[node_name] = _make_path_node_model(
+            paths, output_names, node_name
+        )
+    return snapshot
+
+
+def _validate_sampling_seed(sampling_seed: int) -> None:
+    """Reject seeds that cannot drive the deterministic local draws."""
+    if (
+        not isinstance(sampling_seed, int)
+        or isinstance(sampling_seed, bool)
+        or sampling_seed < 0
+    ):
+        raise ValueError(
+            f"'sampling_seed' must be a nonnegative integer, got {sampling_seed!r}."
+        )
+
+
 def _draw_network_paths(
     model: MultiStepModel,
     X: Tensor,
@@ -3284,14 +3460,7 @@ def _draw_network_paths(
 
     if not isinstance(n_paths, int) or isinstance(n_paths, bool) or n_paths < 1:
         raise ValueError(f"'n_paths' must be a positive integer, got {n_paths!r}.")
-    if (
-        not isinstance(sampling_seed, int)
-        or isinstance(sampling_seed, bool)
-        or sampling_seed < 0
-    ):
-        raise ValueError(
-            f"'sampling_seed' must be a nonnegative integer, got {sampling_seed!r}."
-        )
+    _validate_sampling_seed(sampling_seed)
     posterior = _make_network_posterior(model, X)
     return posterior.draw_outcomes(
         torch.Size([n_paths]),

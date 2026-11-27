@@ -25,6 +25,8 @@ from baybe.parameters.numerical import (
 from .gain import _terminal_means_from_model
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from torch import Tensor
 
     from .._configuration_space import _ConfigurationSpace
@@ -90,8 +92,13 @@ def _terminal_mean_max(
     return _maximize_value(
         model,
         profile,
-        num_network_samples=profile.num_network_samples,
-        sampling_seed=seed,
+        value=lambda points: _terminal_means_from_model(
+            model,
+            points.unsqueeze(-2),
+            num_network_samples=profile.num_network_samples,
+            sampling_seed=seed,
+        ),
+        seed=seed,
         part=part,
     )
 
@@ -100,8 +107,8 @@ def _maximize_value(
     model: MultiStepModel,
     profile: TerminalSearchProfile,
     *,
-    num_network_samples: int,
-    sampling_seed: int,
+    value: Callable[[Tensor], Tensor],
+    seed: int,
     part: str,
 ) -> tuple[Tensor, Tensor]:
     """Globally maximize one terminal value function over the DAG layout."""
@@ -112,18 +119,10 @@ def _maximize_value(
         optimize_configuration_comp_rep,
     )
 
-    def value(points: Tensor) -> Tensor:
-        return _terminal_means_from_model(
-            model,
-            points.unsqueeze(-2),
-            num_network_samples=num_network_samples,
-            sampling_seed=sampling_seed,
-        )
-
     point = optimize_configuration_comp_rep(
         model,
         make_comp_rep_acquisition(model, value),
-        sampling_seed=_derive_seed(sampling_seed, "optimizer"),
+        sampling_seed=_derive_seed(seed, "optimizer"),
         num_restarts=profile.num_restarts,
         raw_samples=profile.raw_samples,
     )
@@ -146,19 +145,26 @@ def _ts_maximizers(
 ) -> Tensor:
     """Return ``(num_ts, 1, d)`` Thompson-sampling maximizers.
 
-    Each maximizer optimizes one fresh network realization (one path), not the
-    ``num_network_samples`` posterior mean.
+    Each maximizer optimizes one fresh, coherent posterior path: a deterministic
+    function of the candidate configuration, not a per-candidate marginal sample.
     """
     import torch
 
     points = []
     for index in range(profile.num_ts):
         part = f"ts:{index}"
+        seed = _derive_seed(profile.sampling_seed, part)
+
+        def value(candidates: Tensor, *, seed: int = seed) -> Tensor:
+            return model.draw_terminal_path(
+                candidates.unsqueeze(-2), sampling_seed=seed
+            ).squeeze(-1)
+
         _, point = _maximize_value(
             model,
             profile,
-            num_network_samples=1,
-            sampling_seed=_derive_seed(profile.sampling_seed, part),
+            value=value,
+            seed=seed,
             part=part,
         )
         points.append(point)

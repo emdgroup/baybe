@@ -661,10 +661,7 @@ def _make_network_thompson_draw(
 ) -> Any:
     """Create one persistent, coherent Matheron path through every DAG node."""
     import torch
-    from botorch.models.deterministic import GenericDeterministicModel
-    from botorch.models.model_list_gp_regression import ModelListGP
     from botorch.sampling.pathwise.features import KernelFeatureMap, gen_kernel_features
-    from botorch.sampling.pathwise.posterior_samplers import draw_matheron_paths
     from botorch.sampling.pathwise.prior_samplers import draw_kernel_feature_paths
     from botorch.sampling.pathwise.utils import (
         ChainedTransform,
@@ -672,7 +669,7 @@ def _make_network_thompson_draw(
         TensorTransform,
     )
 
-    from ..model import _snapshot_model
+    from ..model import _make_path_snapshot
 
     class RandomPhaseTransform(TensorTransform):
         """Map arbitrary Fourier features to unbiased random-phase RFFs."""
@@ -717,102 +714,25 @@ def _make_network_thompson_draw(
             output_transform=replace_sine_cosine(paired.output_transform),
         )
 
-    path_by_node: dict[str, tuple[Any, ...]] = {}
-    for node_name in model.dag.topological_order:
-        node_model = model.get_node_model(node_name)
-        components = (
-            tuple(node_model.models)
-            if isinstance(node_model, ModelListGP)
-            else (node_model,)
-        )
-        paths = []
-        for output_index, component in enumerate(components):
-            seed = _derive_acquisition_seed(
-                acquisition,
-                call_seed,
-                f"thompson-path-{output_index}",
-                node_name=node_name,
-            )
-            device = next(component.parameters()).device
-            devices = (
-                [
-                    device.index
-                    if device.index is not None
-                    else torch.cuda.current_device()
-                ]
-                if device.type == "cuda"
-                else []
-            )
-            with torch.random.fork_rng(devices=devices):
-                torch.manual_seed(seed)
-                prior_sampler = partial(
-                    draw_kernel_feature_paths,
-                    num_features=acquisition.n_path_features,
-                    map_generator=make_feature_map,
-                )
-                path = (
-                    draw_kernel_feature_paths(
-                        component,
-                        sample_shape=torch.Size([1]),
-                        num_features=acquisition.n_path_features,
-                        map_generator=make_feature_map,
-                    )
-                    if component.train_targets.numel() == 0
-                    else draw_matheron_paths(
-                        component,
-                        sample_shape=torch.Size([1]),
-                        prior_sampler=prior_sampler,
-                    )
-                )
-            paths.append(path)
-        path_by_node[node_name] = tuple(paths)
-
-    dag = model.dag
-    snapshot = _snapshot_model(model)
-    for node_name, paths in path_by_node.items():
-        output_names = dag.node_by_name[node_name].output_names
-        if len(paths) != len(output_names):
-            raise IncompatibilityError(
-                f"Thompson paths for node '{node_name}' do not match its declared "
-                f"outputs {output_names}."
-            )
-
-        def make_node_function(
-            paths: tuple[Any, ...], output_names: tuple[str, ...], node_name: str
-        ) -> Any:
-            """Wrap the fixed output paths as one deterministic node model."""
-
-            def evaluate(inputs: Tensor) -> Tensor:
-                output_values = []
-                for output_name, path in zip(output_names, paths, strict=True):
-                    path_values = path(inputs)
-                    expected_shape = inputs.shape[:-1]
-                    if tuple(path_values.shape) != expected_shape:
-                        raise IncompatibilityError(
-                            f"Thompson path for node '{node_name}', output "
-                            f"'{output_name}' returned shape "
-                            f"{tuple(path_values.shape)}, "
-                            f"expected {expected_shape}."
-                        )
-                    if not torch.isfinite(path_values).all():
-                        raise IncompatibilityError(
-                            f"Thompson path for node '{node_name}', output "
-                            f"'{output_name}' returned nonfinite values."
-                        )
-                    output_values.append(path_values.unsqueeze(-1))
-                return torch.cat(output_values, dim=-1)
-
-            return evaluate
-
-        snapshot._node_models[node_name] = GenericDeterministicModel(
-            make_node_function(paths, output_names, node_name),
-            num_outputs=len(paths),
-        )
+    snapshot = _make_path_snapshot(
+        model,
+        seed_for=lambda node_name, output_index: _derive_acquisition_seed(
+            acquisition,
+            call_seed,
+            f"thompson-path-{output_index}",
+            node_name=node_name,
+        ),
+        prior_sampler=partial(
+            draw_kernel_feature_paths,
+            num_features=acquisition.n_path_features,
+            map_generator=make_feature_map,
+        ),
+    )
 
     def draw(inputs: Tensor) -> Tensor:
         """Evaluate the fixed paths through the snapshot's existing DAG sampler."""
         raw_samples = snapshot.draw_network_samples(inputs, 1, sampling_seed=0)
-        return _transform_final_samples(dag, raw_samples)[0]
+        return _transform_final_samples(model.dag, raw_samples)[0]
 
     return draw
 

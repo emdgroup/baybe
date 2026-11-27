@@ -271,16 +271,22 @@ def test_local_points_match_the_transcribed_RaLo_formula():
     )
 
 
-def test_ts_maximizers_use_one_realization_each(monkeypatch):
-    """Each TS maximizer evaluates a one-path acquisition, not the 64-path mean."""
+def test_ts_maximizers_use_one_path_each(monkeypatch):
+    """Each TS maximizer optimizes one drawn path; the baseline uses MC means."""
     model = _model(NumericalContinuousParameter("x", (0.0, 1.0)))
     profile = _profile(num_network_samples=7, num_ts=3)
-    recorded = []
+    path_seeds = []
+    mean_samples = []
 
-    def fake_terminal_means(model, points, *, num_network_samples, sampling_seed):
-        recorded.append(num_network_samples)
+    def fake_terminal_path(points, *, sampling_seed):
+        path_seeds.append(sampling_seed)
         return torch.zeros(points.shape[:-1], dtype=points.dtype)
 
+    def fake_terminal_means(model, points, *, num_network_samples, sampling_seed):
+        mean_samples.append(num_network_samples)
+        return torch.zeros(points.shape[:-1], dtype=points.dtype)
+
+    monkeypatch.setattr(model, "draw_terminal_path", fake_terminal_path, raising=False)
     monkeypatch.setattr(references, "_terminal_means_from_model", fake_terminal_means)
     monkeypatch.setattr(
         "baybe.multistep._configuration_acquisition.optimize_configuration_comp_rep",
@@ -290,11 +296,12 @@ def test_ts_maximizers_use_one_realization_each(monkeypatch):
     points = references._ts_maximizers(model, profile)
 
     assert points.shape == (profile.num_ts, 1, 1)
-    assert recorded == [1] * profile.num_ts
+    assert len(path_seeds) == profile.num_ts
+    assert len(set(path_seeds)) == profile.num_ts
+    assert mean_samples == []
 
-    recorded.clear()
     references._terminal_mean_max(model, profile, part="baseline")
-    assert recorded == [profile.num_network_samples]
+    assert mean_samples == [profile.num_network_samples]
 
 
 def _ackley(value):
