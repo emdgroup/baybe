@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from botorch.acquisition.acquisition import (
         AcquisitionFunction as BoAcquisitionFunction,
     )
+    from torch import Tensor
 
     from baybe.multistep.model import MultiStepModel
 
@@ -286,35 +288,43 @@ def make_configuration_acquisition(
     )
 
 
-def optimize_configuration(
+def make_comp_rep_acquisition(
     model: MultiStepModel,
-    acquisition: BoAcquisitionFunction,
-    *,
-    sampling_seed: int,
-    num_restarts: int,
-    raw_samples: int,
-) -> pd.DataFrame:
-    """Optimize one EI candidate over a factorized numeric DAG parameter space.
+    value: Callable[[Tensor], Tensor],
+) -> BoAcquisitionFunction:
+    """Wrap a comp-rep value function as a q=1 BoTorch acquisition.
 
     Args:
         model: The fitted multi-step network model.
-        acquisition: The standard BoTorch qEI/qLogEI object.
-        sampling_seed: The optimizer seed, independent from the MC sample seed.
-        num_restarts: Positive number of continuous optimizer restarts.
-        raw_samples: Number of raw initial candidates, at least ``num_restarts``.
+        value: Maps ``(batch, d)`` comp-rep rows to ``(batch,)`` values.
 
     Returns:
-        One experimental-representation row in DAG parameter declaration order.
-
-    Raises:
-        IncompatibilityError: If the optimizer returns invalid candidate values.
-        IncompatibleAcquisitionFunctionError: If a required optimization API is
-            unsupported.
-        TypeError: If one of the seed/count arguments is not a genuine integer.
-        ValueError: If seed/count relationships are invalid.
+        A BoTorch acquisition evaluating ``value`` on each candidate.
     """
-    import torch
+    from botorch.acquisition.acquisition import (
+        AcquisitionFunction as BoAcquisitionFunction,
+    )
+    from botorch.utils.transforms import t_batch_mode_transform
 
+    class _CompRepAcquisition(BoAcquisitionFunction):
+        @t_batch_mode_transform(expected_q=1)
+        def forward(self, X: Tensor) -> Tensor:
+            result = value(X[..., 0, :])
+            if result.shape != X.shape[:-2]:
+                raise IncompatibilityError(
+                    "A comp-rep value function must return one value per "
+                    f"candidate, got shape {tuple(result.shape)} for "
+                    f"{tuple(X.shape[:-2])} candidates."
+                )
+            return result
+
+    return _CompRepAcquisition(model=model)
+
+
+def _validate_optimizer_arguments(
+    *, sampling_seed: int, num_restarts: int, raw_samples: int
+) -> None:
+    """Validate the shared seed and optimization budget arguments."""
     for name, value, minimum in (
         ("sampling_seed", sampling_seed, 0),
         ("num_restarts", num_restarts, 1),
@@ -327,13 +337,51 @@ def optimize_configuration(
     if raw_samples < num_restarts:
         raise ValueError("raw_samples must be at least num_restarts.")
 
+
+def optimize_configuration_comp_rep(
+    model: MultiStepModel,
+    acquisition: BoAcquisitionFunction,
+    *,
+    sampling_seed: int,
+    num_restarts: int,
+    raw_samples: int,
+) -> Tensor:
+    """Optimize one candidate over a factorized numeric DAG parameter space.
+
+    Args:
+        model: The fitted multi-step network model.
+        acquisition: The wrapped comp-rep acquisition.
+        sampling_seed: The optimizer seed, independent from the MC sample seed.
+        num_restarts: Positive number of continuous optimizer restarts.
+        raw_samples: Number of raw initial candidates, at least ``num_restarts``.
+
+    Returns:
+        One comp-rep row with shape ``(1, d)``.
+
+    Raises:
+        IncompatibilityError: If the optimizer returns invalid candidate values.
+        IncompatibleAcquisitionFunctionError: If a required optimization API is
+            unsupported.
+        TypeError: If one of the seed/count arguments is not a genuine integer.
+        ValueError: If seed/count relationships are invalid.
+    """
+    import torch
+
+    _validate_optimizer_arguments(
+        sampling_seed=sampling_seed,
+        num_restarts=num_restarts,
+        raw_samples=raw_samples,
+    )
+
     configuration_space = model.dag._configuration_space
     has_discrete = bool(configuration_space.discrete_dims)
-    if not configuration_space.parameter_names:
-        return pd.DataFrame([{}], columns=configuration_space.parameter_names)
+    reference = next(model.parameters())
+    if not configuration_space.comp_rep_columns:
+        return torch.empty(
+            (1, 0), dtype=reference.dtype, device=reference.device
+        )
     _validate_optimizer_api(has_discrete_parameters=has_discrete)
 
-    reference = next(model.parameters())
     bounds = torch.as_tensor(
         configuration_space.bounds.to_numpy(copy=True),
         dtype=reference.dtype,
@@ -407,14 +455,61 @@ def optimize_configuration(
             "Configuration optimization returned an invalid candidate shape or "
             "nonfinite values."
         )
-    values = candidate.reshape(-1).detach().cpu().tolist()
+    point = candidate.reshape(1, -1).detach()
     if any(
         value < bounds[0, index].item() or value > bounds[1, index].item()
-        for index, value in enumerate(values)
+        for index, value in enumerate(point.reshape(-1).cpu().tolist())
     ):
         raise IncompatibilityError(
             "Configuration optimization returned a candidate outside the bounds."
         )
+    return point
+
+
+def optimize_configuration(
+    model: MultiStepModel,
+    acquisition: BoAcquisitionFunction,
+    *,
+    sampling_seed: int,
+    num_restarts: int,
+    raw_samples: int,
+) -> pd.DataFrame:
+    """Optimize one EI candidate over a factorized numeric DAG parameter space.
+
+    Args:
+        model: The fitted multi-step network model.
+        acquisition: The standard BoTorch qEI/qLogEI object.
+        sampling_seed: The optimizer seed, independent from the MC sample seed.
+        num_restarts: Positive number of continuous optimizer restarts.
+        raw_samples: Number of raw initial candidates, at least ``num_restarts``.
+
+    Returns:
+        One experimental-representation row in DAG parameter declaration order.
+
+    Raises:
+        IncompatibilityError: If the optimizer returns invalid candidate values.
+        IncompatibleAcquisitionFunctionError: If a required optimization API is
+            unsupported.
+        TypeError: If one of the seed/count arguments is not a genuine integer.
+        ValueError: If seed/count relationships are invalid.
+    """
+    _validate_optimizer_arguments(
+        sampling_seed=sampling_seed,
+        num_restarts=num_restarts,
+        raw_samples=raw_samples,
+    )
+
+    configuration_space = model.dag._configuration_space
+    if not configuration_space.parameter_names:
+        return pd.DataFrame([{}], columns=configuration_space.parameter_names)
+    point = optimize_configuration_comp_rep(
+        model,
+        acquisition,
+        sampling_seed=sampling_seed,
+        num_restarts=num_restarts,
+        raw_samples=raw_samples,
+    )
+    values = point.reshape(-1).cpu().tolist()
     configuration = dict(zip(configuration_space.comp_rep_columns, values, strict=True))
     configuration = {
         name: configuration[name] for name in configuration_space.parameter_names
@@ -424,7 +519,9 @@ def optimize_configuration(
 
 
 __all__ = [
+    "make_comp_rep_acquisition",
     "make_configuration_acquisition",
     "optimize_configuration",
+    "optimize_configuration_comp_rep",
     "validate_configuration_optimization_api",
 ]

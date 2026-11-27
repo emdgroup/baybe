@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 
 from baybe.exceptions import IncompatibilityError
+from baybe.multistep import MultiStepNode
 from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.enum import CategoricalEncoding
 from baybe.parameters.numerical import (
@@ -217,6 +218,20 @@ def test_layout_adapter_has_no_factory_allowlist() -> None:
         "_is_layout_compatible_kernel_component",
     ):
         assert not hasattr(adapter, name)
+
+
+@pytest.mark.parametrize("n_observations", [1, 2], ids=["prior", "fit"])
+def test_layout_fit_rejects_zero_feature_context(n_observations) -> None:
+    """A node without own or historical features fails with an explicit error."""
+    from baybe.multistep._configuration_space import _ConfigurationSpace
+    from baybe.multistep.model import _make_local_surrogate
+
+    layout = _ConfigurationSpace.from_parameters(())
+    node = MultiStepNode(name="root", output="y")
+    frame = pd.DataFrame({"y": [0.0, 1.0][:n_observations]})
+
+    with pytest.raises(IncompatibilityError, match="at least one computational input"):
+        _make_local_surrogate(node, layout, NumericalTarget("y"), frame, "y")
 
 
 def test_layout_fit_rejects_non_gp_surrogate() -> None:

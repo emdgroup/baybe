@@ -66,6 +66,7 @@ from ._layout_fit import (
     _fit_layout_surrogate,
     _FitInputContext,
     _make_model_context,
+    _require_layout_features,
     _validate_layout_surrogate,
 )
 from .dag import MultiStepDAG
@@ -888,8 +889,8 @@ def _make_local_surrogate(
 
     Raises:
         IncompatibilityError: If fewer than two observations are available for a
-            surrogate without GP-prior support, or if the configured GP prior cannot
-            be represented.
+            surrogate without GP-prior support, if the configured GP prior cannot
+            be represented, or if the local layout has no input feature.
     """
     objective = target.to_objective()
     surrogate = deepcopy(node.surrogate_model if template is None else template)
@@ -911,6 +912,7 @@ def _make_local_surrogate(
 
     if isinstance(fit_context, _ConfigurationSpace):
         _validate_layout_surrogate(surrogate, fit_context)
+        _require_layout_features(fit_context)
 
     try:
         import botorch

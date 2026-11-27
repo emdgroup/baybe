@@ -150,6 +150,18 @@ def test_parameterless_node_and_empty_layout_have_one_sample_row():
     assert empty_layout.transform(pd.DataFrame(index=[0])).shape == (1, 0)
 
 
+def test_transform_accepts_out_of_range_continuous_values():
+    """Transform continuous values permissively, matching the legacy layout."""
+    layout = _ConfigurationSpace(
+        parameters=(NumericalContinuousParameter("x", (0.0, 1.0)),)
+    )
+    frame = pd.DataFrame({"x": [-0.5, 1.5]})
+
+    transformed = layout.transform(frame)
+
+    assert transformed["x"].tolist() == [-0.5, 1.5]
+
+
 def test_transform_rejects_duplicate_parameter_columns():
     """Reject ambiguous experimental input columns before encoding."""
     layout = _ConfigurationSpace(

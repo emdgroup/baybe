@@ -998,6 +998,64 @@ def test_product_free_public_fit_avoids_products_and_matches_oracle(
     _assert_tensors_close(actual.variance, expected.variance)
 
 
+def test_fitted_local_inputs_accept_out_of_range_historical_feature():
+    """Fitted node transforms accept historical features beyond training bounds."""
+    from baybe.multistep.model import MultiStepModel
+
+    x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
+    x1 = NumericalContinuousParameter("x1", bounds=(0.0, 1.0))
+    parent = MultiStepNode(name="parent", output="parent_out", inputs=(x0,))
+    child = MultiStepNode(
+        name="child", output="child_out", inputs=(x1,), parents=(parent,)
+    )
+    dag = MultiStepDAG(
+        nodes=(parent, child),
+        objective=SingleTargetObjective(NumericalTarget("child_out")),
+        product_free=True,
+    )
+    parent_frame = pd.DataFrame({"x0": [0.1, 0.5, 0.9], "parent_out": [1.0, 2.0, 3.0]})
+    child_frame = pd.DataFrame(
+        {
+            "x1": [0.1, 0.5, 0.9],
+            "parent_out": [1.0, 2.0, 3.0],
+            "child_out": [10.0, 20.0, 30.0],
+        }
+    )
+    model = MultiStepModel(dag=dag)
+    model.fit_node_data({"parent": parent_frame, "child": child_frame})
+
+    fit_context = model._get_node_surrogate_searchspace("child")
+    bounds = fit_context.scaling_bounds["parent_out"]
+    assert bounds["min"] == 1.0
+    assert bounds["max"] == 3.0
+
+    inputs = pd.DataFrame({"x1": [0.5], "parent_out": [100.0]})
+    transformed = model.transform_node_inputs("child", inputs)
+
+    feature_index = fit_context.comp_rep_columns.index("parent_out")
+    assert transformed[..., feature_index].item() == pytest.approx(100.0)
+
+
+def test_second_product_free_fit_copies_the_retained_surrogate():
+    """A refit deep-copies the retained fitted surrogate instead of crashing."""
+    from baybe.multistep.model import MultiStepModel
+
+    x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
+    node = MultiStepNode(name="root", output="y", inputs=(x0,))
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("y").to_objective(),
+        product_free=True,
+    )
+    frame = pd.DataFrame({"x0": [0.1, 0.5, 0.9], "y": [1.0, 2.0, 3.0]})
+
+    model = MultiStepModel(dag=dag)
+    model.fit_node_data({"root": frame})
+    model.fit_node_data({"root": frame})
+
+    assert "y" in model._node_surrogates["root"]
+
+
 def test_product_free_actions_use_active_levels_and_real_parents():
     """New actions use active levels while historical parent levels stay valid."""
     from baybe.multistep import ContextMode, MultiStepContext

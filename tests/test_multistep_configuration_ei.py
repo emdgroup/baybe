@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+import torch
 
 from baybe.exceptions import IncompatibilityError, IncompatibleAcquisitionFunctionError
 from baybe.multistep import (
@@ -13,6 +14,11 @@ from baybe.multistep import (
     MultiStepCampaign,
     MultiStepDAG,
     MultiStepNode,
+)
+from baybe.multistep._configuration_acquisition import (
+    make_comp_rep_acquisition,
+    optimize_configuration,
+    optimize_configuration_comp_rep,
 )
 from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.numerical import (
@@ -1146,3 +1152,53 @@ def test_campaign_recommendation_reserves_every_parameter_from_real_gp(
         "x": recommendation.loc[0, "x"],
         "z": recommendation.loc[0, "z"],
     }
+
+
+def test_make_comp_rep_acquisition_wraps_a_q1_value_function():
+    """Pass q=1 comp-rep rows to the value function and return one value per batch."""
+
+    def value(X):
+        return X.sum(dim=-1)
+
+    model = SimpleNamespace()
+    acquisition = make_comp_rep_acquisition(model, value)
+    candidates = torch.tensor(
+        [[[1.0, 2.0]], [[3.0, 4.0]]], dtype=torch.double
+    )
+
+    result = acquisition(candidates)
+
+    assert result.shape == (2,)
+    assert torch.equal(result, torch.tensor([3.0, 7.0], dtype=torch.double))
+
+
+def test_optimize_configuration_comp_rep_returns_the_wrapper_point(campaign):
+    """Return the same comp-rep candidate that the DataFrame wrapper encodes."""
+    space = campaign.dag._configuration_space
+    model = SimpleNamespace(
+        dag=campaign.dag,
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.double))]
+        ),
+    )
+
+    def value(X):
+        return -((X - 0.75) ** 2).sum(dim=-1)
+
+    point = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=1,
+        raw_samples=4,
+    )
+    configuration = optimize_configuration(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=1,
+        raw_samples=4,
+    )
+
+    assert point.shape == (1, len(space.comp_rep_columns))
+    assert configuration.loc[0, "x"] == pytest.approx(point[0, 0].item())

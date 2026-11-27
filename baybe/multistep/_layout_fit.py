@@ -194,6 +194,22 @@ def _validate_layout_surrogate(surrogate: object, context: _FitInputContext, /) 
         )
 
 
+def _require_layout_features(layout: _ConfigurationSpace, /) -> None:
+    """Reject a layout without any computational input feature.
+
+    Args:
+        layout: The product-free input layout.
+
+    Raises:
+        IncompatibilityError: If the layout has no computational input feature.
+    """
+    if not layout.comp_rep_columns:
+        raise IncompatibilityError(
+            "A local model requires at least one computational input feature, i.e. "
+            "an own parameter or a configured historical feature."
+        )
+
+
 def _fit_gaussian_process_on_layout(
     surrogate: GaussianProcessSurrogate,
     layout: _ConfigurationSpace,
@@ -214,12 +230,17 @@ def _fit_gaussian_process_on_layout(
         measurements: The training data in experimental representation.
         train_x: The scaled training inputs.
         train_y: The scaled training targets.
+
+    Raises:
+        IncompatibilityError: If the layout has no computational input feature.
     """
     # Symmetry-aware architecture adjustment (planned for future implementation)
     if surrogate._symmetries:
         raise NotImplementedError(
             "Symmetry-aware surrogate architecture is not yet implemented."
         )
+
+    _require_layout_features(layout)
 
     context = _LayoutModelContext.from_layout(layout, objective, measurements)
 
@@ -295,7 +316,7 @@ def _fit_layout_surrogate(
         IncompatibleSurrogateError: If the objective needs a multi-output model that
             the surrogate does not support.
         IncompatibilityError: If the surrogate or a component factory is not verified
-            for the product-free input layout.
+            for the product-free input layout, or if the layout has no input feature.
         ValueError: If the layout contains task parameters but the selected surrogate
             model type does not support transfer learning.
     """

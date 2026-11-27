@@ -176,6 +176,15 @@ class _ConfigurationSpace:
     _bounds: pd.DataFrame = field(init=False, repr=False, eq=False)
     """The private bounds frame returned defensively by :attr:`bounds`."""
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> _ConfigurationSpace:
+        """Share the immutable layout instead of copying a mapping proxy.
+
+        The layout is frozen and exposes defensive copies of its only mutable
+        member, so a deep copy of a retained surrogate can safely reference the
+        same layout.
+        """
+        return self
+
     def __attrs_post_init__(self) -> None:
         """Derive immutable layout metadata from the owned parameters."""
         comp_parameters = _ordered_parameters(self.parameters)
@@ -496,8 +505,9 @@ class _ConfigurationSpace:
             representation.
 
         Raises:
-            IncompatibilityError: If parameter columns or values are invalid.
+            IncompatibilityError: If parameter columns are invalid.
             TypeError: If ``frame`` is not a dataframe.
+            ValueError: If the frame columns do not match the layout.
         """
         if not isinstance(frame, pd.DataFrame):
             raise TypeError("Configurations to transform must be a pandas DataFrame.")
@@ -505,8 +515,6 @@ class _ConfigurationSpace:
             raise IncompatibilityError(
                 "Configuration frame parameter columns must be unique."
             )
-        if not (allow_missing or allow_extra):
-            return self._transform_configuration(frame)
 
         discrete_names = [parameter.name for parameter in self._discrete_parameters]
         continuous_names = [parameter.name for parameter in self._continuous_parameters]
@@ -519,27 +527,6 @@ class _ConfigurationSpace:
             continuous_input, allow_missing=allow_missing, allow_extra=allow_extra
         )
         return pd.concat([discrete, continuous], axis=1)
-
-    def _transform_configuration(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Transform a complete configuration frame with exact columns."""
-        if set(frame.columns) != set(self.parameter_names):
-            raise IncompatibilityError(
-                "Configuration frame columns must match the owned parameter "
-                f"names {list(self.parameter_names)}."
-            )
-        for _, row in frame.iterrows():
-            self.validate(row.to_dict())
-        transformed: list[pd.DataFrame] = []
-        for parameter in self._comp_parameters:
-            values = frame[parameter.name]
-            if parameter.is_discrete:
-                transformed.append(parameter.transform(values))
-            else:
-                transformed.append(values.to_frame(name=parameter.name))
-        if not transformed:
-            return pd.DataFrame(index=frame.index)
-        result = pd.concat(transformed, axis=1)
-        return result.loc[:, list(self.comp_rep_columns)]
 
     def _transform_discrete(
         self,
