@@ -44,7 +44,7 @@ from ..acquisition import (
 )
 from ..data import _ExecutablePlan, _PendingAction, contains_action
 from .gain import _GainContext
-from .references import _make_reference_points
+from .references import _make_paper_search_set
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -70,14 +70,21 @@ class TerminalSearchProfile(SerialMixin):
     settings, not an additional action or success threshold.
     """
 
-    num_network_samples: int = field(
-        default=64, validator=[_INTEGER_VALIDATOR, gt(0)]
-    )
+    num_network_samples: int = field(default=64, validator=[_INTEGER_VALIDATOR, gt(0)])
     """The number of complete network-path samples per terminal evaluation."""
 
-    sampling_seed: int = field(
-        default=0, validator=[_INTEGER_VALIDATOR, ge(0)]
+    num_ts: int = field(default=10, validator=[_INTEGER_VALIDATOR, gt(0)])
+    """The number of Thompson-sampling maximizers included in the search set."""
+
+    num_local: int = field(default=10, validator=[_INTEGER_VALIDATOR, gt(0)])
+    """The number of local points drawn around the current best design."""
+
+    radius: float = field(
+        default=0.1, converter=float, validator=[finite_float, gt(0.0)]
     )
+    """The local radius as a fraction of the widest parameter range."""
+
+    sampling_seed: int = field(default=0, validator=[_INTEGER_VALIDATOR, ge(0)])
     """The base seed for references, network paths, and fantasy observations."""
 
     raw_samples: int = field(default=64, validator=[_INTEGER_VALIDATOR, gt(0)])
@@ -117,10 +124,10 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
     """Whether this acquisition function can handle models with multiple outputs."""
 
     gain_scale: ClassVar[GainScale] = "linear"
-    """The direct policy uses a linear, nonnegative pKGFN gain."""
+    """The direct policy uses a linear pKGFN gain."""
 
-    supports_signed_gains: ClassVar[bool] = False
-    """The pKGFN gain is clamped to be nonnegative before cost weighting."""
+    supports_signed_gains: ClassVar[bool] = True
+    """The pKGFN gain may be negative; only exclusion uses ``-inf``."""
 
     num_fantasies: int = field(default=8, validator=[_INTEGER_VALIDATOR, gt(0)])
     """The number of fantasy observations per action and pending branch."""
@@ -448,9 +455,9 @@ def _action_comp_rep_batch(
             if isinstance(parameter, NumericalContinuousParameter):
                 row[parameter.name] = parameter.bounds.lower
             else:
-                row[parameter.name] = cast(
-                    DiscreteParameter, parameter
-                ).active_values[levels[index][level_position]]
+                row[parameter.name] = cast(DiscreteParameter, parameter).active_values[
+                    levels[index][level_position]
+                ]
                 level_position += 1
         rows.append(row)
 
@@ -488,15 +495,10 @@ def _action_score(
 
     if gain.shape != probability.shape:
         raise IncompatibilityError(
-            "The pKGFN gain and local success probability must have identical "
-            "shapes."
+            "The pKGFN gain and local success probability must have identical shapes."
         )
     if not torch.isfinite(gain).all():
         raise IncompatibilityError("The pKGFN gain must be finite.")
-    if (gain < 0).any():
-        raise IncompatibilityError(
-            "The pKGFN gain must be nonnegative after clamping."
-        )
     if (
         not torch.isfinite(probability).all()
         or (probability < 0).any()
@@ -524,8 +526,13 @@ def _action_scores(
     feasibility_threshold: float,
     cost: float,
     pending: tuple[_PendingAction, ...],
-) -> Tensor:
-    """Return final scores with the '-1.0' sentinel for excluded points."""
+) -> tuple[Tensor, Tensor]:
+    """Return final scores and the admissibility mask of the points.
+
+    Inadmissible points carry the ``-inf`` sentinel in the score tensor. The
+    mask is what callers must branch on; a negative finite score can still be
+    admissible.
+    """
     import torch
 
     action_comp = _action_comp_rep_batch(model, node, plan, space, points)
@@ -557,13 +564,26 @@ def _action_scores(
             device=score.device,
         )
         admissible = admissible & allowed_inputs
-    return torch.where(admissible, score, torch.full_like(score, -1.0))
+    score = torch.where(admissible, score, torch.full_like(score, -torch.inf))
+    if not torch.isfinite(score[admissible]).all():
+        raise IncompatibilityError(
+            f"The admissible pKGFN scores of '{node.name}' are not finite."
+        )
+    return score, admissible
 
 
 def _make_action_acquisition(
-    model: MultiStepModel, evaluate_points: Callable[[Tensor], Tensor]
+    model: MultiStepModel,
+    evaluate_points: Callable[[Tensor], tuple[Tensor, Tensor]],
 ) -> Any:
-    """Create a lazy BoTorch adapter around the local action scores."""
+    """Create a lazy BoTorch adapter around the local action scores.
+
+    BoTorch's initializer runs a softmax over acquisition values, so the
+    ``-inf`` exclusion sentinel must never reach it. Inadmissible points are
+    mapped to a finite penalty whose squared magnitude still fits the dtype,
+    keeping that standardization valid; the caller re-checks admissibility on
+    the returned candidate.
+    """
     from botorch.acquisition.acquisition import (
         AcquisitionFunction as BoAcquisitionFunction,
     )
@@ -573,7 +593,15 @@ def _make_action_acquisition(
         @override
         @t_batch_mode_transform(expected_q=1)
         def forward(self, X):
-            return evaluate_points(X[..., 0, :])
+            import torch
+
+            score, admissible = evaluate_points(X[..., 0, :])
+            # Bootstrap the exclusion penalty from the dtype range: squaring it
+            # in BoTorch's softmax standardization must not overflow, so cap it
+            # at the square root of the maximum finite value instead of using
+            # the minimum itself.
+            penalty = torch.full_like(score, -(torch.finfo(score.dtype).max ** 0.5) / 4)
+            return torch.where(admissible, score, penalty)
 
     return _ActionAcquisition(model=model)
 
@@ -593,8 +621,7 @@ def _raise_for_search_warnings(
             message in str(warning.message) for message in _SEARCH_RETRY_MESSAGES
         ):
             raise IncompatibilityError(
-                f"{description} failed with an optimization failure: "
-                f"{warning.message}"
+                f"{description} failed with an optimization failure: {warning.message}"
             )
 
 
@@ -652,7 +679,7 @@ def _optimize_action(
         f"'{plan.experiment_id}'"
     )
 
-    def evaluate_points(points: Tensor) -> Tensor:
+    def evaluate_points(points: Tensor) -> tuple[Tensor, Tensor]:
         return _action_scores(
             points,
             model=model,
@@ -667,14 +694,14 @@ def _optimize_action(
 
     if space.dimension == 0:
         candidate = reference.new_empty((1, 0))
-        score = float(evaluate_points(candidate)[0].detach())
-        if score < 0:
+        score, admissible = evaluate_points(candidate)
+        if not bool(admissible[0]):
             raise IncompatibilityError(
                 f"The only action of node '{node.name}' in experiment "
                 f"'{plan.experiment_id}' is excluded by pending state or "
                 "feasibility; this is not proof that the context is infeasible."
             )
-        best_value = score
+        best_value = float(score[0].detach())
     else:
         from botorch.exceptions.errors import (
             CandidateGenerationError,
@@ -726,12 +753,13 @@ def _optimize_action(
         _raise_for_search_warnings(caught, description=description)
         candidate = candidate.detach().reshape(-1, space.dimension)
         _validate_returned_candidate(candidate, space, description=description)
-        score = float(evaluate_points(candidate)[0].detach())
-        if score < 0:
+        score_tensor, admissible = evaluate_points(candidate)
+        if not bool(admissible[0]):
             raise IncompatibilityError(
                 f"{description} returned an excluded action. This is not proof "
                 "that the context is infeasible."
             )
+        score = float(score_tensor[0].detach())
         best_value = float(best.reshape(-1)[0].detach()) if best is not None else score
 
     inputs = space.decode_inputs(candidate, plan.inputs)[0]
@@ -746,6 +774,7 @@ def _optimize_action(
         "node": plan.node,
         "experiment_id": plan.experiment_id,
         "score": score,
+        "admissible": True,
         "references": gain_context.num_references,
         "branches": gain_context.num_branches,
         "best_value": best_value,
@@ -788,7 +817,7 @@ def recommend_direct(
         )
 
     profile = policy.search_profile
-    references = _make_reference_points(model, profile)
+    references, baseline = _make_paper_search_set(model, profile)
     gain_context = _make_gain_context(
         model,
         pending,
@@ -796,6 +825,8 @@ def recommend_direct(
         num_fantasies=policy.num_fantasies,
         num_network_samples=profile.num_network_samples,
         sampling_seed=profile.sampling_seed,
+        baseline=baseline,
+        clamp_nonnegative=False,
     )
 
     scored: list[tuple[float, int, _PendingAction, dict[str, Any]]] = []
@@ -821,6 +852,7 @@ def recommend_direct(
     diagnostics = {
         "selected_context_index": selected[1],
         "selected_score": selected[0],
+        "baseline": float(baseline.detach()),
         "contexts": tuple(item[3] for item in scored),
         "tie_count": sum(item[0] == best_score for item in scored),
         "branches": gain_context.num_branches,

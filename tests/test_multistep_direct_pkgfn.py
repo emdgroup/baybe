@@ -30,9 +30,6 @@ from baybe.parameters.numerical import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
 )
-from baybe.searchspace import SearchSpace
-from baybe.searchspace.continuous import SubspaceContinuous
-from baybe.searchspace.discrete import SubspaceDiscrete
 from baybe.targets.numerical import NumericalTarget
 
 
@@ -52,6 +49,9 @@ def test_terminal_search_profile_defaults_and_immutability():
     """The released profile defaults are exact and the value is immutable."""
     profile = TerminalSearchProfile()
     assert profile.num_network_samples == 64
+    assert profile.num_ts == 10
+    assert profile.num_local == 10
+    assert profile.radius == 0.1
     assert profile.sampling_seed == 0
     assert profile.raw_samples == 64
     assert profile.num_restarts == 10
@@ -115,91 +115,6 @@ def test_validate_context_accepts_botorch_016(monkeypatch):
     )
 
 
-def _reference_dag() -> MultiStepDAG:
-    node = MultiStepNode(
-        name="leaf",
-        output="y",
-        inputs=(
-            NumericalContinuousParameter("x", (0.0, 1.0)),
-            NumericalDiscreteParameter("d", (0.0, 2.0)),
-            CategoricalParameter("c", ("a", "b")),
-            CategoricalParameter("fixed", ("u", "v"), active_values=("v",)),
-        ),
-    )
-    return MultiStepDAG(
-        nodes=(node,),
-        objective=NumericalTarget("y").to_objective(),
-        product_free=True,
-    )
-
-
-class _ReferenceModel:
-    def __init__(self, dag: MultiStepDAG) -> None:
-        self.dag = dag
-
-    def parameters(self):
-        return iter((torch.zeros(1, dtype=torch.double),))
-
-
-def test_reference_points_are_reproducible_product_free_and_finite(monkeypatch):
-    dag = _reference_dag()
-    profile = TerminalSearchProfile(
-        num_network_samples=1,
-        sampling_seed=3,
-        raw_samples=8,
-        num_restarts=2,
-    )
-
-    def forbidden(*_args, **_kwargs):
-        raise AssertionError("The reference sampling built a parameter product.")
-
-    monkeypatch.setattr(SearchSpace, "from_product", forbidden)
-    monkeypatch.setattr(SubspaceContinuous, "from_product", forbidden)
-    monkeypatch.setattr(SubspaceDiscrete, "from_product", forbidden)
-
-    first = multistep_direct._make_reference_points(_ReferenceModel(dag), profile)
-    second = multistep_direct._make_reference_points(_ReferenceModel(dag), profile)
-    other = multistep_direct._make_reference_points(
-        _ReferenceModel(dag),
-        TerminalSearchProfile(
-            num_network_samples=1,
-            sampling_seed=4,
-            raw_samples=8,
-            num_restarts=2,
-        ),
-    )
-
-    assert first.shape == (8, 1, len(dag.comp_rep_columns))
-    assert torch.equal(first, second)
-    assert not torch.equal(first, other)
-    assert torch.isfinite(first).all()
-    assert (first[..., 0, 0] >= 0.0).all()
-    assert (first[..., 0, 0] <= 1.0).all()
-
-
-def test_reference_points_encode_active_discrete_levels():
-    dag = _reference_dag()
-    points = multistep_direct._make_reference_points(
-        _ReferenceModel(dag),
-        TerminalSearchProfile(
-            num_network_samples=1,
-            sampling_seed=0,
-            raw_samples=16,
-            num_restarts=2,
-        ),
-    )
-    layout = dag._configuration_space
-    columns = layout.comp_rep_columns
-    d_index = columns.index("d")
-    c_indices = [index for index, name in enumerate(columns) if name.startswith("c_")]
-    fixed_index = columns.index("fixed_v")
-
-    assert set(points[..., 0, d_index].tolist()) <= {0.0, 2.0}
-    assert set(points[..., 0, fixed_index].tolist()) == {1.0}
-    for row in points[..., 0, :]:
-        assert row[c_indices].sum().item() == pytest.approx(1.0)
-
-
 def _action_node() -> MultiStepNode:
     return MultiStepNode(
         name="leaf",
@@ -254,9 +169,7 @@ def test_action_search_space_lists_all_discrete_levels():
         output="y",
         inputs=(NumericalDiscreteParameter("d", (0.0, 1.0, 2.0, 3.0)),),
     )
-    space = multistep_direct._ActionSearchSpace.from_layout(
-        node._own_parameter_layout
-    )
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
 
     assert space.discrete_dims == {0: [0.0, 1.0, 2.0, 3.0]}
 
@@ -267,18 +180,14 @@ def test_action_search_space_lists_all_categorical_levels():
         output="y",
         inputs=(CategoricalParameter("c", ("a", "b", "c")),),
     )
-    space = multistep_direct._ActionSearchSpace.from_layout(
-        node._own_parameter_layout
-    )
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
 
     assert space.cat_dims == {0: [0.0, 1.0, 2.0]}
 
 
 def test_decode_inputs_clamps_continuous_values_to_bounds():
     node = _action_node()
-    space = multistep_direct._ActionSearchSpace.from_layout(
-        node._own_parameter_layout
-    )
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
     point = torch.tensor([[-1e-3, 0.0, 1.0], [1.0 + 1e-3, 1.0, 0.0]])
 
     assert space.decode_inputs(point, {}) == [
@@ -289,9 +198,7 @@ def test_decode_inputs_clamps_continuous_values_to_bounds():
 
 def test_action_comp_rep_is_one_hot_and_preserves_continuous_gradients():
     node = _action_node()
-    space = multistep_direct._ActionSearchSpace.from_layout(
-        node._own_parameter_layout
-    )
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
     point = torch.tensor([[0.25, 0.0, 1.0]], dtype=torch.double)
     point.requires_grad_()
 
@@ -321,9 +228,7 @@ def test_action_without_free_parameters_has_zero_dimension():
         output="y",
         inputs=(CategoricalParameter("fixed", ("u", "v"), active_values=("v",)),),
     )
-    space = multistep_direct._ActionSearchSpace.from_layout(
-        node._own_parameter_layout
-    )
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
 
     assert space.dimension == 0
     assert space.continuous_dimension == 0
@@ -348,18 +253,23 @@ def test_action_score_control_example_with_p_scaling():
     assert score.item() == pytest.approx(0.5, abs=1e-12)
 
 
-def test_action_score_negative_gain_is_zero():
+def test_action_score_negative_gain_is_preserved():
+    """A valid negative gain stays negative instead of being clamped."""
+    from baybe.multistep.kgfn.gain import compute_pkgfn_gain
+
     means = torch.tensor([[0.0, 0.5], [0.2, 0.1]], dtype=torch.double)
-    gain = PartialKnowledgeGradientFN._compute_pkgfn_gain(
-        means, torch.tensor(1.0, dtype=torch.double)
+    gain = compute_pkgfn_gain(
+        means,
+        torch.tensor(1.0, dtype=torch.double),
+        clamp_nonnegative=False,
     )
     kg, score = multistep_direct._action_score(
         gain, torch.tensor(0.5, dtype=torch.double), 2.0
     )
 
-    assert gain.item() == 0.0
-    assert kg.item() == 0.0
-    assert score.item() == 0.0
+    assert gain.item() == pytest.approx(-0.65)
+    assert kg.item() == pytest.approx(-0.325)
+    assert score.item() == pytest.approx(-0.1625)
 
 
 def test_action_score_rejects_invalid_inputs():
@@ -372,9 +282,11 @@ def test_action_score_rejects_invalid_inputs():
         multistep_direct._action_score(
             gain, torch.tensor([0.5], dtype=torch.double), 0.0
         )
-    with pytest.raises(IncompatibilityError, match="nonnegative"):
+    with pytest.raises(IncompatibilityError, match="finite"):
         multistep_direct._action_score(
-            -gain, torch.tensor([0.5], dtype=torch.double), 1.0
+            torch.tensor([float("-inf")], dtype=torch.double),
+            torch.tensor([0.5], dtype=torch.double),
+            1.0,
         )
 
 
@@ -475,11 +387,7 @@ def test_optimize_action_reaches_middle_numerical_discrete_level():
 
     def analytic_gain(node_arg, inputs):
         comp = inputs[..., 0, :]
-        raw = (
-            1.0
-            - (comp[..., d_index] - 1.0) ** 2
-            - (comp[..., x_index] - 0.5) ** 2
-        )
+        raw = 1.0 - (comp[..., d_index] - 1.0) ** 2 - (comp[..., x_index] - 0.5) ** 2
         return torch.clamp(raw, min=0.0)
 
     context = multistep_direct._GainContext(
@@ -559,9 +467,7 @@ def test_optimize_action_skips_botorch_without_free_dimensions(monkeypatch):
 def test_action_scores_return_sentinel_for_excluded_points():
     node = _action_node()
     model = _OptimizationModel(node)
-    space = multistep_direct._ActionSearchSpace.from_layout(
-        node._own_parameter_layout
-    )
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
     columns = list(node._own_parameter_layout.comp_rep_columns)
     x_index = columns.index("x")
     context = multistep_direct._GainContext(
@@ -571,10 +477,10 @@ def test_action_scores_return_sentinel_for_excluded_points():
         num_branches=1,
         num_references=1,
     )
-    model._predict_feasibility_tensor = (
-        lambda name, inputs: (inputs[..., 0, x_index] > 0.25).to(torch.double)
-    )
-    scores = multistep_direct._action_scores(
+    model._predict_feasibility_tensor = lambda name, inputs: (
+        inputs[..., 0, x_index] > 0.25
+    ).to(torch.double)
+    scores, admissible = multistep_direct._action_scores(
         torch.tensor([[0.1, 0.0, 1.0], [0.5, 0.0, 1.0]], dtype=torch.double),
         model=model,
         node=node,
@@ -586,8 +492,41 @@ def test_action_scores_return_sentinel_for_excluded_points():
         pending=(),
     )
 
-    assert scores[0].item() == -1.0
+    assert not bool(admissible[0])
+    assert bool(admissible[1])
+    assert scores[0].item() == -torch.inf
     assert scores[1].item() == pytest.approx(1.0)
+
+
+def test_action_scores_keep_a_valid_negative_score():
+    """Only exclusion maps to -inf; a negative finite score stays valid."""
+    node = _action_node()
+    model = _OptimizationModel(node)
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
+    context = multistep_direct._GainContext(
+        evaluate=lambda node_arg, inputs: torch.full(
+            inputs.shape[:-2], -0.5, dtype=torch.double
+        ),
+        num_branches=1,
+        num_references=1,
+    )
+    model._predict_feasibility_tensor = lambda name, inputs: torch.ones(
+        inputs.shape[:-2], dtype=torch.double
+    )
+    scores, admissible = multistep_direct._action_scores(
+        torch.tensor([[0.5, 0.0, 1.0]], dtype=torch.double),
+        model=model,
+        node=node,
+        plan=_ExecutablePlan(experiment_id="exp-1", node="leaf", is_new=True),
+        space=space,
+        gain_context=context,
+        feasibility_threshold=1e-6,
+        cost=1.0,
+        pending=(),
+    )
+
+    assert bool(admissible[0])
+    assert scores[0].item() == pytest.approx(-0.5)
 
 
 def test_optimize_action_rejects_excluded_optimizer_result(monkeypatch):
@@ -595,8 +534,8 @@ def test_optimize_action_rejects_excluded_optimizer_result(monkeypatch):
 
     node = _action_node()
     model = _OptimizationModel(node)
-    model._predict_feasibility_tensor = (
-        lambda name, inputs: torch.zeros(inputs.shape[:-2], dtype=torch.double)
+    model._predict_feasibility_tensor = lambda name, inputs: torch.zeros(
+        inputs.shape[:-2], dtype=torch.double
     )
     context = multistep_direct._GainContext(
         evaluate=lambda node_arg, inputs: torch.ones(
@@ -615,6 +554,61 @@ def test_optimize_action_rejects_excluded_optimizer_result(monkeypatch):
     )
     with pytest.raises(IncompatibilityError, match="not proof"):
         _optimize_test_action(model, context)
+
+
+@pytest.mark.parametrize(
+    "mixed",
+    [
+        pytest.param(False, id="continuous"),
+        pytest.param(True, id="mixed"),
+    ],
+)
+def test_optimize_action_runs_with_a_real_excluded_region(mixed):
+    """The finite optimizer penalty keeps BoTorch's initializer valid.
+
+    Before the finite-penalty adapter, the ``-inf`` sentinel reached the
+    softmax in BoTorch's initialization and raised a ``RuntimeError``.
+    """
+    if mixed:
+        node = _action_node()
+    else:
+        node = MultiStepNode(
+            name="leaf",
+            output="y",
+            inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+        )
+    model = _OptimizationModel(node)
+    columns = list(node._own_parameter_layout.comp_rep_columns)
+    x_index = columns.index("x")
+    model._predict_feasibility_tensor = lambda name, inputs: (
+        inputs[..., 0, x_index] > 0.25
+    ).to(torch.double)
+
+    def analytic_gain(node_arg, inputs):
+        x = inputs[..., 0, x_index]
+        return 1.0 - (x - 0.3) ** 2
+
+    context = multistep_direct._GainContext(
+        evaluate=analytic_gain, num_branches=1, num_references=1
+    )
+    torch.manual_seed(20261127)
+
+    action, score, diagnostics = _optimize_test_action(
+        model,
+        context,
+        profile=TerminalSearchProfile(
+            num_network_samples=1,
+            sampling_seed=0,
+            raw_samples=32,
+            num_restarts=4,
+            tolerance=1e-8,
+        ),
+    )
+
+    assert action.inputs["x"] > 0.25
+    assert score > 0.95
+    assert np.isfinite(score)
+    assert diagnostics["admissible"] is True
 
 
 def test_optimize_action_fails_closed_on_optimization_warning(monkeypatch):
@@ -677,10 +671,8 @@ def test_optimize_action_ignores_bad_initial_candidates_warning(monkeypatch):
 def test_optimize_action_rejects_nonfinite_probability():
     node = _action_node()
     model = _OptimizationModel(node)
-    model._predict_feasibility_tensor = (
-        lambda name, inputs: torch.full(
-            inputs.shape[:-2], float("nan"), dtype=torch.double
-        )
+    model._predict_feasibility_tensor = lambda name, inputs: torch.full(
+        inputs.shape[:-2], float("nan"), dtype=torch.double
     )
     context = multistep_direct._GainContext(
         evaluate=lambda node_arg, inputs: torch.ones(

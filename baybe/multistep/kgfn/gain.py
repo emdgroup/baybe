@@ -1,11 +1,15 @@
 """The pKGFN gain: one finite reference set, one fantasy reduction.
 
-The gain is ``max(0, mean_f(max_r E[U] - baseline))``:
+The raw gain is ``mean_f(max_r E[U] - baseline)``:
 
 - ``r`` ranges over the finite global reference configurations,
 - ``f`` ranges over the fantasy observations of the candidate action,
-- every branch baseline is the best utility over the same reference set,
-- the clamp happens once, after the fantasy mean, and is never repeated.
+- the baseline defaults to the best utility over the same reference set; the
+  direct paper path supplies the global posterior-mean maximum instead,
+- the legacy path clamps the gain at zero after the fantasy mean, while
+  ``recommend_direct`` keeps the signed gain. Action exclusion is not a gain
+  sign: the direct selector represents it with a separate ``-inf`` score
+  sentinel.
 """
 
 from __future__ import annotations
@@ -92,8 +96,7 @@ def compute_terminal_means_from_network_samples(
         or not torch.isfinite(samples).all()
     ):
         raise IncompatibilityError(
-            "Terminal samples must be finite, have q=1, and match the graph "
-            "outputs."
+            "Terminal samples must be finite, have q=1, and match the graph outputs."
         )
 
     objective_samples = samples.index_select(
@@ -125,6 +128,8 @@ def compute_terminal_means_from_network_samples(
 def compute_pkgfn_gain(
     fantasy_terminal_means: Tensor,
     baseline: Tensor,
+    *,
+    clamp_nonnegative: bool = True,
 ) -> Tensor:
     """Reduce fantasy terminal means to an unweighted p-KGFN gain estimate.
 
@@ -134,9 +139,11 @@ def compute_pkgfn_gain(
         baseline: The baseline utility of the current data. A scalar applies
             to every fantasy; a tensor provides one baseline per fantasy and
             must broadcast to the best-terminal means.
+        clamp_nonnegative: Whether to clamp the finished estimate at zero.
+            The paper keeps signed gains; the legacy path clamps.
 
     Returns:
-        One finite nonnegative gain estimate per candidate batch.
+        One finite gain estimate per candidate batch.
 
     Raises:
         IncompatibilityError: If the input shape, baseline, or gain is invalid
@@ -144,10 +151,7 @@ def compute_pkgfn_gain(
     """
     import torch
 
-    if (
-        fantasy_terminal_means.dim() < 2
-        or min(fantasy_terminal_means.shape[:2]) < 1
-    ):
+    if fantasy_terminal_means.dim() < 2 or min(fantasy_terminal_means.shape[:2]) < 1:
         raise IncompatibilityError(
             "Expected nonempty (fantasies, terminal candidates, batch...) "
             "means, got "
@@ -178,6 +182,8 @@ def compute_pkgfn_gain(
     expected = (best - baseline).mean(dim=0)
     if not torch.isfinite(expected).all():
         raise IncompatibilityError("The p-KGFN gain estimate is not finite.")
+    if not clamp_nonnegative:
+        return expected
     # Average the fantasy gains first, then clamp the finished estimate.
     return expected.clamp_min(0.0)
 
@@ -222,8 +228,30 @@ def _make_gain_context(
     num_fantasies: int,
     num_network_samples: int,
     sampling_seed: int,
+    baseline: Tensor | None = None,
+    clamp_nonnegative: bool = True,
 ) -> _GainContext:
     """Prepare baselines and pending branches once.
+
+    Args:
+        model: The fitted network model.
+        pending: Already reserved actions whose outcomes are fantasized.
+        reference_points: Global terminal candidates with shape ``(n, 1, d)``.
+        num_fantasies: Number of fantasy observations per pending branch.
+        num_network_samples: Number of network-path samples per evaluation.
+        sampling_seed: Shared seed for network paths and fantasy observations.
+        baseline: Optional explicit p-KGFN baseline. When omitted, the maximum
+            terminal mean over ``reference_points`` is used per branch. The
+            direct path passes one global scalar shared by all pending
+            branches, following the paper's single current value; per-branch
+            tuples are intentionally unsupported.
+        clamp_nonnegative: Whether to clamp the finished gain at zero.
+
+    Returns:
+        The prepared gain context.
+
+    Raises:
+        IncompatibilityError: If the references or explicit baseline are invalid.
 
     Expects a model already validated by `_validate_gain_models`; the callers
     (`make_gain_function`, `recommend_direct`) perform that check once.
@@ -250,6 +278,14 @@ def _make_gain_context(
     if not torch.isfinite(reference_points).all():
         raise IncompatibilityError("Global reference points must be finite.")
 
+    if baseline is not None and (
+        baseline.numel() != 1 or not torch.isfinite(baseline).all()
+    ):
+        raise IncompatibilityError(
+            "An explicit p-KGFN baseline must be one finite scalar, got shape "
+            f"{tuple(baseline.shape)}."
+        )
+
     conditioned = (
         model.condition_on_pending(
             pending,
@@ -259,16 +295,19 @@ def _make_gain_context(
         if pending
         else (model,)
     )
-    with torch.no_grad():
-        baselines = tuple(
-            _reference_max(
-                branch,
-                reference_points,
-                num_network_samples=num_network_samples,
-                sampling_seed=sampling_seed,
+    if baseline is None:
+        with torch.no_grad():
+            baselines = tuple(
+                _reference_max(
+                    branch,
+                    reference_points,
+                    num_network_samples=num_network_samples,
+                    sampling_seed=sampling_seed,
+                )
+                for branch in conditioned
             )
-            for branch in conditioned
-        )
+    else:
+        baselines = tuple(baseline.reshape(()) for _ in conditioned)
 
     def evaluate(node: MultiStepNode, inputs: Tensor) -> Tensor:
         if inputs.dim() < 2 or inputs.shape[-2] != 1:
@@ -284,9 +323,7 @@ def _make_gain_context(
                 fantasy_model = branch_model.make_node_fantasies(
                     node, inputs, num_fantasies, sampling_seed
                 )
-            fantasy_batch = tuple(
-                fantasy_model.get_node_model(node.name).batch_shape
-            )
+            fantasy_batch = tuple(fantasy_model.get_node_model(node.name).batch_shape)
             expected_batch = (num_fantasies, *candidate_batch)
             if fantasy_batch == expected_batch:
                 output_batch = fantasy_batch
@@ -324,6 +361,7 @@ def _make_gain_context(
         return compute_pkgfn_gain(
             torch.cat(fantasy_means, dim=0),
             torch.cat(fantasy_baselines, dim=0),
+            clamp_nonnegative=clamp_nonnegative,
         )
 
     return _GainContext(

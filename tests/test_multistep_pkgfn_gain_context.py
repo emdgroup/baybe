@@ -134,3 +134,61 @@ def test_legacy_make_gain_function_delegates_to_the_context(monkeypatch):
 
     assert value.item() == 1.0
     assert calls == [("leaf", (1, 1, 1))]
+
+
+def test_compute_pkgfn_gain_can_preserve_negative_values():
+    """The paper gain is signed; clamping is a legacy-only default."""
+    from baybe.multistep.kgfn.gain import compute_pkgfn_gain
+
+    means = torch.tensor([[0.0, 0.5], [0.2, 0.1]], dtype=torch.double)
+    baseline = torch.tensor(1.0, dtype=torch.double)
+
+    signed = compute_pkgfn_gain(means, baseline, clamp_nonnegative=False)
+    clamped = compute_pkgfn_gain(means, baseline)
+
+    assert signed.item() == pytest.approx(-0.65)
+    assert clamped.item() == 0.0
+
+
+def test_gain_context_uses_an_explicit_baseline_without_resampling(monkeypatch):
+    """An explicit baseline replaces the reference maximum and keeps its sign."""
+    references = torch.arange(3, dtype=torch.double).reshape(-1, 1, 1)
+    seen: list[int] = []
+
+    def fake_means(model, points, *, num_network_samples, sampling_seed):
+        seen.append(points.shape[0])
+        return points[..., 0, 0] + model._offset
+
+    monkeypatch.setattr(kgfn_gain, "_terminal_means_from_model", fake_means)
+    context = _make_gain_context(
+        _FakeGainModel(offset=0.0),
+        (),
+        references,
+        baseline=torch.tensor(100.0, dtype=torch.double),
+        num_fantasies=2,
+        num_network_samples=1,
+        sampling_seed=0,
+        clamp_nonnegative=False,
+    )
+
+    gain = context.evaluate(
+        SimpleNamespace(name="leaf"),
+        torch.zeros((1, 1, 1), dtype=torch.double),
+    )
+
+    assert gain.item() == pytest.approx(7.0 - 100.0)
+    assert seen == [3]
+
+
+def test_gain_context_rejects_a_non_scalar_explicit_baseline():
+    """An explicit baseline must be one finite scalar."""
+    with pytest.raises(IncompatibilityError, match="baseline"):
+        _make_gain_context(
+            _FakeGainModel(offset=0.0),
+            (),
+            torch.zeros((1, 1, 1), dtype=torch.double),
+            baseline=torch.tensor([1.0, 2.0], dtype=torch.double),
+            num_fantasies=1,
+            num_network_samples=1,
+            sampling_seed=0,
+        )

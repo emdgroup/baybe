@@ -23,14 +23,14 @@ def test_gain_module_exposes_the_pkgfn_core():
 
 
 def test_reference_module_exposes_sampling_and_seeding():
-    """Finite references and their deterministic seed live together."""
+    """The paper search set and its deterministic seed live together."""
     from baybe.multistep.kgfn.references import (
         _derive_seed,
-        _make_reference_points,
+        _make_paper_search_set,
     )
 
     assert _derive_seed(0, "references") == _derive_seed(0, "references")
-    assert _make_reference_points.__module__ == "baybe.multistep.kgfn.references"
+    assert _make_paper_search_set.__module__ == "baybe.multistep.kgfn.references"
 
 
 def test_direct_module_lives_in_the_kgfn_package():
@@ -40,7 +40,7 @@ def test_direct_module_lives_in_the_kgfn_package():
 
     assert kgfn_direct.recommend_direct.__module__ == "baybe.multistep.kgfn.direct"
     assert kgfn_direct._GainContext.__module__ == "baybe.multistep.kgfn.gain"
-    assert kgfn_direct._make_reference_points.__module__ == (
+    assert kgfn_direct._make_paper_search_set.__module__ == (
         "baybe.multistep.kgfn.references"
     )
     package_dir = Path(baybe.multistep.__file__).parent

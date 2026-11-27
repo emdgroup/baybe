@@ -41,6 +41,11 @@ from tests.serialization.utils import assert_roundtrip_consistency
 terminal_search_profiles = st.builds(
     TerminalSearchProfile,
     num_network_samples=st.integers(min_value=1, max_value=4),
+    num_ts=st.integers(min_value=1, max_value=3),
+    num_local=st.integers(min_value=1, max_value=3),
+    radius=st.floats(
+        min_value=1e-3, max_value=1.0, allow_nan=False, allow_infinity=False
+    ),
     sampling_seed=st.integers(min_value=0, max_value=10),
     raw_samples=st.integers(min_value=2, max_value=4),
     num_restarts=st.integers(min_value=1, max_value=2),
@@ -149,21 +154,28 @@ def _install_analytic_direct(
     def fake_optimize_action(*, model, plan, cost, context_index, **_kwargs):
         score = gain * probability / cost
         captured.append((plan.node, score))
-        return _plan_action(plan, model.dag), score, {
-            "context_index": context_index,
-            "node": plan.node,
-            "experiment_id": plan.experiment_id,
-            "score": score,
-            "references": 1,
-            "branches": 1,
-            "best_value": score,
-        }
+        return (
+            _plan_action(plan, model.dag),
+            score,
+            {
+                "context_index": context_index,
+                "node": plan.node,
+                "experiment_id": plan.experiment_id,
+                "score": score,
+                "references": 1,
+                "branches": 1,
+                "best_value": score,
+            },
+        )
 
     monkeypatch.setattr(multistep_direct, "_optimize_action", fake_optimize_action)
     monkeypatch.setattr(
         multistep_direct,
-        "_make_reference_points",
-        lambda model, profile: torch.zeros((1, 1, 1), dtype=torch.double),
+        "_make_paper_search_set",
+        lambda model, profile: (
+            torch.zeros((1, 1, 1), dtype=torch.double),
+            torch.tensor(0.0, dtype=torch.double),
+        ),
     )
     monkeypatch.setattr(
         multistep_direct,
@@ -280,9 +292,7 @@ def test_direct_cost_mode_rejects_unknown_mode(
     ("campaign_cost_mode", "expected_node", "expected_optimizer_values"),
     [
         pytest.param(None, "B", (0.3, 0.375), id="default-remaining"),
-        pytest.param(
-            "remaining", "B", (0.3, 0.375), id="explicit-remaining"
-        ),
+        pytest.param("remaining", "B", (0.3, 0.375), id="explicit-remaining"),
         pytest.param("node", "A", (1.5, 0.375), id="node"),
     ],
 )
@@ -302,9 +312,10 @@ def test_campaign_direct_policy_selects_and_reserves_with_cost_mode(
     assert len(actions) == 1
     assert actions.iloc[0]["node"] == expected_node
     assert campaign.pending_experiments["node"].tolist() == [expected_node]
-    assert campaign.pending_experiments["experiment_id"].tolist() == actions[
-        "experiment_id"
-    ].tolist()
+    assert (
+        campaign.pending_experiments["experiment_id"].tolist()
+        == actions["experiment_id"].tolist()
+    )
     assert len(campaign.data.measurements) == 1
     assert len(campaign.data._contexts) == 2
     assert tuple(value for _, value in captured) == pytest.approx(
@@ -474,21 +485,28 @@ def test_direct_policy_serialization_roundtrip(
 
 def test_recommend_direct_stable_tie_breaking(monkeypatch):
     def fake_optimize_action(*, model, plan, cost, context_index, **_kwargs):
-        return _plan_action(plan, model.dag), 0.5, {
-            "context_index": context_index,
-            "node": plan.node,
-            "experiment_id": plan.experiment_id,
-            "score": 0.5,
-            "references": 1,
-            "branches": 1,
-            "best_value": 0.5,
-        }
+        return (
+            _plan_action(plan, model.dag),
+            0.5,
+            {
+                "context_index": context_index,
+                "node": plan.node,
+                "experiment_id": plan.experiment_id,
+                "score": 0.5,
+                "references": 1,
+                "branches": 1,
+                "best_value": 0.5,
+            },
+        )
 
     monkeypatch.setattr(multistep_direct, "_optimize_action", fake_optimize_action)
     monkeypatch.setattr(
         multistep_direct,
-        "_make_reference_points",
-        lambda model, profile: torch.zeros((1, 1, 1), dtype=torch.double),
+        "_make_paper_search_set",
+        lambda model, profile: (
+            torch.zeros((1, 1, 1), dtype=torch.double),
+            torch.tensor(0.0, dtype=torch.double),
+        ),
     )
     monkeypatch.setattr(
         multistep_direct,
