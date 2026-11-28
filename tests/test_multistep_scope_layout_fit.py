@@ -76,12 +76,12 @@ def _forbid_product_builders(monkeypatch) -> None:
 def test_one_factorized_layout_module() -> None:
     """Only the configuration layout survives; ``_layout.py`` is gone."""
     import baybe.multistep
-    from baybe.multistep._configuration_space import _ConfigurationSpace
+    from baybe.multistep.layout import _ConfigurationSpace
 
     package = Path(baybe.multistep.__file__).parent
     assert not (package / "_layout.py").exists()
     assert importlib.util.find_spec("baybe.searchspace._factorized") is None
-    assert _ConfigurationSpace.__module__ == "baybe.multistep._configuration_space"
+    assert _ConfigurationSpace.__module__ == "baybe.multistep.layout.configuration"
     for name in (
         "from_parameters",
         "from_dag",
@@ -123,8 +123,7 @@ def test_edbo_preset_keeps_its_original_discrete_access() -> None:
 @pytest.mark.parametrize("preset", ["EDBO"])
 def test_edbo_layout_fit_matches_real_searchspace(preset, monkeypatch) -> None:
     """Layout fitting preserves the original EDBO prior, likelihood, and posterior."""
-    from baybe.multistep._configuration_space import _ConfigurationSpace
-    from baybe.multistep._layout_fit import _fit_layout_surrogate
+    from baybe.multistep.layout import _ConfigurationSpace, _fit_layout_surrogate
     from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
     from baybe.utils.dataframe import to_tensor
 
@@ -166,8 +165,7 @@ def test_layout_fit_reuses_and_invalidates_its_cache() -> None:
     """The layout fit keeps the regular cache key and invalidates on new data."""
     from joblib.hashing import hash
 
-    from baybe.multistep._configuration_space import _ConfigurationSpace
-    from baybe.multistep._layout_fit import _fit_layout_surrogate
+    from baybe.multistep.layout import _ConfigurationSpace, _fit_layout_surrogate
     from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
     from baybe.utils.dataframe import to_tensor
 
@@ -209,7 +207,7 @@ def test_layout_fit_reuses_and_invalidates_its_cache() -> None:
 
 def test_layout_adapter_has_no_factory_allowlist() -> None:
     """The adapter no longer classifies factories or kernels by exact type."""
-    import baybe.multistep._layout_fit as adapter
+    import baybe.multistep.layout as adapter
 
     for name in (
         "_collect_layout_factory_types",
@@ -223,7 +221,7 @@ def test_layout_adapter_has_no_factory_allowlist() -> None:
 @pytest.mark.parametrize("n_observations", [1, 2], ids=["prior", "fit"])
 def test_layout_fit_rejects_zero_feature_context(n_observations) -> None:
     """A node without own or historical features fails with an explicit error."""
-    from baybe.multistep._configuration_space import _ConfigurationSpace
+    from baybe.multistep.layout import _ConfigurationSpace
     from baybe.multistep.model import _make_local_surrogate
 
     layout = _ConfigurationSpace.from_parameters(())
@@ -236,8 +234,7 @@ def test_layout_fit_rejects_zero_feature_context(n_observations) -> None:
 
 def test_layout_fit_rejects_non_gp_surrogate() -> None:
     """A layout context accepts only Gaussian-process surrogates."""
-    from baybe.multistep._configuration_space import _ConfigurationSpace
-    from baybe.multistep._layout_fit import _fit_layout_surrogate
+    from baybe.multistep.layout import _ConfigurationSpace, _fit_layout_surrogate
     from baybe.surrogates.random_forest import RandomForestSurrogate
 
     parameters = _make_parameters()

@@ -11,8 +11,8 @@ from pandas.testing import assert_frame_equal
 from baybe.acquisition import qExpectedImprovement
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import MultiStepCampaign, MultiStepDAG, MultiStepNode
+from baybe.multistep.dag import FeasibilityCondition
 from baybe.multistep.data import MultiStepData
-from baybe.multistep.node import FeasibilityCondition
 from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,

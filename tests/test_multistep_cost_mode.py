@@ -12,6 +12,8 @@ import pytest
 import torch
 from cattrs import ClassValidationError
 
+import baybe.multistep.acquisition.graph_aware as acquisition_graph_aware
+import baybe.multistep.acquisition.stock as acquisition_stock
 from baybe.acquisition import qExpectedImprovement
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import (
@@ -21,9 +23,10 @@ from baybe.multistep import (
     MultiStepData,
     MultiStepNode,
 )
-from baybe.multistep import acquisition as multistep_acquisition
 from baybe.multistep import campaign as multistep_campaign
 from baybe.multistep.acquisition import GraphAwareAcquisitionProtocol
+from baybe.multistep.acquisition.base import _get_action_cost, _score_actions
+from baybe.multistep.acquisition.graph_aware import _make_node_actions
 from baybe.multistep.data import (
     _EvaluationRef,
     _ExecutablePlan,
@@ -245,7 +248,7 @@ def _install_controlled_recommender_inputs(
         model, "parameters", lambda: iter((torch.zeros(1, dtype=torch.float64),))
     )
     monkeypatch.setattr(
-        multistep_acquisition,
+        acquisition_graph_aware,
         "_make_feasibility_scoring_factor",
         lambda model, node, inputs: torch.full(
             inputs.shape[:-2], 0.5, dtype=inputs.dtype, device=inputs.device
@@ -254,7 +257,7 @@ def _install_controlled_recommender_inputs(
     monkeypatch.setattr(campaign, "_fit_node_models", lambda: None)
     if isinstance(campaign.acquisition_function, qExpectedImprovement):
         monkeypatch.setattr(
-            multistep_acquisition,
+            acquisition_stock,
             "_make_stock_acquisition_branches",
             lambda model, pending, acquisition_function, measurements: (
                 _ConstantStockBranch(model),
@@ -277,7 +280,7 @@ def test_action_cost_selects_existing_value(
     """Select the requested existing cost without changing its meaning."""
     dag, plan = dag_and_plan
 
-    assert multistep_acquisition._get_action_cost(dag, plan, cost_mode) == expected_cost
+    assert _get_action_cost(dag, plan, cost_mode) == expected_cost
 
 
 def test_action_cost_rejects_unknown_mode(
@@ -287,7 +290,7 @@ def test_action_cost_rejects_unknown_mode(
     dag, plan = dag_and_plan
 
     with pytest.raises(ValueError, match="Unknown cost mode"):
-        multistep_acquisition._get_action_cost(dag, plan, "automatic")
+        _get_action_cost(dag, plan, "automatic")
 
 
 def test_action_cost_does_not_mutate_plan(
@@ -296,8 +299,8 @@ def test_action_cost_does_not_mutate_plan(
     """Selecting either cost leaves the plan and DAG costs unchanged."""
     dag, plan = dag_and_plan
 
-    assert multistep_acquisition._get_action_cost(dag, plan, "node") == 2.0
-    assert multistep_acquisition._get_action_cost(dag, plan, "remaining") == 10.0
+    assert _get_action_cost(dag, plan, "node") == 2.0
+    assert _get_action_cost(dag, plan, "remaining") == 10.0
     assert plan.remaining_cost == 10.0
     assert dag.node_by_name["A"].cost == 2.0
 
@@ -316,10 +319,10 @@ def test_cost_basis_preserves_linear_and_log_scoring(
     gains = torch.tensor([6.0], dtype=torch.float64)
     probabilities = torch.tensor([0.5], dtype=torch.float64)
 
-    linear_score = multistep_acquisition._score_actions(
+    linear_score = _score_actions(
         gains, probabilities, cost, scale="linear"
     )
-    log_score = multistep_acquisition._score_actions(
+    log_score = _score_actions(
         gains.log(), probabilities, cost, scale="log"
     )
 
@@ -337,7 +340,7 @@ def test_zero_success_remains_unselectable(scale: str) -> None:
         values = values.log()
     probabilities = torch.tensor([0.0], dtype=torch.float64)
 
-    score = multistep_acquisition._score_actions(
+    score = _score_actions(
         values, probabilities, 2.0, scale=scale
     )
 
@@ -356,7 +359,7 @@ def test_zero_success_remains_unselectable(scale: str) -> None:
 def test_invalid_scoring_cost_is_rejected(cost: float) -> None:
     """Invalid selected costs remain rejected by the existing score validator."""
     with pytest.raises(IncompatibilityError, match="Action cost"):
-        multistep_acquisition._score_actions(
+        _score_actions(
             torch.tensor([6.0], dtype=torch.float64),
             torch.tensor([0.5], dtype=torch.float64),
             cost,
@@ -448,10 +451,10 @@ def test_campaign_cost_mode_is_keyword_only(
 def test_recommender_helpers_default_to_remaining() -> None:
     """Every helper exposes the unchanged keyword-only default cost mode."""
     for function in (
-        multistep_acquisition.recommend_graph_aware,
-        multistep_acquisition._optimize_node_actions,
-        multistep_acquisition.recommend_stock,
-        multistep_acquisition._optimize_stock_context,
+        acquisition_graph_aware.recommend_graph_aware,
+        acquisition_graph_aware._optimize_node_actions,
+        acquisition_stock.recommend_stock,
+        acquisition_stock._optimize_stock_context,
     ):
         parameter = inspect.signature(function).parameters["cost_mode"]
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
@@ -487,20 +490,23 @@ def test_selected_cost_reaches_score_optimizer(
 
     def optimize_stock(*, bounds: torch.Tensor, **kwargs: object):
         return (
-            torch.zeros((1, 1, bounds.shape[-1]), dtype=torch.float64),
+            torch.zeros((1, bounds.shape[-1]), dtype=torch.float64),
             torch.tensor([1.0]),
         )
 
     import botorch.optim
 
-    monkeypatch.setattr(
-        multistep_acquisition, "_make_tensor_score_acquisition", make_score_acquisition
-    )
+    for acquisition_module in (acquisition_graph_aware, acquisition_stock):
+        monkeypatch.setattr(
+            acquisition_module,
+            "_make_tensor_score_acquisition",
+            make_score_acquisition,
+        )
     monkeypatch.setattr(botorch.optim, "optimize_acqf_mixed", optimize_node)
     monkeypatch.setattr(botorch.optim, "optimize_acqf_discrete", optimize_node)
 
     for cost_mode, expected_cost in (("node", 2.0), ("remaining", 10.0)):
-        multistep_acquisition._optimize_node_actions(
+        acquisition_graph_aware._optimize_node_actions(
             model=model,
             problems=(plan,),
             gain_function=lambda context, node, inputs: torch.ones(1),
@@ -511,7 +517,7 @@ def test_selected_cost_reaches_score_optimizer(
             cost_mode=cost_mode,
         )
         monkeypatch.setattr(botorch.optim, "optimize_acqf_mixed", optimize_stock)
-        multistep_acquisition._optimize_stock_context(
+        acquisition_stock._optimize_stock_context(
             model=model,
             plan=plan,
             discrete_candidate={},
@@ -546,12 +552,14 @@ def test_recommender_helpers_forward_default_cost_mode(
 
     if recommender_path == "graph-aware":
         optimizer_name = "_optimize_node_actions"
-        recommender = multistep_acquisition.recommend_graph_aware
+        optimizer_module = acquisition_graph_aware
+        recommender = acquisition_graph_aware.recommend_graph_aware
         args = (campaign.model, plans, pending)
         kwargs = {"acquisition": campaign.acquisition_function, "batch_size": 1}
     else:
         optimizer_name = "_optimize_stock_context"
-        recommender = multistep_acquisition.recommend_stock
+        optimizer_module = acquisition_stock
+        recommender = acquisition_stock.recommend_stock
         args = (campaign.model, campaign.data, campaign.data._contexts, plans, pending)
         kwargs = {
             "acquisition_function": campaign.acquisition_function,
@@ -559,13 +567,13 @@ def test_recommender_helpers_forward_default_cost_mode(
             "batch_size": 1,
         }
 
-    optimizer = getattr(multistep_acquisition, optimizer_name)
+    optimizer = getattr(optimizer_module, optimizer_name)
 
     def capture_mode(**kwargs: Any) -> Any:
         received_modes.append(kwargs["cost_mode"])
         return optimizer(**kwargs)
 
-    monkeypatch.setattr(multistep_acquisition, optimizer_name, capture_mode)
+    monkeypatch.setattr(optimizer_module, optimizer_name, capture_mode)
     recommender(*args, **kwargs)
 
     assert received_modes
@@ -700,7 +708,7 @@ def test_cost_mode_preserves_generated_fork_contexts(
 
     plans = campaign._executable_plans()
     pending = pending_actions(campaign.data._contexts)
-    problems = multistep_acquisition._make_node_actions(dag, plans, pending)
+    problems = _make_node_actions(dag, plans, pending)
     assert len(pending) == 1
     assert pending[0].parent_refs == {"A": refs[0]}
     assert not any(
@@ -784,9 +792,9 @@ def test_cost_mode_preserves_generated_fork_contexts(
             )
 
         monkeypatch.setattr(
-            multistep_acquisition, "_optimize_node_actions", capture_group
+            acquisition_graph_aware, "_optimize_node_actions", capture_group
         )
-        multistep_acquisition.recommend_graph_aware(
+        acquisition_graph_aware.recommend_graph_aware(
             campaign.model,
             plans,
             pending,
@@ -942,11 +950,12 @@ def test_random_stage_ignores_cost_mode(
         for mode in ("node", "remaining")
     ]
     score_calls: list[bool] = []
-    monkeypatch.setattr(
-        multistep_acquisition,
-        "_make_tensor_score_acquisition",
-        lambda **kwargs: score_calls.append(True),
-    )
+    for acquisition_module in (acquisition_graph_aware, acquisition_stock):
+        monkeypatch.setattr(
+            acquisition_module,
+            "_make_tensor_score_acquisition",
+            lambda **kwargs: score_calls.append(True),
+        )
 
     np.random.seed(17)
     node_actions = campaigns[0].recommend()

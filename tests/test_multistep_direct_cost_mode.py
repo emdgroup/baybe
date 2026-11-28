@@ -25,8 +25,8 @@ from baybe.multistep import (
     NodeMeasurement,
     TerminalSearchProfile,
 )
+from baybe.multistep.acquisition.kgfn import direct as multistep_direct
 from baybe.multistep.data import _ExecutablePlan, _PendingAction, register_action
-from baybe.multistep.kgfn import direct as multistep_direct
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,

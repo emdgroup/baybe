@@ -22,9 +22,9 @@ from baybe.multistep import (
     MultiStepNode,
     TerminalSearchProfile,
 )
+from baybe.multistep.acquisition.kgfn import direct as multistep_direct
+from baybe.multistep.acquisition.kgfn.gain import compute_pkgfn_gain
 from baybe.multistep.data import _ExecutablePlan
-from baybe.multistep.kgfn import direct as multistep_direct
-from baybe.multistep.kgfn.gain import compute_pkgfn_gain
 from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
@@ -276,14 +276,10 @@ def test_action_score_control_example_with_p_scaling():
 
 def test_action_score_negative_gain_is_preserved():
     """A valid negative gain stays negative instead of being clamped."""
-    from baybe.multistep.kgfn.gain import compute_pkgfn_gain
+    from baybe.multistep.acquisition.kgfn.gain import compute_pkgfn_gain
 
     means = torch.tensor([[0.0, 0.5], [0.2, 0.1]], dtype=torch.double)
-    gain = compute_pkgfn_gain(
-        means,
-        torch.tensor(1.0, dtype=torch.double),
-        clamp_nonnegative=False,
-    )
+    gain = compute_pkgfn_gain(means, torch.tensor(1.0, dtype=torch.double))
     kg, score = multistep_direct._action_score(
         gain, torch.tensor(0.5, dtype=torch.double), 2.0
     )

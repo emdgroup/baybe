@@ -8,8 +8,11 @@ import pytest
 import torch
 
 from baybe.exceptions import IncompatibilityError
-from baybe.multistep.kgfn import gain as kgfn_gain
-from baybe.multistep.kgfn.gain import _make_gain_context
+from baybe.multistep.acquisition.kgfn import gain as kgfn_gain
+from baybe.multistep.acquisition.kgfn.gain import (
+    _make_gain_context,
+    compute_pkgfn_gain,
+)
 
 
 class _FakeNodeModel:
@@ -59,9 +62,7 @@ def test_gain_context_uses_explicit_references_once(monkeypatch):
         seen.append(points.shape[0])
         return points[..., 0, 0] + model._offset
 
-    monkeypatch.setattr(
-        kgfn_gain, "_terminal_means_from_model", fake_means
-    )
+    monkeypatch.setattr(kgfn_gain, "_terminal_means_from_model", fake_means)
     context = _make_gain_context(
         _FakeGainModel(offset=0.0),
         (),
@@ -104,18 +105,16 @@ def test_gain_context_rejects_nonfinite_or_misshaped_references():
         )
 
 
-def test_compute_pkgfn_gain_can_preserve_negative_values():
-    """The paper gain is signed; clamping is a legacy-only default."""
-    from baybe.multistep.kgfn.gain import compute_pkgfn_gain
+def test_compute_pkgfn_gain_is_signed():
+    """The paper gain is signed and is never clamped at zero."""
+    from baybe.multistep.acquisition.kgfn.gain import compute_pkgfn_gain
 
     means = torch.tensor([[0.0, 0.5], [0.2, 0.1]], dtype=torch.double)
     baseline = torch.tensor(1.0, dtype=torch.double)
 
-    signed = compute_pkgfn_gain(means, baseline, clamp_nonnegative=False)
-    clamped = compute_pkgfn_gain(means, baseline)
+    gain = compute_pkgfn_gain(means, baseline)
 
-    assert signed.item() == pytest.approx(-0.65)
-    assert clamped.item() == 0.0
+    assert gain.item() == pytest.approx(-0.65)
 
 
 def test_gain_context_uses_an_explicit_baseline_without_resampling(monkeypatch):
@@ -136,7 +135,6 @@ def test_gain_context_uses_an_explicit_baseline_without_resampling(monkeypatch):
         num_fantasies=2,
         num_network_samples=1,
         sampling_seed=0,
-        clamp_nonnegative=False,
     )
 
     gain = context.evaluate(
@@ -159,4 +157,22 @@ def test_gain_context_rejects_a_non_scalar_explicit_baseline():
             num_fantasies=1,
             num_network_samples=1,
             sampling_seed=0,
+        )
+
+
+def test_gain_rejects_nonfinite_fantasy_means():
+    """A non-finite fantasy mean cannot yield a finite gain."""
+    with pytest.raises(IncompatibilityError, match="finite"):
+        compute_pkgfn_gain(
+            torch.tensor([[0.0, float("nan")]], dtype=torch.double),
+            torch.tensor(0.0, dtype=torch.double),
+        )
+
+
+def test_gain_rejects_a_baseline_that_cannot_broadcast():
+    """The fantasy baseline must match the fantasy axis of the means."""
+    with pytest.raises(IncompatibilityError, match="does not broadcast"):
+        compute_pkgfn_gain(
+            torch.zeros(2, 3, dtype=torch.double),
+            torch.zeros(4, dtype=torch.double),
         )

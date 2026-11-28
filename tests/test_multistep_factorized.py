@@ -13,8 +13,7 @@ from pandas.testing import assert_frame_equal
 
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import MultiStepDAG, MultiStepNode
-from baybe.multistep._configuration_space import _ConfigurationSpace
-from baybe.multistep._layout_fit import _fit_layout_surrogate
+from baybe.multistep.layout import _ConfigurationSpace, _fit_layout_surrogate
 from baybe.objectives.single import SingleTargetObjective
 from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.enum import CategoricalEncoding
@@ -120,10 +119,12 @@ def _assert_tensors_close(actual, expected) -> None:
     torch.testing.assert_close(actual, expected, atol=1e-8, rtol=1e-6)
 
 
-def _spy_folds(monkeypatch, model_module) -> dict[str, list[int]]:
+def _spy_folds(monkeypatch, *modules) -> dict[str, list[int]]:
     """Track the current train/test positions while the cross-fit iterates folds."""
+    from baybe.multistep.model import fitting
+
     state: dict[str, list[int]] = {"train": [], "test": []}
-    original = model_module._make_grouped_folds
+    original = fitting._make_grouped_folds
 
     def fold_iter(*args, **kwargs):
         for train_positions, test_positions in original(*args, **kwargs):
@@ -131,7 +132,8 @@ def _spy_folds(monkeypatch, model_module) -> dict[str, list[int]]:
             state["test"] = list(test_positions)
             yield train_positions, test_positions
 
-    monkeypatch.setattr(model_module, "_make_grouped_folds", fold_iter)
+    for module in modules:
+        monkeypatch.setattr(module, "_make_grouped_folds", fold_iter)
     return state
 
 
@@ -389,8 +391,8 @@ def test_classifier_layout_prior_and_fit_match_real_searchspace(
 
 def _make_condition_case(mode, *, product_free: bool):
     """Build the mixed success/failure dataset used by the legacy tests."""
+    from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
-    from baybe.multistep.node import FeasibilityCondition
     from baybe.recommenders.pure.experimental_feasibility import (
         InfeasibleMeasurementMode,
     )
@@ -459,8 +461,8 @@ def test_product_free_node_training_data_matches_legacy(mode_name, monkeypatch):
 
 def _make_product_free_model_case():
     """Build a single-node product-free DAG with successes and failures."""
+    from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
-    from baybe.multistep.node import FeasibilityCondition
     from baybe.recommenders.pure.experimental_feasibility import (
         InfeasibleMeasurementMode,
     )
@@ -536,8 +538,8 @@ def test_product_free_model_fit_avoids_products_and_evaluates(monkeypatch):
 
 def _make_oof_classifier_case(mode):
     """Build numeric-output feasibility data with real success and failure rows."""
+    from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
-    from baybe.multistep.node import FeasibilityCondition
 
     x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
 
@@ -584,7 +586,8 @@ def test_product_free_cross_fitted_classifier_matches_legacy(mode_name, monkeypa
 
     import torch
 
-    import baybe.multistep.model as model_module
+    import baybe.multistep.model.fitting as model_fitting
+    import baybe.multistep.model.network as model_network
     from baybe.multistep.model import MultiStepModel
     from baybe.recommenders.pure.experimental_feasibility import (
         InfeasibleMeasurementMode,
@@ -603,8 +606,8 @@ def test_product_free_cross_fitted_classifier_matches_legacy(mode_name, monkeypa
     )
 
     auxiliary_fits: list[tuple] = []
-    real_predicted_mean_rows = model_module._predicted_mean_rows
-    fold_state = _spy_folds(monkeypatch, model_module)
+    real_predicted_mean_rows = model_fitting._predicted_mean_rows
+    fold_state = _spy_folds(monkeypatch, model_fitting, model_network)
 
     def record_predicted_mean(dag, node, successes, failures):
         rows = real_predicted_mean_rows(dag, node, successes, failures)
@@ -620,7 +623,7 @@ def test_product_free_cross_fitted_classifier_matches_legacy(mode_name, monkeypa
         return rows
 
     calls = _forbid_product_builders(monkeypatch)
-    monkeypatch.setattr(model_module, "_predicted_mean_rows", record_predicted_mean)
+    monkeypatch.setattr(model_fitting, "_predicted_mean_rows", record_predicted_mean)
     torch.manual_seed(5)
     actual, actual_names = free_model._fit_cross_fitted_classifier(
         free_dag.nodes[0], frame
@@ -658,8 +661,8 @@ def test_product_free_cross_fitted_classifier_matches_legacy(mode_name, monkeypa
 
 def _make_two_output_oof_case():
     """Build a numerically conditioned two-output node with finite observations."""
+    from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
-    from baybe.multistep.node import FeasibilityCondition
     from baybe.objectives.pareto import ParetoObjective
 
     x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
@@ -702,8 +705,8 @@ def _make_two_output_oof_case():
 
 def _make_partial_output_predicted_mean_case(product_free):
     """Build a PREDICTED_MEAN node whose successful row misses one output."""
+    from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
-    from baybe.multistep.node import FeasibilityCondition
     from baybe.objectives.pareto import ParetoObjective
     from baybe.recommenders.pure.experimental_feasibility import (
         InfeasibleMeasurementMode,
@@ -756,17 +759,18 @@ def test_product_free_multi_output_oof_uses_each_local_output(monkeypatch):
     import numpy as np
     import torch
 
-    import baybe.multistep.model as model_module
+    import baybe.multistep.model.fitting as model_fitting
+    import baybe.multistep.model.network as model_network
     from baybe.multistep.model import MultiStepModel
     from baybe.utils.dataframe import to_tensor
 
     node, dag, raw = _make_two_output_oof_case()
     model = MultiStepModel(dag=dag)
 
-    fold_state = _spy_folds(monkeypatch, model_module)
+    fold_state = _spy_folds(monkeypatch, model_fitting, model_network)
 
     fits: list[dict] = []
-    original_surrogate = model_module._make_local_surrogate
+    original_surrogate = model_fitting._make_local_surrogate
 
     def surrogate_spy(
         node_object, fit_context, target, measurements, label, template=None
@@ -787,7 +791,7 @@ def test_product_free_multi_output_oof_uses_each_local_output(monkeypatch):
         return surrogate
 
     records: list[dict] = []
-    original_probability = model_module._interval_probability
+    original_probability = model_fitting._interval_probability
 
     def probability_spy(node_object, output_name, posterior, **kwargs):
         result = original_probability(node_object, output_name, posterior, **kwargs)
@@ -803,8 +807,9 @@ def test_product_free_multi_output_oof_uses_each_local_output(monkeypatch):
         return result
 
     calls = _forbid_product_builders(monkeypatch)
-    monkeypatch.setattr(model_module, "_make_local_surrogate", surrogate_spy)
-    monkeypatch.setattr(model_module, "_interval_probability", probability_spy)
+    for module in (model_fitting, model_network):
+        monkeypatch.setattr(module, "_make_local_surrogate", surrogate_spy)
+        monkeypatch.setattr(module, "_interval_probability", probability_spy)
     _seed_deterministic_fit()
 
     classifier, feature_names = model._fit_cross_fitted_classifier(node, raw)
@@ -1120,8 +1125,8 @@ def test_product_free_actions_use_active_levels_and_real_parents():
 
 def _make_direct_predicted_mean_refit_case():
     """Build two roots where the second uses PREDICTED_MEAN and a numeric condition."""
+    from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
-    from baybe.multistep.node import FeasibilityCondition
     from baybe.objectives.pareto import ParetoObjective
     from baybe.recommenders.pure.experimental_feasibility import (
         InfeasibleMeasurementMode,
@@ -1160,7 +1165,7 @@ def _make_direct_predicted_mean_refit_case():
 
 def test_product_free_campaign_predicted_mean_fit_avoids_products(monkeypatch):
     """A valid multi-node PREDICTED_MEAN campaign fit passes without products."""
-    import baybe.multistep.data as data_module
+    import baybe.multistep.data.data as data_module
     from baybe.multistep.campaign import MultiStepCampaign
     from baybe.multistep.data import NodeMeasurement
 

@@ -8,7 +8,7 @@ import pytest
 from baybe import multistep
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import MultiStepCampaign, MultiStepDAG, MultiStepNode
-from baybe.multistep.node import FeasibilityCondition
+from baybe.multistep.dag import FeasibilityCondition
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,

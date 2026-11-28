@@ -16,7 +16,7 @@ from baybe.multistep import (
     MultiStepDAG,
     MultiStepNode,
 )
-from baybe.multistep._configuration_acquisition import (
+from baybe.multistep.layout import (
     make_comp_rep_acquisition,
     optimize_configuration,
     optimize_configuration_comp_rep,
@@ -168,7 +168,7 @@ def test_mixed_optimizer_options_are_verified_before_fit(monkeypatch):
     """Reject a mixed optimizer that cannot verify the required options pre-fit."""
     from botorch.optim import optimize_acqf_mixed_alternating
 
-    from baybe.multistep._configuration_acquisition import (
+    from baybe.multistep.layout import (
         validate_configuration_optimization_api,
     )
 
@@ -264,7 +264,7 @@ def test_historical_complete_process_reference_is_eligible(campaign, monkeypatch
     """Accept a complete real process row without a configuration reservation."""
     import numpy as np
 
-    import baybe.multistep._configuration_acquisition as configuration_acquisition
+    import baybe.multistep.layout.configuration as configuration_acquisition
 
     campaign.acquisition_function = qExpectedImprovement()
     historical_action = campaign.recommend()
@@ -314,7 +314,7 @@ def test_historical_complete_process_reference_is_eligible(campaign, monkeypatch
 
 def test_invalid_optimized_configuration_does_not_reserve_state(campaign, monkeypatch):
     """Validate the candidate again at the campaign boundary before reserving it."""
-    import baybe.multistep._configuration_acquisition as configuration_acquisition
+    import baybe.multistep.layout.configuration as configuration_acquisition
 
     registered = campaign.register_configuration({"x": 0.25})
     experiment_id = registered.iloc[0]["experiment_id"]
@@ -356,7 +356,7 @@ def test_invalid_optimized_configuration_does_not_reserve_state(campaign, monkey
 
 def test_optimizer_discrete_value_must_be_an_exact_member(monkeypatch):
     """Reject an optimizer value within tolerance but not in discrete setpoints."""
-    import baybe.multistep._configuration_acquisition as configuration_acquisition
+    import baybe.multistep.layout.configuration as configuration_acquisition
 
     node = MultiStepNode(
         name="only",
@@ -410,7 +410,7 @@ def test_configuration_optimizer_rejects_nearby_discrete_setpoint(monkeypatch):
     import torch
     from botorch.optim import optimize_acqf_mixed_alternating as installed_optimizer
 
-    import baybe.multistep._configuration_acquisition as configuration_acquisition
+    import baybe.multistep.layout.configuration as configuration_acquisition
 
     node = MultiStepNode(
         name="only",
@@ -452,7 +452,7 @@ def test_configuration_optimizer_rejects_nearby_discrete_setpoint(monkeypatch):
 
 def test_configuration_ei_ignores_local_cost_and_risk_settings(campaign, monkeypatch):
     """Keep complete-configuration selection independent of local scoring policy."""
-    import baybe.multistep._configuration_acquisition as configuration_acquisition
+    import baybe.multistep.layout.configuration as configuration_acquisition
 
     outputs = []
     for cost_mode, feasibility_threshold in (("remaining", 0.0), ("node", 0.9)):
@@ -520,7 +520,7 @@ def test_qei_uses_model_mean_reference_and_objective_direction(
     from botorch.models.deterministic import GenericDeterministicModel
     from botorch.sampling.base import MCSampler
 
-    from baybe.multistep._configuration_acquisition import (
+    from baybe.multistep.layout import (
         make_configuration_acquisition,
     )
 
@@ -545,7 +545,7 @@ def test_qei_uses_model_mean_reference_and_objective_direction(
         ),
     )
     monkeypatch.setattr(
-        "baybe.multistep._configuration_acquisition._make_acquisition_model_adapter",
+        "baybe.multistep.model._make_acquisition_model_adapter",
         lambda _model: adapter,
         raising=False,
     )
@@ -591,7 +591,7 @@ def test_scalarized_qei_uses_target_columns_in_objective_order(monkeypatch):
     from botorch.models.deterministic import GenericDeterministicModel
     from botorch.sampling.base import MCSampler
 
-    from baybe.multistep._configuration_acquisition import (
+    from baybe.multistep.layout import (
         make_configuration_acquisition,
     )
     from baybe.objectives.desirability import DesirabilityObjective
@@ -626,7 +626,7 @@ def test_scalarized_qei_uses_target_columns_in_objective_order(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        "baybe.multistep._configuration_acquisition._make_acquisition_model_adapter",
+        "baybe.multistep.model._make_acquisition_model_adapter",
         lambda _model: adapter,
         raising=False,
     )
@@ -670,7 +670,7 @@ def test_qlogei_matches_botorch_with_identical_model_and_samples(campaign, monke
     from botorch.models.deterministic import GenericDeterministicModel
     from botorch.sampling.base import MCSampler
 
-    from baybe.multistep._configuration_acquisition import (
+    from baybe.multistep.layout import (
         make_configuration_acquisition,
     )
 
@@ -685,7 +685,7 @@ def test_qlogei_matches_botorch_with_identical_model_and_samples(campaign, monke
         ),
     )
     monkeypatch.setattr(
-        "baybe.multistep._configuration_acquisition._make_acquisition_model_adapter",
+        "baybe.multistep.model._make_acquisition_model_adapter",
         lambda _model: adapter,
         raising=False,
     )
@@ -734,7 +734,7 @@ def test_mixed_optimizer_uses_exact_dimensions_without_global_product(monkeypatc
     """Route twenty ten-valued inputs without touching the global product."""
     import torch
 
-    from baybe.multistep._configuration_acquisition import optimize_configuration
+    from baybe.multistep.layout import optimize_configuration
 
     nodes = []
     parent = None
@@ -833,7 +833,7 @@ def test_continuous_optimizer_is_reproducible_and_restores_global_rng(
     """Scope optimizer randomness and make a seed reproduce its candidate."""
     import torch
 
-    from baybe.multistep._configuration_acquisition import optimize_configuration
+    from baybe.multistep.layout import optimize_configuration
 
     model = SimpleNamespace(
         dag=campaign.dag,
@@ -881,7 +881,7 @@ def test_continuous_optimizer_is_reproducible_and_restores_global_rng(
 
 def test_optimizer_failure_does_not_publish_a_configuration(campaign, monkeypatch):
     """Keep context state and identifier allocation unchanged on optimizer errors."""
-    import baybe.multistep._configuration_acquisition as configuration_acquisition
+    import baybe.multistep.layout.configuration as configuration_acquisition
 
     registered = campaign.register_configuration({"x": 0.25})
     experiment_id = registered.iloc[0]["experiment_id"]
@@ -923,8 +923,8 @@ def test_optimizer_failure_does_not_publish_a_configuration(campaign, monkeypatc
 
 def test_parameterless_optimizer_returns_one_empty_row_without_api(monkeypatch):
     """Represent the sole empty configuration without importing an optimizer."""
-    import baybe.multistep._configuration_acquisition as configuration_acquisition
-    from baybe.multistep._configuration_space import _ConfigurationSpace
+    import baybe.multistep.layout.configuration as configuration_acquisition
+    from baybe.multistep.layout import _ConfigurationSpace
 
     model = SimpleNamespace(
         dag=SimpleNamespace(_configuration_space=_ConfigurationSpace(()))
@@ -954,7 +954,7 @@ def test_invalid_discrete_optimizer_result_is_rejected(monkeypatch):
     """Reject an optimizer's in-bounds value that is not an allowed choice."""
     import torch
 
-    from baybe.multistep._configuration_acquisition import optimize_configuration
+    from baybe.multistep.layout import optimize_configuration
 
     node = MultiStepNode(
         name="only",
@@ -1014,7 +1014,7 @@ def test_two_node_gp_acquisition_has_finite_value_gradient_and_fixed_samples(
     from botorch.models import SingleTaskGP
 
     from baybe.multistep import MultiStepModel
-    from baybe.multistep._configuration_acquisition import (
+    from baybe.multistep.layout import (
         make_configuration_acquisition,
     )
 

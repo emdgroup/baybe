@@ -11,8 +11,8 @@ import pytest
 import torch
 
 from baybe.multistep import MultiStepDAG, MultiStepNode
-from baybe.multistep.kgfn import references
-from baybe.multistep.kgfn.direct import TerminalSearchProfile
+from baybe.multistep.acquisition.kgfn import references
+from baybe.multistep.acquisition.kgfn.direct import TerminalSearchProfile
 from baybe.parameters.categorical import CategoricalEncoding, CategoricalParameter
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
@@ -284,9 +284,9 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
     mean_samples = []
     budgets = []
 
-    def fake_terminal_path(points, *, sampling_seed):
-        path_seeds.append(sampling_seed)
-        return torch.zeros(points.shape[:-1], dtype=points.dtype)
+    def fake_terminal_path(model, *, seed):
+        path_seeds.append(seed)
+        return lambda points: torch.zeros(points.shape[:-1], dtype=points.dtype)
 
     def fake_terminal_means(model, points, *, num_network_samples, sampling_seed):
         mean_samples.append(num_network_samples)
@@ -296,10 +296,10 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
         budgets.append((num_restarts, raw_samples))
         return torch.tensor([[0.5]], dtype=torch.double)
 
-    monkeypatch.setattr(model, "draw_terminal_path", fake_terminal_path, raising=False)
+    monkeypatch.setattr(references, "_make_terminal_path_value", fake_terminal_path)
     monkeypatch.setattr(references, "_terminal_means_from_model", fake_terminal_means)
     monkeypatch.setattr(
-        "baybe.multistep._configuration_acquisition.optimize_configuration_comp_rep",
+        "baybe.multistep.layout.configuration.optimize_configuration_comp_rep",
         fake_optimizer,
     )
 
@@ -359,7 +359,7 @@ def _fill_ackley_initial_design(dag):
     from scipy.stats import qmc
 
     from baybe.multistep import MultiStepCampaign
-    from baybe.multistep.kgfn.direct import DirectPartialKnowledgeGradientFN
+    from baybe.multistep.acquisition.kgfn.direct import DirectPartialKnowledgeGradientFN
 
     campaign = MultiStepCampaign.from_dag(
         dag,

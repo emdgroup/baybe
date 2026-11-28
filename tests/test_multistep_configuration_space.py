@@ -10,7 +10,7 @@ from pandas.testing import assert_frame_equal
 
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import MultiStepDAG, MultiStepModel, MultiStepNode
-from baybe.multistep._configuration_space import _ConfigurationSpace
+from baybe.multistep.layout import _ConfigurationSpace
 from baybe.parameters.categorical import CategoricalParameter, TaskParameter
 from baybe.parameters.enum import CategoricalEncoding
 from baybe.parameters.numerical import (
