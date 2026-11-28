@@ -190,6 +190,64 @@ def test_product_free_dag_rejects_mrei_before_product_materialization(monkeypatc
         MREI().validate_context(dag, object(), 1)
 
 
+@pytest.mark.parametrize(
+    "acquisition_source",
+    [
+        pytest.param("campaign-qei", id="campaign-qei"),
+        pytest.param("recommender-qei", id="recommender-qei"),
+        pytest.param("campaign-mrei", id="campaign-mrei"),
+    ],
+)
+def test_product_free_campaign_rejects_stock_acquisitions_before_random_stage(
+    monkeypatch, acquisition_source
+):
+    """An empty product-free campaign must not reach the random product sampler."""
+    from baybe.acquisition import qExpectedImprovement
+    from baybe.recommenders.pure.bayesian.botorch import BotorchRecommender
+    from baybe.searchspace import SearchSpace, SubspaceContinuous, SubspaceDiscrete
+
+    dag = MultiStepDAG(
+        nodes=(
+            MultiStepNode(
+                name="root",
+                output="utility",
+                inputs=(NumericalDiscreteParameter("x", (0.0, 1.0)),),
+            ),
+        ),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    if acquisition_source == "campaign-qei":
+        campaign = MultiStepCampaign.from_dag(
+            dag, acquisition_function=qExpectedImprovement()
+        )
+    elif acquisition_source == "recommender-qei":
+        campaign = MultiStepCampaign.from_dag(
+            dag,
+            recommender=TwoPhaseMetaRecommender(
+                recommender=BotorchRecommender(
+                    acquisition_function=qExpectedImprovement()
+                )
+            ),
+        )
+    else:
+        campaign = MultiStepCampaign.from_dag(dag, acquisition_function=MREI())
+
+    def forbid_product(*args, **kwargs):
+        pytest.fail("a product-free campaign materialized a search-space product")
+
+    def forbid_fit():
+        pytest.fail("a product-free campaign fitted models before rejecting")
+
+    monkeypatch.setattr(SearchSpace, "from_product", forbid_product)
+    monkeypatch.setattr(SubspaceDiscrete, "from_product", forbid_product)
+    monkeypatch.setattr(SubspaceContinuous, "from_product", forbid_product)
+    monkeypatch.setattr(campaign, "_fit_node_models", forbid_fit)
+
+    with pytest.raises(IncompatibilityError, match="product-free"):
+        campaign.recommend()
+
+
 def test_pending_fantasies_are_stable_when_node_action_order_changes():
     import torch
 
