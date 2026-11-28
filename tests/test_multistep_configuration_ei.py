@@ -1478,6 +1478,81 @@ def test_fixed_optimizer_parameterless_rejects_unscorable_row():
         )
 
 
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "pinned"])
+@pytest.mark.parametrize(
+    "score",
+    [float("nan"), float("inf"), [1.0, 2.0], None, "raises"],
+    ids=["nan", "infinity", "nonscalar", "none", "exception"],
+)
+def test_zero_dimensional_optimizer_rejects_invalid_score(empty, score):
+    """Reject invalid scores and exceptions for empty and fully pinned spaces."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    parameters = () if empty else (NumericalContinuousParameter("x", (0.0, 1.0)),)
+    space = _ConfigurationSpace.from_parameters(parameters)
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=space),
+        parameters=lambda: iter([torch.nn.Parameter(torch.tensor(0.0))]),
+    )
+
+    def acquisition(X):
+        if score == "raises":
+            raise RuntimeError("score failed")
+        return None if score is None else X.new_tensor(score)
+
+    with pytest.raises(
+        IncompatibilityError, match="[Cc]onfiguration space.*invalid score"
+    ):
+        optimize_configuration_comp_rep(
+            model,
+            acquisition,
+            sampling_seed=5,
+            num_restarts=1,
+            raw_samples=1,
+            fixed={} if empty else {"x": 0.5},
+        )
+
+
+def test_zero_dimensional_optimizer_float32_pin_at_lower_bound():
+    """Accept a lower bound after both pin and bound round to float32."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    space = _ConfigurationSpace.from_parameters(
+        (NumericalContinuousParameter("x", (0.7, 1.0)),)
+    )
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=space),
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.float32))]
+        ),
+    )
+    point, score = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, lambda X: X.sum(dim=-1)),
+        sampling_seed=5,
+        num_restarts=1,
+        raw_samples=1,
+        fixed={"x": 0.7},
+    )
+    assert point.dtype == torch.float32
+    assert point.item() == pytest.approx(0.7)
+    assert score.item() == pytest.approx(0.7)
+
+
+def test_float32_comp_rep_candidate_still_rejects_out_of_bounds():
+    """Reject values genuinely outside the float32-represented bounds."""
+    from baybe.multistep.layout.configuration import (
+        _ConfigurationSpace,
+        _validate_comp_rep_candidate,
+    )
+
+    space = _ConfigurationSpace.from_parameters(
+        (NumericalContinuousParameter("x", (0.7, 1.0)),)
+    )
+    with pytest.raises(IncompatibilityError, match="outside the bounds"):
+        _validate_comp_rep_candidate(torch.tensor([[0.69]], dtype=torch.float32), space)
+
+
 def test_fixed_optimizer_mixed_path_respects_pinned_ohe_and_free_levels():
     """Keep a pinned one-hot block while optimizing a remaining discrete level."""
     from baybe.multistep.layout import _ConfigurationSpace

@@ -1311,7 +1311,7 @@ def optimize_configuration_comp_rep(
         One comp-rep row with shape ``(1, d)`` and its acquisition value.
 
     Raises:
-        IncompatibilityError: If the optimizer returns invalid candidate values.
+        IncompatibilityError: If the candidate or directly evaluated score is invalid.
         IncompatibleAcquisitionFunctionError: If a required optimization API is
             unsupported.
         TypeError: If one of the seed/count arguments is not a genuine integer.
@@ -1336,11 +1336,21 @@ def optimize_configuration_comp_rep(
         try:
             value = acquisition(point.unsqueeze(-2))
         except Exception as ex:
-            if configuration_space.comp_rep_columns:
-                raise
             raise IncompatibilityError(
-                "The acquisition cannot score an empty comp-rep row."
+                f"Configuration space {configuration_space.parameter_names} has an "
+                f"invalid score: acquisition failed for "
+                f"{'an empty' if not configuration_space.comp_rep_columns else 'a'} "
+                f"comp-rep row: {ex}."
             ) from ex
+        if (
+            not isinstance(value, torch.Tensor)
+            or value.numel() != 1
+            or not torch.isfinite(value).all()
+        ):
+            raise IncompatibilityError(
+                f"Configuration space {configuration_space.parameter_names} has an "
+                f"invalid score: {value!r}."
+            )
         return point, value.reshape(-1)[0].detach()
     _validate_optimizer_api(has_discrete_parameters=code_space.has_choices)
 
@@ -1412,13 +1422,14 @@ def _validate_comp_rep_candidate(point: Tensor, space: _ConfigurationSpace) -> T
     Raises:
         IncompatibilityError: If the candidate is invalid or outside the bounds.
     """
+    import torch
+
     point = _validated_candidate(point, len(space.comp_rep_columns)).detach()
 
-    bounds = space.bounds.to_numpy(copy=True)
-    if any(
-        value < bounds[0, index] or value > bounds[1, index]
-        for index, value in enumerate(point.reshape(-1).cpu().tolist())
-    ):
+    bounds = torch.as_tensor(
+        space.bounds.to_numpy(copy=True), dtype=point.dtype, device=point.device
+    )
+    if ((point < bounds[0]) | (point > bounds[1])).any():
         raise IncompatibilityError(
             "Configuration optimization returned a candidate outside the bounds."
         )
