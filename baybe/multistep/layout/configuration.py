@@ -1329,6 +1329,8 @@ def optimize_configuration_comp_rep(
             unsupported.
         TypeError: If one of the seed/count arguments is not a genuine integer.
         ValueError: If seed/count relationships are invalid.
+        IncompatibilityError: If a fixed name or value is invalid, the candidate is
+            invalid, or free columns lie outside their bounds.
     """
     import torch
 
