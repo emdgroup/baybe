@@ -8,6 +8,7 @@ parameter product is ever constructed.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import warnings
 from collections.abc import Callable, Sequence
@@ -20,7 +21,7 @@ from attrs.validators import gt, instance_of
 from typing_extensions import override
 
 from baybe.acquisition.base import AcquisitionFunction
-from baybe.exceptions import IncompatibilityError
+from baybe.exceptions import IncompatibilityError, InfeasibilityError
 from baybe.objectives.base import Objective
 from baybe.parameters.base import DiscreteParameter
 from baybe.parameters.categorical import CategoricalParameter
@@ -198,13 +199,17 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
 
         Raises:
             IncompatibilityError: If the DAG is not product-free or a node model
-                is batched or cannot be conditioned on fantasy observations.
+                is batched, cannot be conditioned on fantasy observations, or does
+                not support posterior paths.
         """
+        from ...model import _validate_path_models
+
         if not model.dag.product_free:
             raise IncompatibilityError(
                 "The direct pKGFN policy requires a product-free DAG."
             )
         _validate_gain_models(model)
+        _validate_path_models(model)
 
     def make_gain_function(
         self,
@@ -427,6 +432,11 @@ def _action_comp_rep_batch(
 _CODE_TOLERANCE: float = 1e-6
 """Maximum numerical deviation of a returned code value."""
 
+
+class _ExcludedSingletonAction(IncompatibilityError):
+    """Signal that a parameterless context's only action is excluded."""
+
+
 _SEARCH_RETRY_MESSAGES: tuple[str, ...] = (
     "Optimization failed in `gen_candidates_scipy`",
     "Optimization failed on the second try",
@@ -614,7 +624,25 @@ def _optimize_action(
     pending: tuple[_PendingAction, ...],
     context_index: int,
 ) -> tuple[_PendingAction, float, dict[str, Any]]:
-    """Optimize only the free own parameters of one executable action."""
+    """Optimize only the free own parameters of one executable action.
+
+    Args:
+        model: The fitted network model.
+        plan: The executable node and experiment context.
+        gain_context: The finite-reference objective for the action.
+        profile: The deterministic search and sampling settings.
+        feasibility_threshold: The minimum positive local success probability.
+        cost: The action cost used to scale its score.
+        pending: Actions that must be excluded from the local search.
+        context_index: The action's position for diagnostics and tie resolution.
+
+    Returns:
+        The selected pending action, its score, and search diagnostics.
+
+    Raises:
+        IncompatibilityError: If optimization fails or returns an invalid action.
+        _ExcludedSingletonAction: If a parameterless context's only action is excluded.
+    """
     import torch
 
     node = model.dag.node_by_name[plan.node]
@@ -642,10 +670,10 @@ def _optimize_action(
         candidate = reference.new_empty((1, 0))
         score, admissible = evaluate_points(candidate)
         if not bool(admissible[0]):
-            raise IncompatibilityError(
+            raise _ExcludedSingletonAction(
                 f"The only action of node '{node.name}' in experiment "
                 f"'{plan.experiment_id}' is excluded by pending state or "
-                "feasibility; this is not proof that the context is infeasible."
+                "feasibility."
             )
         best_value = float(score[0].detach())
     else:
@@ -656,46 +684,59 @@ def _optimize_action(
 
         acquisition = _make_action_acquisition(model, evaluate_points)
         bounds = torch.as_tensor(space.bounds.T).to(reference)
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            if space.discrete_dims or space.cat_dims:
-                from botorch.optim import optimize_acqf_mixed_alternating
+        seed_payload = (
+            f"{profile.sampling_seed}:{plan.node}:{plan.experiment_id}".encode()
+        )
+        seed = int.from_bytes(hashlib.sha256(seed_payload).digest()[:8], "big") % (
+            2**63 - 1
+        )
+        devices = (
+            list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
+        )
+        with torch.random.fork_rng(devices=devices):
+            torch.manual_seed(seed)
+            if devices:
+                torch.cuda.manual_seed_all(seed)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                if space.discrete_dims or space.cat_dims:
+                    from botorch.optim import optimize_acqf_mixed_alternating
 
-                try:
-                    candidate, best = optimize_acqf_mixed_alternating(
-                        acquisition,
-                        bounds,
-                        discrete_dims=space.discrete_dims or None,
-                        cat_dims=space.cat_dims or None,
-                        options={
-                            "initialization_strategy": "random",
-                            "num_spray_points": 0,
-                            "max_discrete_values": 10**6,
-                            "maxiter_alternating": 64,
-                            "maxiter_discrete": 4,
-                            "maxiter_continuous": 8,
-                            "tol": profile.tolerance,
-                        },
-                        q=1,
-                        raw_samples=profile.raw_samples,
-                        num_restarts=profile.num_restarts,
-                    )
-                except (CandidateGenerationError, UnsupportedError) as ex:
-                    raise IncompatibilityError(f"{description} failed.") from ex
-            else:
-                from botorch.optim import optimize_acqf
+                    try:
+                        candidate, best = optimize_acqf_mixed_alternating(
+                            acquisition,
+                            bounds,
+                            discrete_dims=space.discrete_dims or None,
+                            cat_dims=space.cat_dims or None,
+                            options={
+                                "initialization_strategy": "random",
+                                "num_spray_points": 0,
+                                "max_discrete_values": 10**6,
+                                "maxiter_alternating": 64,
+                                "maxiter_discrete": 4,
+                                "maxiter_continuous": 8,
+                                "tol": profile.tolerance,
+                            },
+                            q=1,
+                            raw_samples=profile.raw_samples,
+                            num_restarts=profile.num_restarts,
+                        )
+                    except (CandidateGenerationError, UnsupportedError) as ex:
+                        raise IncompatibilityError(f"{description} failed.") from ex
+                else:
+                    from botorch.optim import optimize_acqf
 
-                try:
-                    candidate, best = optimize_acqf(
-                        acquisition,
-                        bounds,
-                        q=1,
-                        num_restarts=profile.num_restarts,
-                        raw_samples=profile.raw_samples,
-                        options={"maxiter": 200, "ftol": profile.tolerance},
-                    )
-                except (CandidateGenerationError, UnsupportedError) as ex:
-                    raise IncompatibilityError(f"{description} failed.") from ex
+                    try:
+                        candidate, best = optimize_acqf(
+                            acquisition,
+                            bounds,
+                            q=1,
+                            num_restarts=profile.num_restarts,
+                            raw_samples=profile.raw_samples,
+                            options={"maxiter": 200, "ftol": profile.tolerance},
+                        )
+                    except (CandidateGenerationError, UnsupportedError) as ex:
+                        raise IncompatibilityError(f"{description} failed.") from ex
         _raise_for_search_warnings(caught, description=description)
         candidate = candidate.detach().reshape(-1, space.dimension)
         _validate_returned_candidate(candidate, space, description=description)
@@ -755,6 +796,7 @@ def recommend_direct(
     Raises:
         IncompatibilityError: If no context exists, the policy or model is
             unsupported, or a local action search fails.
+        InfeasibilityError: If all contexts have a provably excluded singleton action.
     """
     policy.validate_model(model)
     if not plans:
@@ -776,17 +818,25 @@ def recommend_direct(
 
     scored: list[tuple[float, int, _PendingAction, dict[str, Any]]] = []
     for context_index, plan in enumerate(plans):
-        action, score, diagnostics = _optimize_action(
-            model=model,
-            plan=plan,
-            gain_context=gain_context,
-            profile=profile,
-            feasibility_threshold=feasibility_threshold,
-            cost=_get_action_cost(model.dag, plan, cost_mode),
-            pending=pending,
-            context_index=context_index,
-        )
+        try:
+            action, score, diagnostics = _optimize_action(
+                model=model,
+                plan=plan,
+                gain_context=gain_context,
+                profile=profile,
+                feasibility_threshold=feasibility_threshold,
+                cost=_get_action_cost(model.dag, plan, cost_mode),
+                pending=pending,
+                context_index=context_index,
+            )
+        except _ExcludedSingletonAction:
+            continue
         scored.append((score, context_index, action, diagnostics))
+
+    if not scored:
+        raise InfeasibilityError(
+            "All executable contexts have a provably excluded singleton action."
+        )
 
     best_score = max(item[0] for item in scored)
     # Stable tie rule: the earliest existing context wins among equal scores.

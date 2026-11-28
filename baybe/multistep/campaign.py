@@ -187,11 +187,12 @@ class MultiStepCampaign(SerialMixin):
     )
     """The graph-aware policy or stock acquisition function.
 
-    ``None`` selects :class:`~baybe.multistep.DirectPartialKnowledgeGradientFN`,
-    which requires a product-free DAG, ``batch_size=1``, a scalar numerical
-    objective, and node surrogates that support GP priors and fantasy
-    conditioning. Non-product-free DAGs need an explicit stock acquisition or a
-    graph-aware policy.
+    This campaign-level value takes precedence over any acquisition configured on
+    the two-phase recommender. If both are ``None``, the campaign selects
+    :class:`~baybe.multistep.DirectPartialKnowledgeGradientFN`, which requires a
+    product-free DAG, ``batch_size=1``, a scalar numerical objective, and node
+    surrogates that support GP priors and fantasy conditioning. Non-product-free
+    DAGs need an explicit stock acquisition or a graph-aware policy.
     Graph-aware policies that do not derive from BayBE's
     :class:`~baybe.acquisition.base.AcquisitionFunction` can be used at runtime,
     but cannot currently be serialized as part of a campaign.
@@ -1052,14 +1053,6 @@ class MultiStepCampaign(SerialMixin):
             raise IncompatibilityError(
                 "Multi-step campaigns support only the acquisition_function setting "
                 "of the BotorchRecommender; configure node surrogates on the DAG."
-            )
-        if (
-            self.acquisition_function is not None
-            and bayesian.acquisition_function is not None
-        ):
-            raise IncompatibilityError(
-                "Configure the acquisition either on the campaign or on its "
-                "BotorchRecommender, not both."
             )
         acquisition_function = self.acquisition_function
         if acquisition_function is None:

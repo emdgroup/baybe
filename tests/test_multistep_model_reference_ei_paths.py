@@ -153,6 +153,7 @@ def test_discrete_support_limit_is_checked_before_full_searchspace_access():
     class DagWithoutFullSearchspace:
         """Expose only inputs the cheap context check is allowed to inspect."""
 
+        product_free = False
         parameter_by_name = {"x": parameter}
         objective = NumericalTarget("utility").to_objective()
         nodes = ()
@@ -165,9 +166,124 @@ def test_discrete_support_limit_is_checked_before_full_searchspace_access():
         MREI().validate_context(DagWithoutFullSearchspace(), object(), 1)
 
 
+def test_product_free_dag_rejects_mrei_before_product_materialization(monkeypatch):
+    from baybe.searchspace.core import SearchSpace
+
+    dag = MultiStepDAG(
+        nodes=(
+            MultiStepNode(
+                name="root",
+                output="utility",
+                inputs=(NumericalDiscreteParameter("x", (0.0, 1.0)),),
+            ),
+        ),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+
+    def forbid_product(*args, **kwargs):
+        pytest.fail("product-free validation materialized a search-space product")
+
+    monkeypatch.setattr(SearchSpace, "from_product", forbid_product)
+
+    with pytest.raises(IncompatibilityError, match="product-free"):
+        MREI().validate_context(dag, object(), 1)
+
+
+def test_pending_fantasies_are_stable_when_node_action_order_changes():
+    import torch
+
+    from baybe.multistep.acquisition.kgfn.references import _derive_seed
+    from baybe.multistep.data import _PendingAction
+
+    class ConditioningHarness:
+        def __init__(self):
+            self.dag = SimpleNamespace(
+                node_by_name={"first": object(), "second": object()},
+                context=SimpleNamespace(input_names=lambda _node: ("x",)),
+            )
+
+        def transform_node_inputs(self, _name, frame):
+            return torch.as_tensor(
+                frame.to_numpy(dtype=float, copy=True), dtype=torch.double
+            ).unsqueeze(-2)
+
+        def sample_node_observations(self, name, inputs, num_samples, sampling_seed):
+            generator = torch.Generator().manual_seed(
+                _derive_seed(sampling_seed, name, "pending-observation")
+            )
+            return torch.rand(
+                (num_samples, inputs.shape[0]),
+                generator=generator,
+                dtype=inputs.dtype,
+            )
+
+        def condition_on_node_observations(self, observations):
+            return observations
+
+    pending = (
+        _PendingAction("first", {"x": 0.25}, "exp-1"),
+        _PendingAction("second", {"x": 0.75}, "exp-2"),
+    )
+    forward = MultiStepModel.condition_on_pending(
+        ConditioningHarness(), pending, num_fantasies=3, sampling_seed=17
+    )
+    reversed_order = MultiStepModel.condition_on_pending(
+        ConditioningHarness(),
+        tuple(reversed(pending)),
+        num_fantasies=3,
+        sampling_seed=17,
+    )
+
+    for expected, actual in zip(forward, reversed_order, strict=True):
+        assert set(expected) == set(actual) == {"first", "second"}
+        for node_name in expected:
+            torch.testing.assert_close(
+                expected[node_name], actual[node_name], atol=0, rtol=0
+            )
+
+
+def test_stock_recommendation_rejects_product_free_dag_before_materialization(
+    monkeypatch,
+):
+    from baybe.multistep.acquisition import recommend_stock
+    from baybe.searchspace.core import SearchSpace
+
+    dag = MultiStepDAG(
+        nodes=(
+            MultiStepNode(
+                name="root",
+                output="utility",
+                inputs=(NumericalDiscreteParameter("x", (0.0, 1.0)),),
+            ),
+        ),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    model = SimpleNamespace(dag=dag)
+
+    def forbid_product(*args, **kwargs):
+        pytest.fail("stock validation materialized a search-space product")
+
+    monkeypatch.setattr(SearchSpace, "from_product", forbid_product)
+
+    with pytest.raises(IncompatibilityError, match="product-free"):
+        recommend_stock(
+            model,
+            object(),
+            {},
+            (),
+            (),
+            acquisition_function=MREI(),
+            score_scale="linear",
+            batch_size=1,
+        )
+
+
 def test_context_rejects_batches_and_constrained_node_spaces():
     objective = NumericalTarget("utility").to_objective()
     dag = SimpleNamespace(
+        product_free=False,
         objective=objective,
         parameter_by_name={},
         nodes=(SimpleNamespace(searchspace=SimpleNamespace(is_constrained=True)),),
@@ -177,6 +293,49 @@ def test_context_rejects_batches_and_constrained_node_spaces():
         MREI().validate_context(dag, object(), 2)
     with pytest.raises(IncompatibilityError, match="constrained node search spaces"):
         MREI().validate_context(dag, object(), 1)
+
+
+def test_direct_policy_rejects_unsupported_path_model_before_references(monkeypatch):
+    import torch
+    from botorch.models import SingleTaskGP
+    from gpytorch.kernels import LinearKernel
+
+    from baybe.multistep import DirectPartialKnowledgeGradientFN
+    from baybe.multistep.acquisition.kgfn import references
+    from baybe.multistep.acquisition.kgfn.direct import recommend_direct
+    from baybe.multistep.data import _ExecutablePlan
+
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    gp = SingleTaskGP(
+        torch.tensor([[0.0], [1.0]], dtype=torch.double),
+        torch.tensor([[0.0], [1.0]], dtype=torch.double),
+        covar_module=LinearKernel(),
+    )
+    model = SimpleNamespace(
+        dag=dag,
+        get_node_model=lambda _name: gp,
+    )
+    plan = _ExecutablePlan(experiment_id="exp-1", node="root", is_new=True)
+    monkeypatch.setattr(
+        references,
+        "_terminal_mean_max",
+        lambda *args, **kwargs: pytest.fail("baseline search ran before path check"),
+    )
+
+    with pytest.raises(
+        IncompatibilityError,
+        match="Posterior paths support only.*node 'root'.*LinearKernel",
+    ):
+        recommend_direct(model, (plan,), policy=DirectPartialKnowledgeGradientFN())
 
 
 def test_thompson_draw_is_stable_across_reordered_and_chunked_inputs(
@@ -1273,9 +1432,7 @@ def test_stock_recommendation_selects_between_competing_next_nodes(
         "make_botorch_branches",
         lambda *_args, **_kwargs: (object(),),
     )
-    monkeypatch.setattr(
-        acquisition_stock, "_stock_fixed_parameters", lambda *_args: {}
-    )
+    monkeypatch.setattr(acquisition_stock, "_stock_fixed_parameters", lambda *_args: {})
     monkeypatch.setattr(
         acquisition_stock,
         "_stock_discrete_candidates",
@@ -1559,9 +1716,7 @@ def test_stock_path_builds_one_shared_reference_branch_set(
         ModelReferenceExpectedImprovement, "make_botorch_branches", make_branches
     )
     monkeypatch.setattr(model_reference_ei, "_draw_model_reference_seed", draw_seed)
-    monkeypatch.setattr(
-        acquisition_stock, "_stock_fixed_parameters", lambda *_args: {}
-    )
+    monkeypatch.setattr(acquisition_stock, "_stock_fixed_parameters", lambda *_args: {})
     monkeypatch.setattr(
         acquisition_stock, "_stock_discrete_candidates", lambda *_args: ({},)
     )

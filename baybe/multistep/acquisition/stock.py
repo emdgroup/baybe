@@ -402,8 +402,8 @@ def recommend_stock(
         The selected executable actions in descending score order.
 
     Raises:
-        IncompatibilityError: If the DAG search space is unsupported, required
-            reference measurements are unavailable, an acquisition score is
+        IncompatibilityError: If the DAG is product-free or otherwise unsupported,
+            required reference measurements are unavailable, an acquisition score is
             invalid, or fewer distinct executable actions than requested exist.
         InfeasibilityError: If no candidate reaches the local success threshold.
     """
@@ -412,6 +412,12 @@ def recommend_stock(
     is_model_reference = isinstance(
         acquisition_function, ModelReferenceExpectedImprovement
     )
+
+    if model.dag.product_free:
+        raise IncompatibilityError(
+            "Stock acquisitions do not support product-free DAGs; use the direct "
+            "pKGFN policy instead."
+        )
 
     searchspace = model.dag.full_searchspace
     if searchspace.is_constrained:

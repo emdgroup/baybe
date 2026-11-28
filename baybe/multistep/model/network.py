@@ -1846,7 +1846,21 @@ class _MultiStepModelBase(_ModelBase):
 
         node_inputs: dict[str, Tensor] = {}
         node_samples: dict[str, Tensor] = {}
-        for index, (node_name, actions) in enumerate(grouped.items()):
+        for node_name in sorted(grouped):
+            actions = sorted(
+                grouped[node_name],
+                key=lambda action: (
+                    action.experiment_id,
+                    tuple(
+                        (name, repr(value))
+                        for name, value in sorted(action.inputs.items())
+                    ),
+                    tuple(
+                        (name, repr(reference))
+                        for name, reference in sorted(action.parent_refs.items())
+                    ),
+                ),
+            )
             node = self.dag.node_by_name.get(node_name)
             if node is None:
                 raise IncompatibilityError(
@@ -1862,7 +1876,7 @@ class _MultiStepModelBase(_ModelBase):
                 node_name,
                 inputs,
                 num_fantasies,
-                sampling_seed + 2 * index,
+                sampling_seed,
             )
 
         return tuple(
@@ -1872,7 +1886,7 @@ class _MultiStepModelBase(_ModelBase):
                         node_inputs[node_name],
                         node_samples[node_name][fantasy_index],
                     )
-                    for node_name in grouped
+                    for node_name in sorted(grouped)
                 }
             )
             for fantasy_index in range(num_fantasies)

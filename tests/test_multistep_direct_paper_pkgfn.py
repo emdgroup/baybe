@@ -160,6 +160,68 @@ def test_local_points_have_valid_discrete_levels():
     )
 
 
+def test_search_set_projects_optimizer_points_before_evaluating(monkeypatch):
+    """Optimizer outputs are projected before inclusion or baseline evaluation."""
+    model = _model(
+        CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c")),
+        NumericalDiscreteParameter("near", (0.0, 1.0)),
+    )
+    profile = _profile(num_ts=1, num_local=1)
+    space = model.dag._configuration_space
+    raw = torch.as_tensor(
+        space.transform(
+            pd.DataFrame(
+                [{"kind": "b", "near": 0.0}],
+                columns=space.parameter_names,
+            )
+        ).to_numpy(dtype=float),
+        dtype=torch.double,
+    )
+    raw[0, space.comp_rep_columns.index("kind_b")] = 0.5
+    raw[0, space.comp_rep_columns.index("kind_c")] = 0.5
+    raw[0, space.comp_rep_columns.index("near")] = 0.05
+    optimizer_calls = 0
+
+    def fake_optimizer(*args, **kwargs):
+        nonlocal optimizer_calls
+        optimizer_calls += 1
+        return raw.clone()
+
+    monkeypatch.setattr(
+        "baybe.multistep.layout.configuration.optimize_configuration_comp_rep",
+        fake_optimizer,
+    )
+    monkeypatch.setattr(
+        references,
+        "_make_terminal_path_value",
+        lambda *args, **kwargs: lambda points: points.sum(dim=-1),
+    )
+    monkeypatch.setattr(
+        references,
+        "_terminal_means_from_model",
+        lambda model, points, **kwargs: points.sum(dim=-1),
+    )
+
+    points, baseline = references._make_paper_search_set(model, profile)
+
+    assert optimizer_calls == 2
+    assert points.shape == (3, 1, len(space.comp_rep_columns))
+    decoded = pd.concat(
+        [references._configuration_from_comp_rep(space, row) for row in points[:, 0]],
+        ignore_index=True,
+    )
+    expected = torch.as_tensor(
+        space.transform(decoded).to_numpy(dtype=float), dtype=torch.double
+    )
+    torch.testing.assert_close(points[:, 0], expected)
+    assert set(decoded["kind"]) <= {"b", "c"}
+    assert set(decoded["near"]) <= {0.0, 1.0}
+    assert decoded.loc[0, "kind"] == "b"
+    assert decoded.loc[0, "near"] == 0.0
+    torch.testing.assert_close(baseline, expected[0].sum())
+    assert baseline.item() != raw.sum().item()
+
+
 @pytest.mark.parametrize(
     "encoding",
     [

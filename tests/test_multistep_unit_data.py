@@ -237,6 +237,22 @@ def test_history_must_match_the_referenced_parent_output() -> None:
         data.validate(dag)
 
 
+def test_process_bound_child_requires_complete_parent_references() -> None:
+    """Process-bound child observations must verify every parent output."""
+    dag = _make_chain()
+    child = NodeMeasurement(
+        node="mid",
+        inputs={"x1": 0.2, "root_out": 1.0},
+        output=2.0,
+        experiment_id="exp-1",
+    )
+    with pytest.raises(IncompatibilityError, match="parent references.*incomplete"):
+        MultiStepData.empty().add(child).validate(dag)
+
+    root, valid_child, _ = _make_chain_measurements()
+    MultiStepData.empty().add(root, valid_child).validate(dag)
+
+
 @pytest.mark.parametrize(
     ("inputs", "reason"),
     [

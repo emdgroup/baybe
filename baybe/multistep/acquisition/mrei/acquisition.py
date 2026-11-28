@@ -195,9 +195,13 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
             batch_size: Requested recommendation count.
 
         Raises:
-            IncompatibilityError: If the objective, parameter space, or batch size is
-                unsupported.
+            IncompatibilityError: If the DAG is product-free or the objective,
+                parameter space, or batch size is unsupported.
         """
+        if dag.product_free:
+            raise IncompatibilityError(
+                "Model-reference EI does not support product-free DAGs."
+            )
         if batch_size != 1:
             raise IncompatibilityError(
                 f"{self.__class__.__name__} supports only batch_size=1."

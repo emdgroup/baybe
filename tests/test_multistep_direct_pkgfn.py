@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from baybe.exceptions import IncompatibilityError
+from baybe.exceptions import IncompatibilityError, InfeasibilityError
 from baybe.multistep import (
     DirectPartialKnowledgeGradientFN,
     MultiStepDAG,
@@ -329,6 +329,75 @@ class _OptimizationModel(_ActionModel):
         return torch.ones(inputs.shape[:-2], dtype=torch.double)
 
 
+class _MultiNodeOptimizationModel:
+    def __init__(self, nodes, *, excluded=()):
+        self.nodes = {node.name: node for node in nodes}
+        self.excluded = set(excluded)
+        self.dag = SimpleNamespace(product_free=True, node_by_name=self.nodes)
+        self._node_models = {
+            name: SimpleNamespace(
+                batch_shape=torch.Size(), condition_on_observations=lambda *a, **k: None
+            )
+            for name in self.nodes
+        }
+
+    def parameters(self):
+        return iter((torch.zeros(1, dtype=torch.double),))
+
+    def transform_node_inputs(self, name, frame):
+        comp = self.nodes[name]._own_parameter_layout.transform(frame)
+        return torch.as_tensor(
+            comp.to_numpy(dtype=float, copy=True), dtype=torch.double
+        )
+
+    def get_node_model_columns(self, name):
+        return self.nodes[name]._own_parameter_layout.comp_rep_columns
+
+    def get_node_model(self, name):
+        return self._node_models[name]
+
+    def _predict_feasibility_tensor(self, name, inputs):
+        probability = 0.0 if name in self.excluded else 1.0
+        return torch.full(inputs.shape[:-2], probability, dtype=torch.double)
+
+
+def _patch_direct_recommendation(monkeypatch, model):
+    monkeypatch.setattr(multistep_direct, "_validate_gain_models", lambda model: None)
+    monkeypatch.setattr(
+        "baybe.multistep.model._validate_path_models", lambda model: None
+    )
+    monkeypatch.setattr(
+        multistep_direct,
+        "_make_paper_search_set",
+        lambda *args, **kwargs: (
+            torch.zeros((1, 1, 1), dtype=torch.double),
+            torch.tensor(0.0, dtype=torch.double),
+        ),
+    )
+    monkeypatch.setattr(
+        multistep_direct,
+        "_make_gain_context",
+        lambda *args, **kwargs: multistep_direct._GainContext(
+            evaluate=lambda node, inputs: torch.ones(
+                inputs.shape[:-2], dtype=torch.double
+            ),
+            num_branches=1,
+            num_references=1,
+        ),
+    )
+    monkeypatch.setattr(multistep_direct, "_get_action_cost", lambda *args: 1.0)
+
+
+def _singleton_node(name):
+    return MultiStepNode(
+        name=name,
+        output=f"{name}_out",
+        inputs=(
+            CategoricalParameter(f"{name}_fixed", ("u", "v"), active_values=("v",)),
+        ),
+    )
+
+
 def _optimize_test_action(
     model,
     gain_context,
@@ -354,6 +423,65 @@ def _optimize_test_action(
         pending=(),
         context_index=0,
     )
+
+
+def test_recommend_direct_skips_an_excluded_singleton_context(monkeypatch):
+    nodes = (_singleton_node("excluded"), _singleton_node("viable"))
+    model = _MultiNodeOptimizationModel(nodes, excluded=("excluded",))
+    _patch_direct_recommendation(monkeypatch, model)
+    plans = tuple(
+        _ExecutablePlan(experiment_id="exp-1", node=node.name, is_new=True)
+        for node in nodes
+    )
+
+    action, diagnostics = multistep_direct.recommend_direct(
+        model, plans, policy=DirectPartialKnowledgeGradientFN()
+    )
+
+    assert action.node == "viable"
+    assert diagnostics["selected_context_index"] == 1
+    assert tuple(context["node"] for context in diagnostics["contexts"]) == ("viable",)
+
+
+def test_recommend_direct_raises_infeasibility_when_all_singletons_are_excluded(
+    monkeypatch,
+):
+    nodes = (_singleton_node("first"), _singleton_node("second"))
+    model = _MultiNodeOptimizationModel(nodes, excluded=("first", "second"))
+    _patch_direct_recommendation(monkeypatch, model)
+    plans = tuple(
+        _ExecutablePlan(experiment_id="exp-1", node=node.name, is_new=True)
+        for node in nodes
+    )
+
+    with pytest.raises(InfeasibilityError, match="All executable contexts"):
+        multistep_direct.recommend_direct(
+            model, plans, policy=DirectPartialKnowledgeGradientFN()
+        )
+
+
+def test_recommend_direct_preserves_non_singleton_optimizer_failures(monkeypatch):
+    import botorch.optim
+    from botorch.exceptions.errors import CandidateGenerationError
+
+    node = MultiStepNode(
+        name="continuous",
+        output="y",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    model = _MultiNodeOptimizationModel((node,))
+    _patch_direct_recommendation(monkeypatch, model)
+
+    def fail_optimizer(*args, **kwargs):
+        raise CandidateGenerationError("intentional test failure")
+
+    monkeypatch.setattr(botorch.optim, "optimize_acqf", fail_optimizer)
+    plan = _ExecutablePlan(experiment_id="exp-1", node=node.name, is_new=True)
+
+    with pytest.raises(IncompatibilityError, match="local action search.*failed"):
+        multistep_direct.recommend_direct(
+            model, (plan,), policy=DirectPartialKnowledgeGradientFN()
+        )
 
 
 def test_optimize_action_finds_mixed_local_optimum():
@@ -445,6 +573,47 @@ def test_optimize_action_reaches_middle_categorical_level():
     assert action.inputs["c"] == "b"
     assert action.inputs["x"] == pytest.approx(0.5, abs=1e-2)
     assert score == pytest.approx(1.0, abs=1e-5)
+
+
+def test_optimize_action_is_seeded_and_restores_ambient_torch_rng(monkeypatch):
+    import botorch.optim
+
+    node = MultiStepNode(
+        name="leaf",
+        output="y",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    model = _OptimizationModel(node)
+    context = multistep_direct._GainContext(
+        evaluate=lambda node_arg, inputs: inputs[..., 0, 0],
+        num_branches=1,
+        num_references=1,
+    )
+
+    def stochastic_optimizer(acquisition, bounds, **kwargs):
+        candidate = bounds[0] + torch.rand((1, 1), dtype=bounds.dtype) * (
+            bounds[1] - bounds[0]
+        )
+        return candidate, torch.zeros(1, dtype=candidate.dtype)
+
+    monkeypatch.setattr(botorch.optim, "optimize_acqf", stochastic_optimizer)
+    profile = TerminalSearchProfile(
+        num_network_samples=1,
+        sampling_seed=41,
+        raw_samples=4,
+        num_restarts=1,
+    )
+    results = []
+    for ambient_seed in (3, 29):
+        torch.manual_seed(ambient_seed)
+        torch.rand(5)
+        state_before = torch.random.get_rng_state().clone()
+        action, score, _ = _optimize_test_action(model, context, profile=profile)
+        state_after = torch.random.get_rng_state()
+        assert torch.equal(state_after, state_before)
+        results.append((action.inputs["x"], score))
+
+    assert results[0] == pytest.approx(results[1])
 
 
 def test_optimize_action_skips_botorch_without_free_dimensions(monkeypatch):

@@ -982,7 +982,9 @@ class MultiStepData(SerialMixin):
                 failed.add((measurement.experiment_id, measurement.node))
             inputs_by_node.setdefault(node.name, []).append(dict(measurement.inputs))
 
-            if measurement.parent_refs:
+            if measurement.parent_refs or (
+                measurement.experiment_id is not None and dag.parents_of(node.name)
+            ):
                 if set(measurement.parent_refs) != set(dag.parents_of(node.name)):
                     raise IncompatibilityError(
                         f"The parent references of node '{node.name}' are incomplete."

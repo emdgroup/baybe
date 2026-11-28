@@ -129,17 +129,37 @@ def _maximize_value(
         num_restarts=num_restarts,
         raw_samples=raw_samples,
     )
-    if point.ndim != 2 or point.shape[0] != 1:
+    space = model.dag._configuration_space
+    expected_shape = (1, len(space.comp_rep_columns))
+    if point.shape != expected_shape:
         raise IncompatibilityError(
             f"The '{part}' optimizer returned point shape {tuple(point.shape)}; "
-            "expected (1, d)."
+            f"expected {expected_shape}."
         )
-    point_value = value(point)
+
+    try:
+        configuration = _configuration_from_comp_rep(space, point[0])
+        projected = torch.as_tensor(
+            space.transform(configuration).to_numpy(dtype=float, copy=True),
+            dtype=point.dtype,
+            device=point.device,
+        )
+    except (IncompatibilityError, TypeError, ValueError) as ex:
+        raise IncompatibilityError(
+            f"The '{part}' optimizer returned an invalid point: {ex}"
+        ) from ex
+    if projected.shape != expected_shape or not torch.isfinite(projected).all():
+        raise IncompatibilityError(
+            f"The '{part}' optimizer returned an invalid projected point with "
+            f"shape {tuple(projected.shape)}."
+        )
+
+    point_value = value(projected)
     if point_value.numel() != 1 or not torch.isfinite(point_value).all():
         raise IncompatibilityError(
             f"The '{part}' optimizer returned a non-finite terminal value."
         )
-    return point_value.reshape(()), point.unsqueeze(-2)
+    return point_value.reshape(()), projected.unsqueeze(-2)
 
 
 def _ts_maximizers(

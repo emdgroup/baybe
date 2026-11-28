@@ -142,6 +142,18 @@ def _plan_action(plan: _ExecutablePlan, dag: MultiStepDAG) -> _PendingAction:
     )
 
 
+def _install_acquisition_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove the path-model check the fake network could not satisfy.
+
+    Path validation has its own regression test. The cost tests replace every
+    path-consuming step with deterministic stubs, so validating the fake node
+    models would only test the stub itself.
+    """
+    monkeypatch.setattr(
+        "baybe.multistep.model._validate_path_models", lambda model: None
+    )
+
+
 def _install_analytic_direct(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -149,6 +161,7 @@ def _install_analytic_direct(
     probability: float = 0.5,
 ) -> list[tuple[str, float]]:
     """Fix gain and local probability while keeping the real cost arithmetic."""
+    _install_acquisition_stubs(monkeypatch)
     captured: list[tuple[str, float]] = []
 
     def fake_optimize_action(*, model, plan, cost, context_index, **_kwargs):
@@ -484,6 +497,8 @@ def test_direct_policy_serialization_roundtrip(
 
 
 def test_recommend_direct_stable_tie_breaking(monkeypatch):
+    _install_acquisition_stubs(monkeypatch)
+
     def fake_optimize_action(*, model, plan, cost, context_index, **_kwargs):
         return (
             _plan_action(plan, model.dag),

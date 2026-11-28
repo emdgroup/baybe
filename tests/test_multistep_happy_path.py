@@ -84,7 +84,11 @@ def test_campaign_happy_path_advances_from_root_to_child(dag):
         NodeMeasurement(node="root", inputs={"x": 0.0}, output=0.0),
         NodeMeasurement(node="root", inputs={"x": 1.0}, output=1.0),
     )
-    campaign = MultiStepCampaign.from_dag(dag, acquisition_function=MREI())
+    # MREI is a stock acquisition, which the product-free contract reserves for
+    # the direct pKGFN policy, so this boundary test uses the legacy search-space
+    # path with the same node topology.
+    stock_dag = MultiStepDAG(nodes=dag.nodes, objective=dag.objective)
+    campaign = MultiStepCampaign.from_dag(stock_dag, acquisition_function=MREI())
     campaign.data = data
 
     root_action = campaign.recommend()

@@ -319,12 +319,8 @@ def test_cost_basis_preserves_linear_and_log_scoring(
     gains = torch.tensor([6.0], dtype=torch.float64)
     probabilities = torch.tensor([0.5], dtype=torch.float64)
 
-    linear_score = _score_actions(
-        gains, probabilities, cost, scale="linear"
-    )
-    log_score = _score_actions(
-        gains.log(), probabilities, cost, scale="log"
-    )
+    linear_score = _score_actions(gains, probabilities, cost, scale="linear")
+    log_score = _score_actions(gains.log(), probabilities, cost, scale="log")
 
     assert linear_score.item() == expected_score
     torch.testing.assert_close(log_score.exp(), linear_score, atol=1e-12, rtol=1e-12)
@@ -340,9 +336,7 @@ def test_zero_success_remains_unselectable(scale: str) -> None:
         values = values.log()
     probabilities = torch.tensor([0.0], dtype=torch.float64)
 
-    score = _score_actions(
-        values, probabilities, 2.0, scale=scale
-    )
+    score = _score_actions(values, probabilities, 2.0, scale=scale)
 
     assert torch.isneginf(score).all()
 
@@ -877,6 +871,54 @@ def test_campaign_forwards_cost_mode_to_both_recommenders(
     campaign.recommend()
 
     assert received_modes == ["node"]
+
+
+def test_campaign_acquisition_overrides_recommender_acquisition(monkeypatch):
+    from baybe.multistep.data import _ExecutablePlan
+
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    plan = _ExecutablePlan(experiment_id="exp-1", node="root", is_new=True)
+    campaign = MultiStepCampaign.from_dag(
+        dag,
+        acquisition_function=DirectPartialKnowledgeGradientFN(),
+        recommender=TwoPhaseMetaRecommender(
+            recommender=BotorchRecommender(acquisition_function=qExpectedImprovement())
+        ),
+    )
+    selected = campaign.recommender.recommender
+    monkeypatch.setattr(
+        TwoPhaseMetaRecommender, "select_recommender", lambda *a, **k: selected
+    )
+    monkeypatch.setattr(campaign, "_fit_node_models", lambda: None)
+    monkeypatch.setattr(campaign, "_executable_plans", lambda: (plan,))
+    campaign.model = SimpleNamespace(dag=dag)
+    calls = []
+
+    def direct(*args, **kwargs):
+        calls.append("direct")
+        return _PendingAction("root", {"x": 0.5}, "exp-1"), {}
+
+    def stock(*args, **kwargs):
+        calls.append("stock")
+        return []
+
+    monkeypatch.setattr(multistep_campaign, "recommend_direct", direct)
+    monkeypatch.setattr(multistep_campaign, "recommend_stock", stock)
+
+    result = campaign.recommend()
+
+    assert calls == ["direct"]
+    assert result.loc[0, "node"] == "root"
+    assert result.loc[0, "x"] == 0.5
 
 
 @pytest.mark.parametrize(
