@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+import baybe.multistep.acquisition.stock as acquisition_stock
 from baybe.acquisition import qExpectedImprovement
 from baybe.multistep import (
     DirectPartialKnowledgeGradientFN,
@@ -124,6 +125,8 @@ def test_policy_recommends_without_building_a_product(monkeypatch, policy_factor
     monkeypatch.setattr(SearchSpace, "from_product", classmethod(forbidden))
     monkeypatch.setattr(SubspaceDiscrete, "from_product", classmethod(forbidden))
     monkeypatch.setattr(SubspaceContinuous, "from_product", classmethod(forbidden))
+    monkeypatch.setattr(acquisition_stock, "_N_RESTARTS", 2)
+    monkeypatch.setattr(acquisition_stock, "_N_RAW_SAMPLES", 8)
 
     torch.manual_seed(0)
     policy = policy_factory()
