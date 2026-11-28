@@ -194,17 +194,9 @@ class _MultiStepModelBase(_ModelBase):
             The model publishing the provided node models.
 
         Raises:
-            IncompatibilityError: If the DAG is product-free, a DAG node has no model,
-                a model belongs to an unknown node, or a model's output count does not
-                match its node.
+            IncompatibilityError: If a DAG node has no model, a model belongs to an
+                unknown node, or a model's output count does not match its node.
         """
-        if dag.product_free:
-            raise IncompatibilityError(
-                "The product-free multi-step path rejects externally fitted node "
-                "models: their input order, transforms, and fantasy support cannot "
-                "be verified from the DAG alone. Fit the network through its own "
-                "training data instead."
-            )
         model = cls(
             dag=dag,
             num_network_samples=num_network_samples,
@@ -539,7 +531,6 @@ class _MultiStepModelBase(_ModelBase):
                 self.dag.context,
                 node,
                 measurements,
-                product_free=self.dag.product_free,
             )
         return _make_local_surrogate(
             node,
@@ -590,7 +581,6 @@ class _MultiStepModelBase(_ModelBase):
                     self.dag.context,
                     node,
                     training_raw[list(input_names)],
-                    product_free=self.dag.product_free,
                 )
                 test_inputs = raw_frame.iloc[known_test_positions][list(input_names)]
                 for output_name in constrained_outputs:
@@ -621,9 +611,7 @@ class _MultiStepModelBase(_ModelBase):
                                     node,
                                     output_name,
                                     posterior,
-                                    posterior_index=(
-                                        0 if self.dag.product_free else None
-                                    ),
+                                    posterior_index=0,
                                 ).reshape(-1)
                     except Exception as ex:
                         raise IncompatibilityError(
@@ -672,7 +660,7 @@ class _MultiStepModelBase(_ModelBase):
             classifier.fit(feature_searchspace, target.to_objective(), classifier_frame)
         return classifier, feature_names
 
-    def _validate_product_free_fit(
+    def _validate_layout_fit(  # noqa: DOC502
         self,
         node_frames: Mapping[str, pd.DataFrame],
         feasibility_frames: Mapping[str, pd.DataFrame],
@@ -707,7 +695,6 @@ class _MultiStepModelBase(_ModelBase):
                 self.dag.context,
                 node,
                 frame[list(self.dag.context.input_names(node))],
-                product_free=True,
             )
         for node_name, frame in feasibility_frames.items():
             if node_name in layouts:
@@ -724,7 +711,6 @@ class _MultiStepModelBase(_ModelBase):
                 self.dag.context,
                 node,
                 frame[list(self.dag.context.input_names(node))],
-                product_free=True,
             )
         for node_name, layout in layouts.items():
             node = self.dag.node_by_name[node_name]
@@ -973,16 +959,14 @@ class _MultiStepModelBase(_ModelBase):
                 self.dag.context,
                 node,
                 frame[list(self.dag.context.input_names(node))],
-                product_free=self.dag.product_free,
             )
-        if self.dag.product_free:
-            # Nodes without enough output rows are skipped above, but existing raw
-            # feasibility data still cross-fits their output templates later.
-            self._validate_product_free_fit(
-                {node_name: node_frames[node_name] for node_name in fit_searchspaces},
-                feasibility_frames,
-                include_training_view_auxiliaries=False,
-            )
+        # Nodes without enough output rows are skipped above, but existing raw
+        # feasibility data still cross-fits their output templates later.
+        self._validate_layout_fit(
+            {node_name: node_frames[node_name] for node_name in fit_searchspaces},
+            feasibility_frames,
+            include_training_view_auxiliaries=False,
+        )
         for node_name in self._node_names:
             node = self.dag.node_by_name[node_name]
 
@@ -1138,7 +1122,6 @@ class _MultiStepModelBase(_ModelBase):
                 self.dag.context,
                 node,
                 inputs[list(self.dag.context.input_names(node))],
-                product_free=self.dag.product_free,
             )
         import torch
 
@@ -1568,7 +1551,6 @@ class _MultiStepModelBase(_ModelBase):
             self.dag.context,
             node,
             pd.DataFrame([outputs]),
-            product_free=self.dag.product_free,
         ).comp_rep_columns
 
     def make_node_fantasies(

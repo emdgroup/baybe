@@ -1,4 +1,4 @@
-"""Functional tests for the product-free factorized input layout and DAG opt-in.
+"""Functional tests for the product-free factorized input layout.
 
 The tests use small local fixtures. The only parameter product in this module is the
 small ``SearchSpace.from_product`` oracle used for parity checks; the product-free
@@ -74,15 +74,12 @@ def fixture_mixed_rows() -> pd.DataFrame:
     return _make_mixed_rows()
 
 
-def _make_single_node_dag(
-    parameters: tuple, *, product_free: bool = False, output: str = "y"
-) -> MultiStepDAG:
+def _make_single_node_dag(parameters: tuple, *, output: str = "y") -> MultiStepDAG:
     """Build a one-node DAG from the given parameters."""
     node = MultiStepNode(name="root", output=output, inputs=parameters)
     return MultiStepDAG(
         nodes=(node,),
         objective=SingleTargetObjective(NumericalTarget(output)),
-        product_free=product_free,
     )
 
 
@@ -98,6 +95,22 @@ def _forbid_product_builders(monkeypatch) -> list[tuple]:
     monkeypatch.setattr(SubspaceDiscrete, "from_product", forbidden)
     monkeypatch.setattr(SubspaceContinuous, "from_product", forbidden)
     return calls
+
+
+def _legacy_fit_context(context, node, frame):
+    """Build a small real search space as an independent legacy fit oracle.
+
+    Args:
+        context: The DAG's history policy.
+        node: The node whose local context is reconstructed.
+        frame: The local training rows.
+
+    Returns:
+        The equivalent product-backed local search space.
+    """
+    from baybe.multistep.data.data import _make_local_parameters
+
+    return SearchSpace.from_product(_make_local_parameters(context, node, frame))
 
 
 def _seed_deterministic_fit() -> None:
@@ -186,78 +199,31 @@ def test_product_free_dag_allows_parent_only_non_root_node():
     dag = MultiStepDAG(
         nodes=(root, child),
         objective=SingleTargetObjective(NumericalTarget("child_out")),
-        product_free=True,
     )
 
     assert dag._configuration_space.parameter_names == ("x0",)
     assert child._own_parameter_layout.comp_rep_columns == ()
-    assert child._own_comp_rep_columns == ()
 
 
-def test_product_free_dag_allows_inactive_levels_but_default_rejects():
-    """The opt-in accepts inactive levels while the legacy validation stays intact."""
+def test_dag_allows_inactive_levels():
+    """Declared active levels are retained by the layout."""
     parameter = CategoricalParameter("c", values=("a", "b", "c"), active_values=("b",))
 
-    dag = _make_single_node_dag((parameter,), product_free=True)
+    dag = _make_single_node_dag((parameter,))
     assert dag._configuration_space.active_levels("c") == ("b",)
     assert dag._configuration_space.comp_rep_columns == ("c_a", "c_b", "c_c")
 
-    with pytest.raises(IncompatibilityError, match="restricted discrete candidate set"):
-        _make_single_node_dag((parameter,), product_free=False)
 
-
-def _make_serialization_dag(product_free: bool) -> MultiStepDAG:
-    """Build a minimal DAG for serialization round trips."""
-    x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
-    return _make_single_node_dag((x0,), product_free=product_free)
-
-
-def test_default_dag_and_campaign_omit_product_free_in_serialization():
-    """The default DAG keeps the historical fieldless payload, also when nested."""
+def test_dag_and_campaign_omit_product_free_in_serialization():
+    """Serialized DAGs, including nested DAGs, omit the removed flag."""
     from baybe.multistep.campaign import MultiStepCampaign
 
-    dag = _make_serialization_dag(product_free=False)
+    dag = _make_single_node_dag((NumericalContinuousParameter("x0", (0.0, 1.0)),))
     dag_specs = dag.to_dict()
     assert "product_free" not in dag_specs
 
     campaign_specs = MultiStepCampaign(dag=dag).to_dict()
     assert "product_free" not in campaign_specs["dag"]
-
-    # Fieldless legacy snapshots still load with the legacy default.
-    legacy_dag_specs = dict(dag_specs)
-    legacy_dag_specs.pop("product_free", None)
-    assert MultiStepDAG.from_dict(legacy_dag_specs).product_free is False
-
-    legacy_campaign_specs = dict(campaign_specs)
-    legacy_campaign_specs["dag"] = dict(campaign_specs["dag"])
-    legacy_campaign_specs["dag"].pop("product_free", None)
-    restored = MultiStepCampaign.from_dict(legacy_campaign_specs)
-    assert restored.dag.product_free is False
-
-    # Explicit legacy False snapshots continue to structure as before.
-    explicit_false_dag = {**dag_specs, "product_free": False}
-    assert MultiStepDAG.from_dict(explicit_false_dag).product_free is False
-    explicit_false_campaign = {
-        **campaign_specs,
-        "dag": {**campaign_specs["dag"], "product_free": False},
-    }
-    assert (
-        MultiStepCampaign.from_dict(explicit_false_campaign).dag.product_free is False
-    )
-
-
-def test_product_free_true_is_serialized_and_round_trips():
-    """The explicit opt-in is written and survives DAG and campaign round trips."""
-    from baybe.multistep.campaign import MultiStepCampaign
-
-    dag = _make_serialization_dag(product_free=True)
-    dag_specs = dag.to_dict()
-    assert dag_specs["product_free"] is True
-    assert MultiStepDAG.from_dict(dag_specs).product_free is True
-
-    campaign_specs = MultiStepCampaign(dag=dag).to_dict()
-    assert campaign_specs["dag"]["product_free"] is True
-    assert MultiStepCampaign.from_dict(campaign_specs).dag.product_free is True
 
 
 def _make_large_parameter_set() -> tuple[NumericalDiscreteParameter, ...]:
@@ -274,10 +240,9 @@ def test_product_free_dag_construction_never_builds_parameter_product(monkeypatc
     calls = _forbid_product_builders(monkeypatch)
 
     parameters = _make_large_parameter_set()
-    dag = _make_single_node_dag(parameters, product_free=True)
+    dag = _make_single_node_dag(parameters)
 
     assert calls == []
-    assert dag.product_free is True
     assert dag._configuration_space.parameter_names == tuple(
         parameter.name for parameter in parameters
     )
@@ -389,7 +354,7 @@ def test_classifier_layout_prior_and_fit_match_real_searchspace(
     _assert_tensors_close(actual, expected)
 
 
-def _make_condition_case(mode, *, product_free: bool):
+def _make_condition_case(mode):
     """Build the mixed success/failure dataset used by the legacy tests."""
     from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
@@ -412,7 +377,6 @@ def _make_condition_case(mode, *, product_free: bool):
     dag = MultiStepDAG(
         nodes=(node,),
         objective=SingleTargetObjective(NumericalTarget("y")),
-        product_free=product_free,
     )
     data = MultiStepData.empty().add(
         NodeMeasurement(
@@ -440,16 +404,19 @@ def test_product_free_node_training_data_matches_legacy(mode_name, monkeypatch):
     """All failure modes keep their rows, order, and predicted values."""
     import torch
 
+    import baybe.multistep.data.data as data_module
     from baybe.recommenders.pure.experimental_feasibility import (
         InfeasibleMeasurementMode,
     )
 
     mode = InfeasibleMeasurementMode[mode_name]
-    legacy_dag, data = _make_condition_case(mode, product_free=False)
-    free_dag, _ = _make_condition_case(mode, product_free=True)
+    legacy_dag, data = _make_condition_case(mode)
+    free_dag, _ = _make_condition_case(mode)
 
-    torch.manual_seed(3)
-    expected = data.node_training_data(legacy_dag, "n")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(data_module, "_make_local_fit_context", _legacy_fit_context)
+        torch.manual_seed(3)
+        expected = data.node_training_data(legacy_dag, "n")
 
     calls = _forbid_product_builders(monkeypatch)
     torch.manual_seed(3)
@@ -477,7 +444,6 @@ def _make_product_free_model_case():
     dag = MultiStepDAG(
         nodes=(node,),
         objective=SingleTargetObjective(NumericalTarget("y")),
-        product_free=True,
     )
     rows = _make_mixed_rows().assign(y=_target_values())
     data = MultiStepData.empty().add(
@@ -543,7 +509,7 @@ def _make_oof_classifier_case(mode):
 
     x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
 
-    def make_dag(*, product_free: bool):
+    def make_dag():
         node = MultiStepNode(
             name="n",
             output="y",
@@ -556,7 +522,6 @@ def _make_oof_classifier_case(mode):
         return MultiStepDAG(
             nodes=(node,),
             objective=SingleTargetObjective(NumericalTarget("y")),
-            product_free=product_free,
         )
 
     data = MultiStepData.empty().add(
@@ -574,7 +539,7 @@ def _make_oof_classifier_case(mode):
             ]
         )
     )
-    return make_dag(product_free=False), make_dag(product_free=True), data
+    return make_dag(), make_dag(), data
 
 
 @pytest.mark.parametrize(
@@ -586,6 +551,7 @@ def test_product_free_cross_fitted_classifier_matches_legacy(mode_name, monkeypa
 
     import torch
 
+    import baybe.multistep.data.data as data_module
     import baybe.multistep.model.fitting as model_fitting
     import baybe.multistep.model.network as model_network
     from baybe.multistep.model import MultiStepModel
@@ -600,10 +566,23 @@ def test_product_free_cross_fitted_classifier_matches_legacy(mode_name, monkeypa
     legacy_model = MultiStepModel(dag=legacy_dag)
     free_model = MultiStepModel(dag=free_dag)
 
-    torch.manual_seed(5)
-    expected, expected_names = legacy_model._fit_cross_fitted_classifier(
-        legacy_dag.nodes[0], frame
-    )
+    real_feasibility_context = model_network._make_feasibility_searchspace
+
+    def legacy_feasibility_context(*args):
+        """Recreate the old feature context for the independent oracle."""
+        layout, names = real_feasibility_context(*args)
+        return SearchSpace.from_product(layout.parameters), names
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(data_module, "_make_local_fit_context", _legacy_fit_context)
+        legacy.setattr(model_network, "_make_local_fit_context", _legacy_fit_context)
+        legacy.setattr(
+            model_network, "_make_feasibility_searchspace", legacy_feasibility_context
+        )
+        torch.manual_seed(5)
+        expected, expected_names = legacy_model._fit_cross_fitted_classifier(
+            legacy_dag.nodes[0], frame
+        )
 
     auxiliary_fits: list[tuple] = []
     real_predicted_mean_rows = model_fitting._predicted_mean_rows
@@ -678,7 +657,6 @@ def _make_two_output_oof_case():
     dag = MultiStepDAG(
         nodes=(node,),
         objective=ParetoObjective(targets=(NumericalTarget("a"), NumericalTarget("b"))),
-        product_free=True,
     )
     values = [
         (0.05, 2.0, 2.0),
@@ -703,7 +681,7 @@ def _make_two_output_oof_case():
     return node, dag, data.node_feasibility_training_data(dag, "n")
 
 
-def _make_partial_output_predicted_mean_case(product_free):
+def _make_partial_output_predicted_mean_case():
     """Build a PREDICTED_MEAN node whose successful row misses one output."""
     from baybe.multistep.dag import FeasibilityCondition
     from baybe.multistep.data import MultiStepData, NodeMeasurement
@@ -725,7 +703,6 @@ def _make_partial_output_predicted_mean_case(product_free):
     dag = MultiStepDAG(
         nodes=(node,),
         objective=ParetoObjective(targets=(NumericalTarget("a"), NumericalTarget("b"))),
-        product_free=product_free,
     )
     data = MultiStepData.empty().add(
         NodeMeasurement(node="n", inputs={"x0": 0.1}, output={"a": 2.0, "b": 2.0}),
@@ -881,30 +858,20 @@ def test_product_free_multi_output_oof_uses_each_local_output(monkeypatch):
     assert set(expected["b"]) == set(range(len(raw)))
 
 
-@pytest.mark.parametrize("product_free", [False, True], ids=["legacy", "product-free"])
-def test_predicted_mean_oof_partial_success_respects_path_filter(
-    product_free, monkeypatch
-):
-    """Only the product-free OOF path drops NaN partial successes."""
+def test_predicted_mean_oof_partial_success_respects_path_filter(monkeypatch):
+    """The OOF path drops NaN partial successes."""
     import numpy as np
 
     from baybe.multistep.model import MultiStepModel
 
-    dag, data = _make_partial_output_predicted_mean_case(product_free)
+    dag, data = _make_partial_output_predicted_mean_case()
     frame = data.node_feasibility_training_data(dag, "n")
     model = MultiStepModel(dag=dag)
-    calls = _forbid_product_builders(monkeypatch) if product_free else []
-
-    if product_free:
-        classifier, feature_names = model._fit_cross_fitted_classifier(
-            dag.nodes[0], frame
-        )
-        assert calls == []
-        assert set(feature_names) == {"a"}
-        assert np.isfinite(classifier._measurements.to_numpy(dtype=float)).all()
-    else:
-        with pytest.raises(IncompatibilityError, match="PREDICTED_MEAN.*output 'b'"):
-            model._fit_cross_fitted_classifier(dag.nodes[0], frame)
+    calls = _forbid_product_builders(monkeypatch)
+    classifier, feature_names = model._fit_cross_fitted_classifier(dag.nodes[0], frame)
+    assert calls == []
+    assert set(feature_names) == {"a"}
+    assert np.isfinite(classifier._measurements.to_numpy(dtype=float)).all()
 
 
 @pytest.mark.parametrize("n_observations", [0, 1])
@@ -912,7 +879,6 @@ def test_local_prior_layout_matches_real_searchspace(
     n_observations, mixed_parameters, mixed_rows
 ):
     """Zero/one-observation local priors match on both fit contexts."""
-    from baybe.multistep.data import _make_local_searchspace
     from baybe.multistep.model import _make_local_surrogate
     from baybe.utils.dataframe import to_tensor
 
@@ -920,11 +886,10 @@ def test_local_prior_layout_matches_real_searchspace(
     dag = MultiStepDAG(
         nodes=(node,),
         objective=SingleTargetObjective(NumericalTarget("y")),
-        product_free=True,
     )
     frame = mixed_rows.assign(y=_target_values()).iloc[:n_observations]
     target = NumericalTarget("y")
-    legacy_context = _make_local_searchspace(dag.context, node, frame)
+    legacy_context = SearchSpace.from_product(dag.context._parameters(node))
     layout = _ConfigurationSpace.from_parameters(dag.context._parameters(node))
 
     _seed_deterministic_fit()
@@ -955,16 +920,19 @@ def _make_public_fit_rows() -> pd.DataFrame:
     return _make_mixed_rows().assign(y=_target_values())
 
 
-def _make_public_fit_oracle(parameters):
+def _make_public_fit_oracle(parameters, monkeypatch):
     """Create a legacy oracle fitted on the same complete rows."""
+    import baybe.multistep.model.network as model_network
     from baybe.multistep.model import MultiStepModel
 
     rows = _make_public_fit_rows()
-    legacy_dag = _make_single_node_dag(parameters, product_free=False)
+    legacy_dag = _make_single_node_dag(parameters)
     legacy_space = SearchSpace.from_product(parameters)
     oracle = MultiStepModel(dag=legacy_dag, num_network_samples=4, sampling_seed=7)
-    _seed_deterministic_fit()
-    oracle.fit(None, legacy_dag.objective, rows)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(model_network, "_make_local_fit_context", _legacy_fit_context)
+        _seed_deterministic_fit()
+        oracle.fit(None, legacy_dag.objective, rows)
     return oracle, legacy_space, rows
 
 
@@ -977,8 +945,8 @@ def test_product_free_public_fit_avoids_products_and_matches_oracle(
     from baybe.utils.dataframe import to_tensor
 
     parameters = _make_mixed_parameters()
-    oracle, legacy_space, rows = _make_public_fit_oracle(parameters)
-    free_dag = _make_single_node_dag(parameters, product_free=True)
+    oracle, legacy_space, rows = _make_public_fit_oracle(parameters, monkeypatch)
+    free_dag = _make_single_node_dag(parameters)
     layout = _ConfigurationSpace.from_parameters(parameters)
     provided = SearchSpace.from_product(parameters)
     model = MultiStepModel(dag=free_dag, num_network_samples=4, sampling_seed=7)
@@ -1016,7 +984,6 @@ def test_fitted_local_inputs_accept_out_of_range_historical_feature():
     dag = MultiStepDAG(
         nodes=(parent, child),
         objective=SingleTargetObjective(NumericalTarget("child_out")),
-        product_free=True,
     )
     parent_frame = pd.DataFrame({"x0": [0.1, 0.5, 0.9], "parent_out": [1.0, 2.0, 3.0]})
     child_frame = pd.DataFrame(
@@ -1050,7 +1017,6 @@ def test_second_product_free_fit_copies_the_retained_surrogate():
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("y").to_objective(),
-        product_free=True,
     )
     frame = pd.DataFrame({"x0": [0.1, 0.5, 0.9], "y": [1.0, 2.0, 3.0]})
 
@@ -1081,7 +1047,6 @@ def test_product_free_actions_use_active_levels_and_real_parents():
         nodes=(parent, child),
         objective=SingleTargetObjective(NumericalTarget("child_out")),
         context=MultiStepContext(ContextMode.PARENT_INPUTS_OUTPUTS),
-        product_free=True,
     )
     ref = _EvaluationRef(index=0, node="parent")
     historical_parent = NodeMeasurement(
@@ -1149,7 +1114,6 @@ def _make_direct_predicted_mean_refit_case():
         objective=ParetoObjective(
             targets=(NumericalTarget("y1"), NumericalTarget("y2"))
         ),
-        product_free=True,
     )
     data = MultiStepData.empty().add(
         NodeMeasurement(node="first", inputs={"x0": 0.1}, output=1.0),

@@ -44,9 +44,7 @@ from .._columns import (
 from ..dag import FeasibilityCondition, MultiStepContext, MultiStepDAG, MultiStepNode
 
 if TYPE_CHECKING:
-    from baybe.searchspace.core import SearchSpace
-
-    from ..layout import _FitInputContext
+    from ..layout import _ConfigurationSpace
 
 ExecutionMode = Literal["process", "functional"]
 """How executable actions are derived from recorded experiments."""
@@ -1775,8 +1773,7 @@ def register_action(
     import pandas as pd
 
     _validate_node_inputs(node_object, pd.DataFrame([inputs]), context=dag.context)
-    if dag.product_free:
-        _validate_active_action_levels(node_object, inputs)
+    _validate_active_action_levels(node_object, inputs)
 
     if contains_action(pending_actions(experiments), node=node, inputs=inputs, dag=dag):
         raise IncompatibilityError(
@@ -1941,46 +1938,21 @@ def _make_local_fit_context(
     context: MultiStepContext,
     node: MultiStepNode,
     frame: pd.DataFrame,
-    *,
-    product_free: bool,
-) -> _FitInputContext:
+) -> _ConfigurationSpace:
     """Create the synthetic local fit context of a node.
 
     Args:
         context: The configured history policy.
         node: The node whose model is fitted.
         frame: Local training data containing the configured history.
-        product_free: Whether to return the product-free input layout instead of a
-            real search space.
 
     Returns:
         The local input context covering own parameters and historical features.
     """
     from baybe.multistep.layout import _ConfigurationSpace
-    from baybe.searchspace.core import SearchSpace
 
     parameters = _make_local_parameters(context, node, frame)
-    if product_free:
-        return _ConfigurationSpace.from_parameters(parameters)
-    return SearchSpace.from_product(parameters)
-
-
-def _make_local_searchspace(
-    context: MultiStepContext, node: MultiStepNode, frame: pd.DataFrame
-) -> SearchSpace:
-    """Create the synthetic local fit search space of a node.
-
-    Args:
-        context: The configured history policy.
-        node: The node whose model is fitted.
-        frame: Local training data containing the configured history.
-
-    Returns:
-        The local search space covering own parameters and historical features.
-    """
-    from baybe.searchspace.core import SearchSpace
-
-    return SearchSpace.from_product(_make_local_parameters(context, node, frame))
+    return _ConfigurationSpace.from_parameters(parameters)
 
 
 def _is_finite_observation(value: object, /) -> bool:
@@ -2033,16 +2005,11 @@ def _predicted_mean_rows(
         failure_inputs, columns=list(context.input_names(node))
     )
     for output_name in node.output_names:
-        # The finite filter is product-free-only; the legacy path keeps its
-        # historical ``is not None`` selection and still rejects NaN outputs.
+        # Use only finite observations for each output's auxiliary fit.
         output_successes = [
             (inputs, values[output_name])
             for inputs, values in successes
-            if (
-                _is_finite_observation(values[output_name])
-                if dag.product_free
-                else values[output_name] is not None
-            )
+            if _is_finite_observation(values[output_name])
         ]
         if not output_successes:
             raise IncompatibilityError(
@@ -2055,9 +2022,7 @@ def _predicted_mean_rows(
             columns=[*context.input_names(node), output_name],
         )
         try:
-            fit_context = _make_local_fit_context(
-                context, node, success_frame, product_free=dag.product_free
-            )
+            fit_context = _make_local_fit_context(context, node, success_frame)
             target = dag.target_by_output.get(output_name, NumericalTarget(output_name))
             surrogate = _make_local_surrogate(
                 node, fit_context, target, success_frame, output_name

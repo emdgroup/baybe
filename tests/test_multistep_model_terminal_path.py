@@ -67,7 +67,7 @@ def _make_chain_model() -> tuple[MultiStepModel, MultiStepDAG]:
 
 def _comp_rep_rows(dag: MultiStepDAG, rows: list[dict[str, float]]) -> torch.Tensor:
     """Turn named configurations into ``(batch, 1, d)`` comp-rep candidates."""
-    columns = list(dag.full_searchspace.comp_rep_columns)
+    columns = list(dag._configuration_space.comp_rep_columns)
     return torch.tensor(
         [[row[column] for column in columns] for row in rows], dtype=torch.double
     ).unsqueeze(-2)

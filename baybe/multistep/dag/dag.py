@@ -8,7 +8,6 @@ from collections import Counter
 from collections.abc import Mapping
 from functools import cached_property
 from graphlib import CycleError, TopologicalSorter
-from math import prod
 from typing import TYPE_CHECKING, Any
 
 import cattrs
@@ -17,7 +16,6 @@ from attrs.validators import and_, deep_iterable, instance_of, min_len
 
 from baybe.exceptions import IncompatibilityError
 from baybe.objectives.base import Objective
-from baybe.searchspace.core import SearchSpace
 from baybe.serialization import SerialMixin, converter
 from baybe.targets.base import Target
 from baybe.utils.basic import refers_to, to_tuple
@@ -59,14 +57,6 @@ class MultiStepDAG(SerialMixin):
     context: MultiStepContext = field(factory=MultiStepContext, kw_only=True)
     """The historical features supplied to every node model."""
 
-    product_free: bool = field(default=False, validator=instance_of(bool), kw_only=True)
-    """Whether to use the product-free factorized input layout.
-
-    When enabled, parameter metadata and DAG validation are derived directly from
-    the node-owned parameter definitions instead of constructing per-node or global
-    parameter products. The default keeps the legacy search-space path unchanged.
-    """
-
     allow_partial_leaf_objective: bool = field(
         default=False, validator=instance_of(bool), kw_only=True
     )
@@ -75,8 +65,7 @@ class MultiStepDAG(SerialMixin):
     When enabled, the objective may target a nonempty subset of the graph
     outputs. Unknown, duplicate, or non-leaf targets remain invalid. The graph
     outputs and their order are unchanged; the objective selects its targets via
-    :attr:`objective_output_indices`. This opt-in is independent of
-    :attr:`product_free`.
+    :attr:`objective_output_indices`.
     """
 
     @context.validator
@@ -235,17 +224,13 @@ class MultiStepDAG(SerialMixin):
                 f"{collisions}."
             )
 
-        if self.product_free:
-            from ..layout import _ConfigurationSpace
+        from ..layout import _ConfigurationSpace
 
-            # Validates names, active levels, and encodings parameter-wise
-            # without constructing any parameter product.
-            _ConfigurationSpace.from_parameters(
-                [parameter for node in self.nodes for parameter in node.inputs]
-            )
-        else:
-            for node in self.nodes:
-                self._validate_node_searchspace(node)
+        # Validates names, active levels, and encodings parameter-wise
+        # without constructing any parameter product.
+        _ConfigurationSpace.from_parameters(
+            [parameter for node in self.nodes for parameter in node.inputs]
+        )
 
     @objective.validator
     def _validate_objective(self, _attribute, value):  # noqa: DOC101, DOC103
@@ -277,33 +262,18 @@ class MultiStepDAG(SerialMixin):
                 f"{missing} are missing."
             )
 
-    @staticmethod
-    def _validate_node_searchspace(node: MultiStepNode) -> None:
-        """Verify that a node's search space can be rebuilt from its parameters."""
-        if not node.inputs:
-            return
-        searchspace = node.searchspace
-        if searchspace.is_constrained:
-            raise IncompatibilityError(
-                f"Node '{node.name}' has a constrained search space, which is "
-                f"not supported by multi-step planning."
-            )
-        if searchspace.discrete.is_empty:
-            return
-        n_expected = prod(len(p.values) for p in searchspace.discrete.parameters)
-        if len(searchspace.discrete.exp_rep) != n_expected:
-            raise IncompatibilityError(
-                f"Node '{node.name}' has a restricted discrete candidate set, "
-                f"which is not supported by multi-step planning."
-            )
-
     def _node_own_comp_rep_columns(self, node: MultiStepNode) -> tuple[str, ...]:
-        """Return a node's own comp-rep columns under the active layout path."""
+        """Return a node's own computational-representation columns.
+
+        Args:
+            node: The node whose columns are requested.
+
+        Returns:
+            The columns of its own input parameters.
+        """
         if not node.inputs:
             return ()
-        if self.product_free:
-            return node._own_parameter_layout.comp_rep_columns
-        return node._own_comp_rep_columns
+        return node._own_parameter_layout.comp_rep_columns
 
     @property
     def _complete_measurement_columns(self) -> tuple[str, ...]:
@@ -327,9 +297,7 @@ class MultiStepDAG(SerialMixin):
     @property
     def comp_rep_columns(self) -> tuple[str, ...]:
         """The DAG-wide computational-representation columns."""
-        if self.product_free:
-            return self._configuration_space.comp_rep_columns
-        return self.full_searchspace.comp_rep_columns
+        return self._configuration_space.comp_rep_columns
 
     @property
     def final_nodes(self) -> tuple[str, ...]:
@@ -456,13 +424,6 @@ class MultiStepDAG(SerialMixin):
             return tuple(sorter.static_order())
         except CycleError as ex:
             raise IncompatibilityError("The DAG contains a cycle.") from ex
-
-    @cached_property
-    def full_searchspace(self) -> SearchSpace:
-        """Combined search space across all node-owned parameters."""
-        return SearchSpace.from_product(
-            [parameter for node in self.nodes for parameter in node.inputs]
-        )
 
     @cached_property
     def _configuration_space(self) -> _ConfigurationSpace:
@@ -692,7 +653,6 @@ def _structure_multistep_dag(
 _dag_unstructure_hook = cattrs.gen.make_dict_unstructure_fn(
     MultiStepDAG,
     converter,
-    product_free=cattrs.gen.override(omit_if_default=True),
     allow_partial_leaf_objective=cattrs.gen.override(omit_if_default=True),
 )
 converter.register_unstructure_hook(MultiStepDAG, _dag_unstructure_hook)

@@ -18,7 +18,6 @@ from .data import _identifier_number as _identifier_number
 from .data import _inputs_match as _inputs_match
 from .data import _is_finite_observation as _is_finite_observation
 from .data import _make_local_fit_context as _make_local_fit_context
-from .data import _make_local_searchspace as _make_local_searchspace
 from .data import _PendingAction as _PendingAction
 from .data import _predicted_mean_rows as _predicted_mean_rows
 from .data import _validate_finite_input as _validate_finite_input
@@ -53,7 +52,6 @@ __all__ = [
     "_inputs_match",
     "_is_finite_observation",
     "_make_local_fit_context",
-    "_make_local_searchspace",
     "_predicted_mean_rows",
     "_validate_finite_input",
     "_validate_node_inputs",

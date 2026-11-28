@@ -839,12 +839,12 @@ def test_mixed_optimizer_uses_exact_dimensions_without_global_product(monkeypatc
         ),
     )
 
-    def fail_if_materialized(self):
+    from baybe.searchspace import SearchSpace
+
+    def fail_if_materialized(*args, **kwargs):
         raise AssertionError("the complete configuration product was materialized")
 
-    monkeypatch.setattr(
-        MultiStepDAG, "full_searchspace", property(fail_if_materialized)
-    )
+    monkeypatch.setattr(SearchSpace, "from_product", fail_if_materialized)
     calls = {}
 
     def optimize_mixed(

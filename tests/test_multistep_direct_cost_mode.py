@@ -76,7 +76,6 @@ def _make_dag() -> MultiStepDAG:
     return MultiStepDAG(
         nodes=(node_a, node_b),
         objective=NumericalTarget("b_output").to_objective(),
-        product_free=True,
     )
 
 
@@ -402,9 +401,7 @@ def test_direct_campaign_uses_real_model_and_solver_without_products(
         inputs=(NumericalDiscreteParameter("x", (0.0, 1.0)),),
         cost=2.0,
     )
-    dag = MultiStepDAG(
-        nodes=(node,), objective=NumericalTarget("y").to_objective(), product_free=True
-    )
+    dag = MultiStepDAG(nodes=(node,), objective=NumericalTarget("y").to_objective())
     data = MultiStepData.empty().add(
         NodeMeasurement(node="leaf", inputs={"x": 0.0}, output=0.0),
         NodeMeasurement(node="leaf", inputs={"x": 1.0}, output=1.0),
@@ -457,7 +454,6 @@ def test_campaign_direct_policy_serialization_roundtrip(cost_mode: str) -> None:
     assert restored.acquisition_function == policy
     assert restored.cost_mode == cost_mode
     assert restored.execution_mode == "functional"
-    assert restored.dag.product_free is True
     assert restored.data.to_dict() == campaign.data.to_dict()
 
 

@@ -1064,13 +1064,7 @@ class MultiStepCampaign(SerialMixin):
             if isinstance(acquisition_function, DirectPartialKnowledgeGradientFN)
             else None
         )
-        if self.dag.product_free and direct_policy is None:
-            raise IncompatibilityError(
-                "A product-free DAG requires the direct pKGFN policy; stock and "
-                "model-reference acquisitions materialize the parameter product and "
-                "are therefore rejected before their random stage."
-            )
-        # Validate the direct opt-in before recommender selection or any expensive
+        # Validate the direct policy before recommender selection or any expensive
         # model fit can run.
         if direct_policy is not None:
             direct_policy.validate_context(self.dag, self.data, batch_size)
@@ -1394,21 +1388,6 @@ class MultiStepCampaign(SerialMixin):
         only the nodes for which real data exists.
         """
         model = self.model
-        if not self.dag.product_free:
-            model._fit_node_data_with_priors(
-                {
-                    node.name: self.data.node_training_data(self.dag, node.name)
-                    for node in self.dag.nodes
-                },
-                feasibility_frames={
-                    node.name: self.data.node_feasibility_training_data(
-                        self.dag, node.name
-                    )
-                    for node in self.dag.nodes
-                    if node.feasibility_conditions
-                },
-            )
-            return
         feasibility_frames = {
             node.name: self.data.node_feasibility_training_data(self.dag, node.name)
             for node in self.dag.nodes
@@ -1422,7 +1401,7 @@ class MultiStepCampaign(SerialMixin):
             node.name: pd.DataFrame(columns=list(self.dag.context.input_names(node)))
             for node in self.dag.nodes
         }
-        model._validate_product_free_fit(
+        model._validate_layout_fit(
             input_frames,
             feasibility_frames,
             include_training_view_auxiliaries=True,

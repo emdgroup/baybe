@@ -32,6 +32,7 @@ from baybe.parameters.enum import CategoricalEncoding
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
+    _FixedNumericalContinuousParameter,
 )
 from baybe.parameters.utils import sort_parameters
 from baybe.utils.dataframe import get_transform_objects
@@ -64,6 +65,13 @@ def _derive_seed(base_seed: int, *parts: str) -> int:
 def _validate_supported_parameter(parameter: Parameter) -> None:
     """Reject parameter types and encodings outside the product-free contract.
 
+    Strict fit-context validation accepts continuous inputs with numerical bounds,
+    including fixed inputs. Optimization support is governed separately by
+    :meth:`_ConfigurationSpace.validate_numerical_parameters`.
+
+    Args:
+        parameter: The parameter whose type and encoding are validated.
+
     Raises:
         IncompatibilityError: If the parameter type or encoding is unsupported.
     """
@@ -73,7 +81,12 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
             f"not supported by the product-free input layout."
         )
     if isinstance(
-        parameter, (NumericalContinuousParameter, NumericalDiscreteParameter)
+        parameter,
+        (
+            NumericalContinuousParameter,
+            NumericalDiscreteParameter,
+            _FixedNumericalContinuousParameter,
+        ),
     ):
         return
     if isinstance(parameter, CategoricalParameter):
@@ -90,6 +103,7 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
         f"Parameter '{parameter.name}' of type '{type(parameter).__name__}' is not "
         f"supported by the product-free input layout. Supported types are "
         f"'{NumericalContinuousParameter.__name__}', "
+        f"'{_FixedNumericalContinuousParameter.__name__}', "
         f"'{NumericalDiscreteParameter.__name__}', and "
         f"'{CategoricalParameter.__name__}' with OHE or INT encoding."
     )

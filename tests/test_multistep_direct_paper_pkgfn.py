@@ -28,7 +28,6 @@ def _model(*parameters):
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     return SimpleNamespace(
         dag=dag,
@@ -472,7 +471,6 @@ def _ackley_dag():
     return MultiStepDAG(
         nodes=(ackley, chain),
         objective=NumericalTarget("y2").to_objective(),
-        product_free=True,
     )
 
 
@@ -537,7 +535,6 @@ def test_ackley_network_is_product_free_and_has_no_node_two_inputs():
     chain = dag.node_by_name["sin"]
     space = dag._configuration_space
 
-    assert dag.product_free
     assert len(space.comp_rep_columns) == 6
     assert {parameter.name for parameter in space.parameters} == {
         f"x{index}" for index in range(1, 7)

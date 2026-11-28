@@ -87,6 +87,7 @@ def test_mean_reference_samples_the_layout_without_a_product(monkeypatch):
         NumericalContinuousParameter,
         NumericalDiscreteParameter,
     )
+    from baybe.searchspace import SearchSpace
     from baybe.targets.numerical import NumericalTarget
 
     node = MultiStepNode(
@@ -101,9 +102,9 @@ def test_mean_reference_samples_the_layout_without_a_product(monkeypatch):
         nodes=(node,), objective=NumericalTarget("utility").to_objective()
     )
     monkeypatch.setattr(
-        MultiStepDAG,
-        "full_searchspace",
-        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+        SearchSpace,
+        "from_product",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("product")),
     )
     reference = torch.zeros(1, dtype=torch.double)
     rng_state = torch.random.get_rng_state()

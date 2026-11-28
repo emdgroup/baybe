@@ -102,7 +102,6 @@ def test_factorized_layout_handles_a_product_above_the_materialization_cap() -> 
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("y").to_objective(),
-        product_free=True,
     )
 
     layout = dag._configuration_space

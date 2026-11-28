@@ -47,10 +47,6 @@ def _make_paper_search_set(
     """
     import torch
 
-    if not model.dag.product_free:
-        raise IncompatibilityError(
-            "The direct pKGFN policy requires a product-free DAG."
-        )
     space = model.dag._configuration_space
     baseline, best_point = _terminal_mean_max(model, profile, part="baseline")
     points = torch.cat(

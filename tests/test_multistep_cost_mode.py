@@ -279,10 +279,12 @@ def test_stock_batch_exceeding_executable_plans_is_rejected(
     assert plan.is_new
     monkeypatch.setattr(acquisition_stock, "_N_RESTARTS", 2)
     monkeypatch.setattr(acquisition_stock, "_N_RAW_SAMPLES", 8)
+    from baybe.searchspace import SearchSpace
+
     monkeypatch.setattr(
-        MultiStepDAG,
-        "full_searchspace",
-        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+        SearchSpace,
+        "from_product",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("product")),
     )
 
     with pytest.raises(
@@ -974,7 +976,6 @@ def test_campaign_acquisition_overrides_recommender_acquisition(monkeypatch):
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     plan = _ExecutablePlan(experiment_id="exp-1", node="root", is_new=True)
     campaign = MultiStepCampaign.from_dag(
@@ -1090,7 +1091,6 @@ def test_random_stage_samples_active_inputs_without_node_searchspace(
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=policy == "direct",
     )
     acquisition = (
         DirectPartialKnowledgeGradientFN()
@@ -1098,10 +1098,12 @@ def test_random_stage_samples_active_inputs_without_node_searchspace(
         else qExpectedImprovement()
     )
     campaign = MultiStepCampaign.from_dag(dag, acquisition_function=acquisition)
+    from baybe.searchspace import SearchSpace
+
     monkeypatch.setattr(
-        MultiStepNode,
-        "searchspace",
-        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+        SearchSpace,
+        "from_product",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("product")),
     )
 
     action = campaign.recommend()
@@ -1123,7 +1125,6 @@ def test_direct_random_stage_preserves_seeded_sequence() -> None:
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     policy = DirectPartialKnowledgeGradientFN(
         search_profile=TerminalSearchProfile(sampling_seed=29)
@@ -1151,7 +1152,6 @@ def test_random_stage_preserves_fixed_own_input(
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     campaign = MultiStepCampaign.from_dag(dag)
     plan = _ExecutablePlan("exp-1", "root", inputs={"x": 0.75}, is_new=True)
@@ -1175,7 +1175,6 @@ def test_random_stage_exhausts_discrete_space_without_spurious_failure() -> None
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     campaign = MultiStepCampaign.from_dag(dag)
 
@@ -1203,7 +1202,6 @@ def test_random_stage_fallback_only_enumerates_discrete_free_inputs(
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     campaign = MultiStepCampaign.from_dag(dag)
     contexts, counter = register_action(
@@ -1244,7 +1242,7 @@ def test_random_stage_ignores_cost_mode(
 ) -> None:
     """Equal random seeds produce equal initial actions without score weighting."""
     dag, _ = dag_and_plan
-    dag = MultiStepDAG(nodes=dag.nodes, objective=dag.objective, product_free=True)
+    dag = MultiStepDAG(nodes=dag.nodes, objective=dag.objective)
     campaigns = [
         MultiStepCampaign.from_dag(
             dag, recommender=TwoPhaseMetaRecommender(switch_after=1), cost_mode=mode
@@ -1295,9 +1293,7 @@ def test_default_acquisition_resolves_to_direct(
 ) -> None:
     """A campaign without an explicit acquisition uses the direct pKGFN policy."""
     legacy = _discrete_scoring_dag()
-    dag = MultiStepDAG(
-        nodes=legacy.nodes, objective=legacy.objective, product_free=True
-    )
+    dag = MultiStepDAG(nodes=legacy.nodes, objective=legacy.objective)
     campaign = _populated_campaign(dag, include_pending=False)
     assert campaign.acquisition_function is None
     monkeypatch.setattr(campaign, "_fit_node_models", lambda: None)

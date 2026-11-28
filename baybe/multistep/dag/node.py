@@ -28,7 +28,6 @@ from baybe.parameters.base import Parameter
 from baybe.recommenders.pure.experimental_feasibility import (
     InfeasibleMeasurementMode,
 )
-from baybe.searchspace.core import SearchSpace
 from baybe.serialization import converter
 from baybe.surrogates.base import SurrogateProtocol
 from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
@@ -260,17 +259,6 @@ class MultiStepNode:
         return _ConfigurationSpace.from_parameters(self.inputs)
 
     @property
-    def _own_comp_rep_columns(self) -> tuple[str, ...]:
-        """The computational-representation columns of the node's own inputs.
-
-        Parent-only nodes have no own search-space dimensions, in which case the
-        empty tuple is returned without constructing an empty search space.
-        """
-        if not self.inputs:
-            return ()
-        return self.searchspace.comp_rep_columns
-
-    @property
     def parent_output_names(self) -> tuple[str, ...]:
         """The output names of the node's parent nodes, in parent order."""
         return tuple(name for parent in self.parents for name in parent.output_names)
@@ -290,11 +278,6 @@ class MultiStepNode:
             *(parameter.name for parameter in self.inputs),
             *self.parent_output_names,
         )
-
-    @cached_property
-    def searchspace(self) -> SearchSpace:
-        """The search space of the node's own tunable input parameters."""
-        return SearchSpace.from_product(self.inputs)
 
 
 def _structure_output(value: Any, _: Any) -> str | tuple[str, ...]:

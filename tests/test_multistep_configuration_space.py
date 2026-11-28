@@ -96,7 +96,9 @@ def test_fit_constructor_rejects_task_parameters_but_from_dag_does_not() -> None
 def test_configuration_space_matches_small_product(mixed_dag):
     """Keep the old product's transform, order, and bounds exactly."""
     layout = _ConfigurationSpace.from_dag(mixed_dag)
-    product = mixed_dag.full_searchspace
+    product = SearchSpace.from_product(
+        [parameter for node in mixed_dag.nodes for parameter in node.inputs]
+    )
     frame = pd.DataFrame(
         {
             "z_cont": [2.5, 4.0],
@@ -188,7 +190,7 @@ def test_network_posterior_avoids_global_product(monkeypatch):
         train_Y=torch.tensor([[0.0], [1.0]], dtype=torch.double),
     )
     model = MultiStepModel.from_node_models(dag, {"root": node_model})
-    product_columns = dag.full_searchspace.comp_rep_columns
+    product_columns = SearchSpace.from_product(node.inputs).comp_rep_columns
     model.__dict__["_full_comp_rep_index"] = {
         column: index for index, column in enumerate(product_columns)
     }
@@ -201,9 +203,9 @@ def test_network_posterior_avoids_global_product(monkeypatch):
     del model.__dict__["_full_comp_rep_index"]
 
     monkeypatch.setattr(
-        type(dag),
-        "full_searchspace",
-        property(lambda _self: pytest.fail("global product was accessed")),
+        SearchSpace,
+        "from_product",
+        lambda *args, **kwargs: pytest.fail("global product was accessed"),
     )
     candidates = torch.tensor([[[0.25]], [[0.75]]], dtype=torch.double)
     candidates.requires_grad_(True)

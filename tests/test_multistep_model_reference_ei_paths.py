@@ -65,11 +65,12 @@ def test_model_references_do_not_construct_the_product(
     import math
 
     from baybe.multistep.acquisition.mrei.acquisition import _compute_model_reference
+    from baybe.searchspace import SearchSpace
 
     monkeypatch.setattr(
-        MultiStepDAG,
-        "full_searchspace",
-        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+        SearchSpace,
+        "from_product",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("product")),
     )
     acquisition = MREI(
         reference=reference,
@@ -190,18 +191,18 @@ def test_stock_rejects_integrated_posterior_variance(single_node_dag):
 def test_graph_aware_actions_use_active_levels_without_node_searchspace(monkeypatch):
     from baybe.multistep.acquisition import _make_node_actions
     from baybe.multistep.data import _ExecutablePlan
+    from baybe.searchspace import SearchSpace
 
     parameter = CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c"))
     node = MultiStepNode(name="root", output="utility", inputs=(parameter,))
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     monkeypatch.setattr(
-        MultiStepNode,
-        "searchspace",
-        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+        SearchSpace,
+        "from_product",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("product")),
     )
 
     problems = _make_node_actions(dag, (_ExecutablePlan("exp-1", "root", is_new=True),))
@@ -287,7 +288,6 @@ def test_context_accepts_large_discrete_spaces_without_full_searchspace():
     class DagWithoutFullSearchspace:
         """Expose only inputs the cheap context check is allowed to inspect."""
 
-        product_free = False
         parameter_by_name = {"x": parameter}
         objective = NumericalTarget("utility").to_objective()
         nodes = ()
@@ -311,7 +311,6 @@ def test_product_free_dag_accepts_mrei_without_product_materialization(monkeypat
             ),
         ),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
 
     def forbid_product(*args, **kwargs):
@@ -330,10 +329,10 @@ def test_product_free_dag_accepts_mrei_without_product_materialization(monkeypat
         pytest.param("campaign-mrei", id="campaign-mrei"),
     ],
 )
-def test_product_free_campaign_rejects_stock_acquisitions_before_random_stage(
+def test_campaign_stock_acquisitions_recommend_without_products(
     monkeypatch, acquisition_source
 ):
-    """An empty product-free campaign must not reach the random product sampler."""
+    """Stock and MREI policies recommend during the random stage without products."""
     from baybe.acquisition import qExpectedImprovement
     from baybe.recommenders.pure.bayesian.botorch import BotorchRecommender
     from baybe.searchspace import SearchSpace, SubspaceContinuous, SubspaceDiscrete
@@ -347,7 +346,6 @@ def test_product_free_campaign_rejects_stock_acquisitions_before_random_stage(
             ),
         ),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     if acquisition_source == "campaign-qei":
         campaign = MultiStepCampaign.from_dag(
@@ -368,16 +366,10 @@ def test_product_free_campaign_rejects_stock_acquisitions_before_random_stage(
     def forbid_product(*args, **kwargs):
         pytest.fail("a product-free campaign materialized a search-space product")
 
-    def forbid_fit():
-        pytest.fail("a product-free campaign fitted models before rejecting")
-
     monkeypatch.setattr(SearchSpace, "from_product", forbid_product)
     monkeypatch.setattr(SubspaceDiscrete, "from_product", forbid_product)
     monkeypatch.setattr(SubspaceContinuous, "from_product", forbid_product)
-    monkeypatch.setattr(campaign, "_fit_node_models", forbid_fit)
-
-    with pytest.raises(IncompatibilityError, match="product-free"):
-        campaign.recommend()
+    assert not campaign.recommend().empty
 
 
 def test_pending_fantasies_are_stable_when_node_action_order_changes():
@@ -433,47 +425,9 @@ def test_pending_fantasies_are_stable_when_node_action_order_changes():
             )
 
 
-def test_stock_recommendation_rejects_product_free_dag_before_materialization(
-    monkeypatch,
-):
-    from baybe.multistep.acquisition import recommend_stock
-    from baybe.searchspace.core import SearchSpace
-
-    dag = MultiStepDAG(
-        nodes=(
-            MultiStepNode(
-                name="root",
-                output="utility",
-                inputs=(NumericalDiscreteParameter("x", (0.0, 1.0)),),
-            ),
-        ),
-        objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
-    )
-    model = SimpleNamespace(dag=dag)
-
-    def forbid_product(*args, **kwargs):
-        pytest.fail("stock validation materialized a search-space product")
-
-    monkeypatch.setattr(SearchSpace, "from_product", forbid_product)
-
-    with pytest.raises(IncompatibilityError, match="product-free"):
-        recommend_stock(
-            model,
-            object(),
-            {},
-            (),
-            (),
-            acquisition_function=MREI(),
-            score_scale="linear",
-            batch_size=1,
-        )
-
-
 def test_context_rejects_batches_without_inspecting_node_spaces():
     objective = NumericalTarget("utility").to_objective()
     dag = SimpleNamespace(
-        product_free=False,
         objective=objective,
         parameter_by_name={},
         nodes=(SimpleNamespace(searchspace=SimpleNamespace(is_constrained=True)),),
@@ -502,7 +456,6 @@ def test_direct_policy_rejects_unsupported_path_model_before_references(monkeypa
     dag = MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("utility").to_objective(),
-        product_free=True,
     )
     gp = SingleTaskGP(
         torch.tensor([[0.0], [1.0]], dtype=torch.double),
@@ -863,7 +816,7 @@ def test_snapshot_thompson_paths_match_explicit_values_and_gradients(
     )
     global_indices = {
         column: index
-        for index, column in enumerate(dag.full_searchspace.comp_rep_columns)
+        for index, column in enumerate(dag._configuration_space.comp_rep_columns)
     }
     parent_inputs = inputs[..., global_indices["x"]].unsqueeze(-1)
     parent_values = torch.cat(
@@ -1076,6 +1029,7 @@ def test_uniform_mean_reference_samples_declared_discrete_categories_equally():
     from baybe.multistep.acquisition.mrei.acquisition import (
         _uniform_global_configurations,
     )
+    from baybe.searchspace import SearchSpace
 
     stage = NumericalDiscreteParameter("stage", (0.0, 1.0, 9.0))
     color = CategoricalParameter("color", ("red", "green", "blue"))
@@ -1086,7 +1040,7 @@ def test_uniform_mean_reference_samples_declared_discrete_categories_equally():
     dag = MultiStepDAG(
         nodes=(node,), objective=NumericalTarget("utility").to_objective()
     )
-    searchspace = dag.full_searchspace
+    searchspace = SearchSpace.from_product((stage, color, temperature))
     points = _uniform_global_configurations(
         dag, 18000, torch.zeros(1, dtype=torch.double), seed=71
     ).squeeze(-2)
@@ -1767,7 +1721,7 @@ def test_real_mrei_stock_helper_selects_between_competing_nodes(cost_mode, reque
         {"a_input": [0.0] * 21, "d_input": torch.linspace(0.0, 1.0, 21).tolist()}
     )
     grid = torch.as_tensor(
-        dag.full_searchspace.transform(configurations).to_numpy().copy(),
+        dag._configuration_space.transform(configurations).to_numpy().copy(),
         dtype=torch.double,
     ).unsqueeze(-2)
     raw_ei = torch.stack([branch(grid) for branch in branches]).mean(dim=0)

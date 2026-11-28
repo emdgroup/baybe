@@ -135,7 +135,7 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
             batch_size: The requested number of recommendations.
 
         Raises:
-            IncompatibilityError: If the BoTorch version, batch size, DAG opt-in,
+            IncompatibilityError: If the BoTorch version, batch size,
                 objective, parameter types, or layout are unsupported.
         """
         _validate_botorch_version()
@@ -146,12 +146,6 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
                 "The direct pKGFN policy supports only a single recommendation, "
                 f"got {batch_size=}."
             )
-        if not dag.product_free:
-            raise IncompatibilityError(
-                "The direct pKGFN policy requires an explicit product-free DAG "
-                "(product_free=True)."
-            )
-
         objective = dag.objective
         if objective.is_multi_output or not all(
             isinstance(target, NumericalTarget) for target in objective.targets
@@ -191,23 +185,18 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
                 f"{unsupported}."
             )
 
-    def validate_model(self, model: MultiStepModel) -> None:
+    def validate_model(self, model: MultiStepModel) -> None:  # noqa: DOC502
         """Validate the fitted-model capabilities required by the policy.
 
         Args:
             model: The fitted network model.
 
         Raises:
-            IncompatibilityError: If the DAG is not product-free or a node model
-                is batched, cannot be conditioned on fantasy observations, or does
-                not support posterior paths.
+            IncompatibilityError: If a node model is batched, cannot be conditioned
+                on fantasy observations, or does not support posterior paths.
         """
         from ...model import _validate_path_models
 
-        if not model.dag.product_free:
-            raise IncompatibilityError(
-                "The direct pKGFN policy requires a product-free DAG."
-            )
         _validate_gain_models(model)
         _validate_path_models(model)
 

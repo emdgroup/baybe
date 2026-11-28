@@ -115,7 +115,6 @@ def _version_dag() -> MultiStepDAG:
     return MultiStepDAG(
         nodes=(node,),
         objective=NumericalTarget("y").to_objective(),
-        product_free=True,
     )
 
 
@@ -311,7 +310,6 @@ class _OptimizationModel(_ActionModel):
     def __init__(self, node: MultiStepNode) -> None:
         super().__init__(node)
         self.dag = SimpleNamespace(
-            product_free=True,
             node_by_name={"leaf": node},
         )
         self._node_model = SimpleNamespace(
@@ -333,7 +331,7 @@ class _MultiNodeOptimizationModel:
     def __init__(self, nodes, *, excluded=()):
         self.nodes = {node.name: node for node in nodes}
         self.excluded = set(excluded)
-        self.dag = SimpleNamespace(product_free=True, node_by_name=self.nodes)
+        self.dag = SimpleNamespace(node_by_name=self.nodes)
         self._node_models = {
             name: SimpleNamespace(
                 batch_shape=torch.Size(), condition_on_observations=lambda *a, **k: None

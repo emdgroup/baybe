@@ -224,8 +224,17 @@ def _make_feasibility_searchspace(
     dag: MultiStepDAG,
     node: MultiStepNode,
     inputs: pd.DataFrame,
-) -> tuple[_FitInputContext, dict[str, str]]:
-    """Create a local feature space and names for numeric-output probabilities."""
+) -> tuple[_ConfigurationSpace, dict[str, str]]:
+    """Create a local feature space and names for numeric-output probabilities.
+
+    Args:
+        dag: The DAG defining the input context.
+        node: The node whose feasibility model is fitted.
+        inputs: Local input rows.
+
+    Returns:
+        The input layout and probability feature names by output.
+    """
     from baybe.multistep.data import _make_local_fit_context
     from baybe.parameters.numerical import NumericalContinuousParameter
 
@@ -234,7 +243,6 @@ def _make_feasibility_searchspace(
         dag.context,
         node,
         inputs[list(input_names)],
-        product_free=dag.product_free,
     )
     conditions_by_output = set(_conditioned_output_names(node))
     feature_names: dict[str, str] = {}
@@ -265,11 +273,7 @@ def _make_feasibility_searchspace(
             NumericalContinuousParameter(candidate, bounds=(0.0, 1.0))
         )
     parameters = [*base.parameters, *probability_parameters]
-    context: _FitInputContext = (
-        _ConfigurationSpace.from_parameters(parameters)
-        if dag.product_free
-        else SearchSpace.from_product(parameters)
-    )
+    context: _FitInputContext = _ConfigurationSpace.from_parameters(parameters)
     return context, feature_names
 
 
@@ -582,92 +586,65 @@ def _validate_network_fit_context(
     searchspace: SearchSpace | None,
     objective: Objective,
 ) -> SearchSpace | None:
-    """Validate and resolve the DAG-owned context of a stock ``fit`` call."""
-    if dag.product_free:
-        resolved = searchspace
-        if resolved is not None:
-            expected_parameters = dag.parameter_by_name
-            supplied_parameters = {
-                parameter.name: parameter for parameter in resolved.parameters
-            }
-            discrete_parameters = [
-                parameter
-                for parameter in expected_parameters.values()
-                if parameter.is_discrete
-            ]
-            discrete_names = [parameter.name for parameter in discrete_parameters]
-            # The number of possible discrete combinations is known arithmetically
-            # from the active levels; no product rows are materialized.
-            expected_combinations = (
-                math.prod(
-                    len(parameter.active_values) for parameter in discrete_parameters
-                )
-                if discrete_parameters
-                else 0
-            )
-            columns = set(resolved.discrete.exp_rep.columns)
-            supplied_rows = (
-                list(
-                    resolved.discrete.exp_rep[discrete_names].itertuples(
-                        index=False, name=None
-                    )
-                )
-                if set(discrete_names) <= columns
-                else []
-            )
-            allowed_levels = {
-                parameter.name: set(parameter.active_values)
-                for parameter in discrete_parameters
-            }
-            foreign_level = any(
-                value not in allowed_levels[name]
-                for row in supplied_rows
-                for name, value in zip(discrete_names, row)
-            )
-            # A complete, duplicate-free table with only active levels and the
-            # arithmetically expected row count is necessarily the full product.
-            incompatible_discrete = (
-                len(supplied_rows) != expected_combinations
-                or len(set(supplied_rows)) != len(supplied_rows)
-                or foreign_level
-            )
-            if (
-                set(supplied_parameters) != set(expected_parameters)
-                or any(
-                    supplied_parameters[name] != parameter
-                    for name, parameter in expected_parameters.items()
-                )
-                or resolved.is_constrained
-                or incompatible_discrete
-            ):
-                raise IncompatibilityError(
-                    "The supplied search space is incompatible with the multi-step "
-                    "DAG. Use the DAG's complete, unconstrained search space."
-                )
-    else:
-        expected = dag.full_searchspace
-        resolved = expected if searchspace is None else searchspace
-        expected_parameters = {
-            parameter.name: parameter for parameter in expected.parameters
-        }
+    """Validate and resolve the DAG-owned context of a stock ``fit`` call.
+
+    Args:
+        dag: The DAG defining the parameters and objective.
+        searchspace: An optional caller-supplied search space to validate.
+        objective: The supplied objective.
+
+    Returns:
+        The validated search space, or ``None`` if none was supplied.
+
+    Raises:
+        IncompatibilityError: If the supplied search space or objective differs
+            from the DAG's context.
+    """
+    resolved = searchspace
+    if resolved is not None:
+        expected_parameters = dag.parameter_by_name
         supplied_parameters = {
             parameter.name: parameter for parameter in resolved.parameters
         }
-        discrete_names = tuple(
-            parameter.name for parameter in expected.discrete.parameters
+        discrete_parameters = [
+            parameter
+            for parameter in expected_parameters.values()
+            if parameter.is_discrete
+        ]
+        discrete_names = [parameter.name for parameter in discrete_parameters]
+        # The number of possible discrete combinations is known arithmetically
+        # from the active levels; no product rows are materialized.
+        expected_combinations = (
+            math.prod(len(parameter.active_values) for parameter in discrete_parameters)
+            if discrete_parameters
+            else 0
         )
-        expected_discrete = {
-            tuple(row)
-            for row in expected.discrete.exp_rep[list(discrete_names)].itertuples(
-                index=False, name=None
+        columns = set(resolved.discrete.exp_rep.columns)
+        supplied_rows = (
+            list(
+                resolved.discrete.exp_rep[discrete_names].itertuples(
+                    index=False, name=None
+                )
             )
+            if set(discrete_names) <= columns
+            else []
+        )
+        allowed_levels = {
+            parameter.name: set(parameter.active_values)
+            for parameter in discrete_parameters
         }
-        supplied_discrete = {
-            tuple(row)
-            for row in resolved.discrete.exp_rep.reindex(
-                columns=discrete_names
-            ).itertuples(index=False, name=None)
-        }
+        foreign_level = any(
+            value not in allowed_levels[name]
+            for row in supplied_rows
+            for name, value in zip(discrete_names, row)
+        )
+        # A complete, duplicate-free table with only active levels and the
+        # arithmetically expected row count is necessarily the full product.
+        incompatible_discrete = (
+            len(supplied_rows) != expected_combinations
+            or len(set(supplied_rows)) != len(supplied_rows)
+            or foreign_level
+        )
         if (
             set(supplied_parameters) != set(expected_parameters)
             or any(
@@ -675,11 +652,11 @@ def _validate_network_fit_context(
                 for name, parameter in expected_parameters.items()
             )
             or resolved.is_constrained
-            or supplied_discrete != expected_discrete
+            or incompatible_discrete
         ):
             raise IncompatibilityError(
-                "The supplied search space is incompatible with the multi-step DAG. "
-                "Use the DAG's complete, unconstrained search space."
+                "The supplied search space is incompatible with the multi-step "
+                "DAG. Use the DAG's complete, unconstrained search space."
             )
 
     expected_targets = tuple(target.name for target in dag.objective.targets)
