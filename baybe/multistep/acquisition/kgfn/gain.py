@@ -5,11 +5,10 @@ The raw gain is ``mean_f(max_r E[U] - baseline)``:
 - ``r`` ranges over the finite global reference configurations,
 - ``f`` ranges over the fantasy observations of the candidate action,
 - the baseline defaults to the best utility over the same reference set; the
-  direct paper path supplies the global posterior-mean maximum instead,
-- the legacy path clamps the gain at zero after the fantasy mean, while
-  ``recommend_direct`` keeps the signed gain. Action exclusion is not a gain
-  sign: the direct selector represents it with a separate ``-inf`` score
-  sentinel.
+  direct paper path supplies the global posterior-mean maximum instead.
+
+The gain is signed, as in the paper. Action exclusion is not a gain sign: the
+direct selector represents it with a separate ``-inf`` score sentinel.
 """
 
 from __future__ import annotations
@@ -24,10 +23,9 @@ from baybe.exceptions import IncompatibilityError
 if TYPE_CHECKING:
     from torch import Tensor
 
-    from ..dag import MultiStepDAG
-    from ..data import _PendingAction
-    from ..model import MultiStepModel
-    from ..node import MultiStepNode
+    from ...dag import MultiStepDAG, MultiStepNode
+    from ...data import _PendingAction
+    from ...model import MultiStepModel
 
 
 GainScale = Literal["linear", "log"]
@@ -125,13 +123,8 @@ def compute_terminal_means_from_network_samples(
     return utilities.squeeze(-1).mean(dim=0)
 
 
-def compute_pkgfn_gain(
-    fantasy_terminal_means: Tensor,
-    baseline: Tensor,
-    *,
-    clamp_nonnegative: bool = True,
-) -> Tensor:
-    """Reduce fantasy terminal means to an unweighted p-KGFN gain estimate.
+def compute_pkgfn_gain(fantasy_terminal_means: Tensor, baseline: Tensor) -> Tensor:
+    """Reduce fantasy terminal means to an unweighted, signed p-KGFN gain.
 
     Args:
         fantasy_terminal_means: Network-averaged utilities with shape
@@ -139,8 +132,6 @@ def compute_pkgfn_gain(
         baseline: The baseline utility of the current data. A scalar applies
             to every fantasy; a tensor provides one baseline per fantasy and
             must broadcast to the best-terminal means.
-        clamp_nonnegative: Whether to clamp the finished estimate at zero.
-            The paper keeps signed gains; the legacy path clamps.
 
     Returns:
         One finite gain estimate per candidate batch.
@@ -182,10 +173,7 @@ def compute_pkgfn_gain(
     expected = (best - baseline).mean(dim=0)
     if not torch.isfinite(expected).all():
         raise IncompatibilityError("The p-KGFN gain estimate is not finite.")
-    if not clamp_nonnegative:
-        return expected
-    # Average the fantasy gains first, then clamp the finished estimate.
-    return expected.clamp_min(0.0)
+    return expected
 
 
 def _terminal_means_from_model(
@@ -229,7 +217,6 @@ def _make_gain_context(
     num_network_samples: int,
     sampling_seed: int,
     baseline: Tensor | None = None,
-    clamp_nonnegative: bool = True,
 ) -> _GainContext:
     """Prepare baselines and pending branches once.
 
@@ -245,7 +232,6 @@ def _make_gain_context(
             direct path passes one global scalar shared by all pending
             branches, following the paper's single current value; per-branch
             tuples are intentionally unsupported.
-        clamp_nonnegative: Whether to clamp the finished gain at zero.
 
     Returns:
         The prepared gain context.
@@ -361,7 +347,6 @@ def _make_gain_context(
         return compute_pkgfn_gain(
             torch.cat(fantasy_means, dim=0),
             torch.cat(fantasy_baselines, dim=0),
-            clamp_nonnegative=clamp_nonnegative,
         )
 
     return _GainContext(

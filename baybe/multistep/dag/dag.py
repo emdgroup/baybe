@@ -22,15 +22,15 @@ from baybe.serialization import SerialMixin, converter
 from baybe.targets.base import Target
 from baybe.utils.basic import refers_to, to_tuple
 
-from ._columns import RESERVED_COLUMNS
+from .._columns import RESERVED_COLUMNS
 from .context import MultiStepContext
 from .node import MultiStepNode
 
 if TYPE_CHECKING:
     from baybe.parameters.base import Parameter
 
-    from ._configuration_space import _ConfigurationSpace
-    from .model import MultiStepModel
+    from ..layout import _ConfigurationSpace
+    from ..model import MultiStepModel
 
 
 @define(frozen=True, slots=False)
@@ -236,7 +236,7 @@ class MultiStepDAG(SerialMixin):
             )
 
         if self.product_free:
-            from ._configuration_space import _ConfigurationSpace
+            from ..layout import _ConfigurationSpace
 
             # Validates names, active levels, and encodings parameter-wise
             # without constructing any parameter product.
@@ -467,7 +467,7 @@ class MultiStepDAG(SerialMixin):
     @cached_property
     def _configuration_space(self) -> _ConfigurationSpace:
         """Return a factorized layout for all node-owned parameters."""
-        from ._configuration_space import _ConfigurationSpace
+        from ..layout import _ConfigurationSpace
 
         return _ConfigurationSpace.from_dag(self)
 
@@ -477,7 +477,7 @@ class MultiStepDAG(SerialMixin):
         Returns:
             A new model bound to this DAG.
         """
-        from .model import MultiStepModel
+        from ..model import MultiStepModel
 
         return MultiStepModel(dag=self)
 

@@ -35,20 +35,18 @@ from baybe.serialization import SerialMixin, converter
 from baybe.utils.basic import to_tuple
 from baybe.utils.validation import validate_parameter_input
 
-from ._columns import (
+from .._columns import (
     EXPERIMENT_GROUP,
     EXPERIMENT_ID,
     FEASIBILITY_LABEL,
     MEASUREMENT_ID,
 )
-from .context import MultiStepContext
-from .dag import MultiStepDAG
-from .node import FeasibilityCondition, MultiStepNode
+from ..dag import FeasibilityCondition, MultiStepContext, MultiStepDAG, MultiStepNode
 
 if TYPE_CHECKING:
     from baybe.searchspace.core import SearchSpace
 
-    from ._layout_fit import _FitInputContext
+    from ..layout import _FitInputContext
 
 ExecutionMode = Literal["process", "functional"]
 """How executable actions are derived from recorded experiments."""
@@ -1956,7 +1954,7 @@ def _make_local_fit_context(
     Returns:
         The local input context covering own parameters and historical features.
     """
-    from baybe.multistep._configuration_space import _ConfigurationSpace
+    from baybe.multistep.layout import _ConfigurationSpace
     from baybe.searchspace.core import SearchSpace
 
     parameters = _make_local_parameters(context, node, frame)

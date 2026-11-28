@@ -56,7 +56,14 @@ from .acquisition import (
     recommend_graph_aware,
     recommend_stock,
 )
-from .dag import MultiStepDAG
+from .acquisition.kgfn.direct import (
+    DirectPartialKnowledgeGradientFN,
+    recommend_direct,
+)
+from .acquisition.kgfn.references import _derive_seed
+from .acquisition.mrei import ModelReferenceExpectedImprovement
+from .acquisition.mrei.acquisition import _draw_model_reference_seed
+from .dag import MultiStepDAG, MultiStepNode
 from .data import (
     DuplicateMeasurementWarning,
     ExecutionMode,
@@ -81,14 +88,6 @@ from .data import (
     pending_actions,
     register_action,
 )
-from .kgfn.direct import (
-    DirectPartialKnowledgeGradientFN,
-    recommend_direct,
-)
-from .kgfn.references import _derive_seed
-from .mrei import ModelReferenceExpectedImprovement
-from .mrei.acquisition import _draw_model_reference_seed
-from .node import MultiStepNode
 
 if TYPE_CHECKING:
     from .model import MultiStepModel
@@ -828,7 +827,7 @@ class MultiStepCampaign(SerialMixin):
             ValueError: If a seed/count is out of range or raw samples are fewer
                 than restarts.
         """
-        from ._configuration_acquisition import (
+        from .layout.configuration import (
             make_configuration_acquisition,
             optimize_configuration,
             validate_configuration_optimization_api,

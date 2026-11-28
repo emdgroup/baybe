@@ -12,14 +12,20 @@ measurement, then recommends the next node action.
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+from .acquisition.kgfn.direct import (
+    DirectPartialKnowledgeGradientFN,
+    TerminalSearchProfile,
+)
+from .acquisition.mrei import MREI, ModelReferenceExpectedImprovement
 from .campaign import MultiStepCampaign
-from .context import ContextMode, MultiStepContext
-from .dag import MultiStepDAG
-from .data import MultiStepData, NodeMeasurement
-from .execution import evaluate_configuration
-from .kgfn.direct import DirectPartialKnowledgeGradientFN, TerminalSearchProfile
-from .mrei import MREI, ModelReferenceExpectedImprovement
-from .node import FeasibilityCondition, MultiStepNode
+from .dag import (
+    ContextMode,
+    FeasibilityCondition,
+    MultiStepContext,
+    MultiStepDAG,
+    MultiStepNode,
+)
+from .data import MultiStepData, NodeMeasurement, evaluate_configuration
 
 if TYPE_CHECKING:
     from .model import MultiStepModel, validate_network_measurements

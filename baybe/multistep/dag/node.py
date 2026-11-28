@@ -35,7 +35,7 @@ from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
 from baybe.utils.basic import to_tuple
 from baybe.utils.validation import finite_float
 
-from ._configuration_space import _ConfigurationSpace
+from ..layout import _ConfigurationSpace
 
 
 def _normalize_output(

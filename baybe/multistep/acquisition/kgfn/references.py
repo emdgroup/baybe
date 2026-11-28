@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 
     from torch import Tensor
 
-    from .._configuration_space import _ConfigurationSpace
-    from ..model import MultiStepModel
+    from ...layout import _ConfigurationSpace
+    from ...model import MultiStepModel
     from .direct import TerminalSearchProfile
 
 
@@ -116,7 +116,7 @@ def _maximize_value(
     """Globally maximize one terminal value function over the DAG layout."""
     import torch
 
-    from baybe.multistep._configuration_acquisition import (
+    from baybe.multistep.layout.configuration import (
         make_comp_rep_acquisition,
         optimize_configuration_comp_rep,
     )

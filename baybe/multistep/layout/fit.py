@@ -36,7 +36,7 @@ from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
 from baybe.utils.boolean import strtobool
 from baybe.utils.dataframe import handle_missing_values, to_tensor
 
-from ._configuration_space import _ConfigurationSpace, _DiscreteParameterView
+from .configuration import _ConfigurationSpace, _DiscreteParameterView
 
 _FitInputContext: TypeAlias = SearchSpace | _ConfigurationSpace
 """The fit context of a surrogate: a real search space or a product-free layout."""
