@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+from baybe.acquisition import qExpectedImprovement
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import MultiStepCampaign, MultiStepDAG, MultiStepNode
 from baybe.multistep.data import MultiStepData
@@ -331,6 +332,7 @@ def test_root_failure_stops_unexecuted_independent_root():
 
 def test_new_configuration_is_blocked_by_open_local_context(campaign):
     """Do not mix a local node process with a reserved full configuration."""
+    campaign.acquisition_function = qExpectedImprovement()
     action = campaign.recommend()
     assert len(action) == 1
 

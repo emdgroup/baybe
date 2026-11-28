@@ -35,15 +35,14 @@ from baybe.targets.numerical import NumericalTarget
 from baybe.utils.basic import classproperty
 from baybe.utils.validation import finite_float
 
-from ..acquisition import (
-    CostMode,
+from ..acquisition import CostMode, _get_action_cost
+from ..data import _ExecutablePlan, _PendingAction, contains_action
+from .gain import (
     GainScale,
-    _get_action_cost,
+    _GainContext,
     _make_gain_context,
     _validate_gain_models,
 )
-from ..data import _ExecutablePlan, _PendingAction, contains_action
-from .gain import _GainContext
 from .references import _make_paper_search_set
 
 if TYPE_CHECKING:

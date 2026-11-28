@@ -22,9 +22,9 @@ from baybe.multistep import (
     MultiStepNode,
     TerminalSearchProfile,
 )
-from baybe.multistep.acquisition import PartialKnowledgeGradientFN
 from baybe.multistep.data import _ExecutablePlan
 from baybe.multistep.kgfn import direct as multistep_direct
+from baybe.multistep.kgfn.gain import compute_pkgfn_gain
 from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
@@ -264,9 +264,7 @@ def test_action_without_free_parameters_has_zero_dimension():
 
 def test_action_score_control_example_with_p_scaling():
     means = torch.tensor([[1.0, 4.0], [2.0, 0.0]], dtype=torch.double)
-    gain = PartialKnowledgeGradientFN._compute_pkgfn_gain(
-        means, torch.tensor(1.0, dtype=torch.double)
-    )
+    gain = compute_pkgfn_gain(means, torch.tensor(1.0, dtype=torch.double))
     kg, score = multistep_direct._action_score(
         gain, torch.tensor(0.5, dtype=torch.double), 2.0
     )

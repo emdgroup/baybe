@@ -8,8 +8,6 @@ import pytest
 import torch
 
 from baybe.exceptions import IncompatibilityError
-from baybe.multistep import acquisition as multistep_acquisition
-from baybe.multistep.acquisition import PartialKnowledgeGradientFN
 from baybe.multistep.kgfn import gain as kgfn_gain
 from baybe.multistep.kgfn.gain import _make_gain_context
 
@@ -104,36 +102,6 @@ def test_gain_context_rejects_nonfinite_or_misshaped_references():
             num_network_samples=1,
             sampling_seed=0,
         )
-
-
-def test_legacy_make_gain_function_delegates_to_the_context(monkeypatch):
-    """The legacy wrapper keeps its signature and calls the shared evaluator."""
-    calls = []
-
-    class _Context:
-        evaluate = staticmethod(
-            lambda node, inputs: calls.append((node.name, tuple(inputs.shape)))
-            or torch.ones(1, dtype=torch.double)
-        )
-        num_branches = 1
-        num_references = 1
-
-    monkeypatch.setattr(
-        multistep_acquisition,
-        "_make_gain_context",
-        lambda *args, **kwargs: _Context(),
-    )
-    monkeypatch.setattr(
-        PartialKnowledgeGradientFN,
-        "_make_terminal_reference_tensor",
-        lambda self, dag, reference: torch.zeros((1, 1, 1), dtype=torch.double),
-    )
-    model = _FakeGainModel(offset=0.0)
-    gain = PartialKnowledgeGradientFN().make_gain_function(model)
-    value = gain(None, SimpleNamespace(name="leaf"), torch.zeros((1, 1, 1)))
-
-    assert value.item() == 1.0
-    assert calls == [("leaf", (1, 1, 1))]
 
 
 def test_compute_pkgfn_gain_can_preserve_negative_values():

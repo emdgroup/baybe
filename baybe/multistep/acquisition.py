@@ -1,9 +1,9 @@
 """Acquisition gains and shared recommendation logic for multi-step networks.
 
-The module owns the graph-aware acquisition contract and its concrete
-partial-knowledge-gradient implementation. An acquisition computes an
-unweighted gain for a node action. Independent helpers in this module handle
-action generation, local risk and cost weighting, optimization, and selection.
+The module owns the graph-aware acquisition contract and the shared
+recommendation layer. An acquisition computes an unweighted gain for a node
+action. Independent helpers in this module handle action generation, local risk
+and cost weighting, optimization, and selection.
 """
 
 from __future__ import annotations
@@ -15,9 +15,7 @@ from collections.abc import Callable, Mapping
 from typing import (
     TYPE_CHECKING,
     Any,
-    ClassVar,
     Literal,
-    NoReturn,
     Protocol,
     cast,
     runtime_checkable,
@@ -25,10 +23,7 @@ from typing import (
 
 import numpy as np
 import pandas as pd
-from attrs import Attribute, define, evolve, field
-from attrs.converters import optional as optional_converter
-from attrs.validators import and_, ge, gt, instance_of, not_
-from attrs.validators import optional as optional_validator
+from attrs import evolve
 from typing_extensions import override
 
 from baybe.acquisition.base import AcquisitionFunction
@@ -36,13 +31,9 @@ from baybe.exceptions import (
     IncompatibilityError,
     InfeasibilityError,
 )
-from baybe.objectives.base import Objective
 from baybe.parameters.base import DiscreteParameter
 from baybe.parameters.numerical import NumericalContinuousParameter
 from baybe.searchspace.core import SearchSpace
-from baybe.surrogates.base import SurrogateProtocol
-from baybe.targets.numerical import NumericalTarget
-from baybe.utils.validation import finite_float
 
 from .dag import MultiStepDAG
 from .data import (
@@ -53,7 +44,7 @@ from .data import (
     _PendingAction,
     contains_action,
 )
-from .kgfn.gain import GainScale, _make_gain_context, _validate_gain_models
+from .kgfn.gain import GainScale
 
 if TYPE_CHECKING:
     from botorch.acquisition.acquisition import (
@@ -110,325 +101,6 @@ class GraphAwareAcquisitionProtocol(Protocol):
         candidate batch.
         """
         ...
-
-
-@define(frozen=True)
-class PartialKnowledgeGradientFN(AcquisitionFunction):
-    """Partial-knowledge-gradient policy for function networks.
-
-    The policy evaluates a local node measurement by its expected improvement of
-    the best terminal decision over a finite set of global reference
-    configurations. Continuous node-owned inputs are optimized against that
-    reference set by the shared recommendation layer.
-
-    The policy returns raw gains only. Action generation, success-risk
-    weighting, cost selection, optimization, and final selection are
-    performed by the shared multi-step orchestration layer.
-
-    Each node with feasibility conditions uses a joint-success classifier. Without a
-    known success label, its unconditioned zero-mean GP predicts 0.5; numeric output GP
-    probabilities are classifier inputs. A node without
-    feasibility conditions contributes a neutral factor of 1 because no condition is
-    configured. Local success risk is applied once by the shared recommendation layer
-    for the node being executed. Other nodes' success probabilities do not weight the
-    acquisition, although the network remains relevant to the terminal objective.
-    """
-
-    abbreviation: ClassVar[str] = "pKGFN"
-    """An alternative name for type resolution."""
-
-    supports_multi_output: ClassVar[bool] = False
-    """Whether this acquisition function can handle models with multiple outputs."""
-
-    gain_scale: ClassVar[GainScale] = "linear"
-    """p-KGFN returns a nonnegative linear gain after fantasy averaging."""
-
-    supports_signed_gains: ClassVar[bool] = False
-    """The completed p-KGFN estimate is clamped to zero before weighting."""
-
-    _integer_validator: ClassVar[Callable[[Any, Attribute, int], None]] = and_(
-        instance_of(int),
-        not_(instance_of(bool), msg="Expected an integer, not a Boolean."),
-    )
-    """The attrs validator shared by the integer configuration fields."""
-
-    num_fantasies: int = field(default=8, validator=[_integer_validator, gt(0)])
-    """The number of fantasy observations per measurement action."""
-
-    num_network_samples: int = field(default=64, validator=[_integer_validator, gt(0)])
-    """The number of network-path samples used for the terminal evaluation."""
-
-    sampling_seed: int = field(default=0, validator=[_integer_validator, ge(0)])
-    """The base seed for reproducible fantasies and network-path samples."""
-
-    num_terminal_samples: int = field(default=64, validator=[_integer_validator, gt(0)])
-    """Sobol reference points per discrete global assignment for continuous spaces."""
-
-    max_terminal_candidates: int = field(
-        default=256, validator=[_integer_validator, gt(0)]
-    )
-    """The maximum number of terminal configurations that may be enumerated."""
-
-    terminal_failure_utility: float | None = field(
-        default=None,
-        converter=optional_converter(float),
-        validator=optional_validator(finite_float),
-        kw_only=True,
-    )
-    """Legacy compatibility setting that must be ``None``.
-
-    Network-wide failure weighting is no longer supported: only the next executable
-    node's success probability is used for acquisition scoring.
-    """
-
-    @terminal_failure_utility.validator
-    def _validate_terminal_failure_utility(  # noqa: DOC101, DOC103
-        self, _attribute: Attribute, value: float | None
-    ) -> None:
-        """Reject the removed network-wide feasibility weighting."""
-        if value is not None:
-            raise IncompatibilityError(
-                "'terminal_failure_utility' is no longer supported: acquisition "
-                "scoring uses only the next executable node's feasibility. Remove "
-                "the setting or set it to None to accept this behavior."
-            )
-
-    @staticmethod
-    def _compute_pkgfn_gain(
-        fantasy_terminal_means: Tensor,
-        baseline: Tensor,
-    ) -> Tensor:
-        """Reduce fantasy terminal means to an unweighted p-KGFN gain estimate.
-
-        Args:
-            fantasy_terminal_means: Network-averaged utilities with shape
-                ``(num_fantasies, num_terminal_candidates, batch...)``.
-            baseline: The baseline utility of the current data. A scalar applies
-                to every fantasy; a tensor provides one baseline per fantasy and
-                must broadcast to the best-terminal means.
-
-        Returns:
-            One finite nonnegative gain estimate per candidate batch.
-
-        Raises:
-            IncompatibilityError: If the input shape, baseline, or gain
-                is invalid or non-finite.
-        """
-        from .kgfn.gain import compute_pkgfn_gain
-
-        return compute_pkgfn_gain(fantasy_terminal_means, baseline)
-
-    @staticmethod
-    def _compute_terminal_means_from_network_samples(
-        dag: MultiStepDAG,
-        samples: Tensor,
-    ) -> Tensor:
-        """Compute terminal utility means from raw network samples.
-
-        Args:
-            dag: The DAG defining the terminal objective.
-            samples: Raw samples with shape
-                ``(n_paths, batch..., q, num_outputs)``.
-
-        Returns:
-            Mean transformed utility for each candidate configuration.
-
-        Raises:
-            IncompatibilityError: If the sample shape is unsupported, a sample or
-                utility is non-finite, or the objective has incompatible outputs.
-        """
-        from .kgfn.gain import compute_terminal_means_from_network_samples
-
-        return compute_terminal_means_from_network_samples(dag, samples)
-
-    def _make_terminal_reference_tensor(
-        self, dag: MultiStepDAG, reference: Tensor
-    ) -> Tensor:
-        """Create reproducible terminal reference configurations.
-
-        Args:
-            dag: The DAG defining the global search space.
-            reference: A tensor supplying the model's device and dtype.
-
-        Returns:
-            Reference points in computational representation, with a singleton
-            q-axis.
-        """
-        import torch
-        from botorch.utils.sampling import draw_sobol_samples
-
-        searchspace = dag.full_searchspace
-        discrete_space = searchspace.discrete
-        terminal_exp = (
-            discrete_space.exp_rep
-            if not discrete_space.is_empty
-            else pd.DataFrame(index=[0])
-        )
-        continuous = searchspace.continuous
-        if not continuous.is_empty:
-            bounds = torch.as_tensor(continuous.comp_rep_bounds.to_numpy()).to(
-                reference
-            )
-            samples = draw_sobol_samples(
-                bounds=bounds,
-                n=self.num_terminal_samples,
-                q=1,
-                seed=self.sampling_seed,
-            ).squeeze(-2)
-            continuous_exp = pd.DataFrame(
-                samples.cpu().numpy(), columns=continuous.parameter_names
-            )
-            terminal_exp = terminal_exp.merge(continuous_exp, how="cross")
-
-        terminal_comp = searchspace.transform(terminal_exp)
-        return (
-            torch.as_tensor(terminal_comp.to_numpy(copy=True))
-            .to(reference)
-            .unsqueeze(-2)
-        )
-
-    def make_gain_function(  # noqa: DOC502
-        self,
-        model: MultiStepModel,
-        pending: tuple[_PendingAction, ...] = (),
-    ) -> Callable[[_ActionContext, MultiStepNode, Tensor], Tensor]:
-        """Prepare the global p-KGFN context and return a node-gain function.
-
-        The terminal reference points, unconditional baseline, and pending
-        fantasy branches are prepared once. The returned function then evaluates
-        raw local gains for arbitrary nodes and candidate batches in that same
-        global context.
-
-        Args:
-            model: The fitted network model, including the DAG and objective.
-            pending: Already reserved actions whose outcomes are fantasized.
-
-        Returns:
-            A differentiable function mapping a node and local candidate inputs
-            to raw p-KGFN gains.
-
-        Raises:
-            IncompatibilityError: If the acquisition or model capabilities are
-                unsupported.
-        """
-        _validate_gain_models(model)
-        reference = next(model.parameters())
-        reference_points = self._make_terminal_reference_tensor(model.dag, reference)
-        context = _make_gain_context(
-            model,
-            pending,
-            reference_points,
-            num_fantasies=self.num_fantasies,
-            num_network_samples=self.num_network_samples,
-            sampling_seed=self.sampling_seed,
-        )
-
-        def gain(
-            _context: _ActionContext, node: MultiStepNode, inputs: Tensor
-        ) -> Tensor:
-            return context.evaluate(node, inputs)
-
-        return gain
-
-    @override
-    def to_botorch(
-        self,
-        surrogate: SurrogateProtocol,
-        searchspace: SearchSpace,
-        objective: Objective,
-        measurements: pd.DataFrame,
-        pending_experiments: pd.DataFrame | None = None,
-    ) -> NoReturn:
-        """Reject the stock BoTorch acquisition construction.
-
-        Args:
-            surrogate: The surrogate model.
-            searchspace: The search space.
-            objective: The objective.
-            measurements: The available measurements.
-            pending_experiments: Optional pending experiments.
-
-        Raises:
-            IncompatibilityError: Always, because the policy is not a stock
-                point acquisition function.
-        """
-        raise IncompatibilityError(
-            f"'{self.__class__.__name__}' is a multi-step policy. "
-            "Use 'MultiStepCampaign.recommend()' instead."
-        )
-
-    def validate_context(
-        self, dag: MultiStepDAG, data: MultiStepData, batch_size: int
-    ) -> None:
-        """Validate the policy's static prerequisites before fitting.
-
-        Args:
-            dag: The DAG topology, including the objective.
-            data: The measurements determining executable actions.
-            batch_size: The requested number of recommendations.
-
-        Raises:
-            IncompatibilityError: If the batch size, objective, parameter types,
-                surrogate configurations, or terminal candidate limit is
-                unsupported.
-        """
-        if batch_size != 1:
-            raise IncompatibilityError(
-                f"p-KGFN supports only a single recommendation, got {batch_size=}."
-            )
-
-        objective = dag.objective
-        if objective.is_multi_output or not all(
-            isinstance(target, NumericalTarget) for target in objective.targets
-        ):
-            raise IncompatibilityError(
-                "p-KGFN requires a scalar objective over numerical targets, but "
-                f"cannot handle '{objective.__class__.__name__}' with targets "
-                f"{[target.name for target in objective.targets]}."
-            )
-
-        unsupported = sorted(
-            parameter.name
-            for node in dag.nodes
-            for parameter in node.inputs
-            if not isinstance(
-                parameter, (DiscreteParameter, NumericalContinuousParameter)
-            )
-        )
-        if unsupported:
-            raise IncompatibilityError(
-                "p-KGFN supports only discrete and numerical continuous "
-                "parameters, got: "
-                f"{unsupported}."
-            )
-        has_continuous = any(
-            isinstance(parameter, NumericalContinuousParameter)
-            for parameter in dag.parameter_by_name.values()
-        )
-        n_discrete_terminal = math.prod(
-            len(parameter.values)
-            for parameter in dag.parameter_by_name.values()
-            if isinstance(parameter, DiscreteParameter)
-        )
-        n_terminal = n_discrete_terminal * (
-            self.num_terminal_samples if has_continuous else 1
-        )
-        if n_terminal > self.max_terminal_candidates:
-            raise IncompatibilityError(
-                f"The terminal reference set has {n_terminal} candidates, which "
-                f"exceeds the configured limit of {self.max_terminal_candidates}."
-            )
-
-    def validate_model(self, model: MultiStepModel) -> None:  # noqa: DOC502
-        """Validate the fitted model capabilities required by p-KGFN.
-
-        Args:
-            model: The fitted network model.
-
-        Raises:
-            IncompatibilityError: If a node model is batched or cannot be conditioned.
-        """
-        _validate_gain_models(model)
 
 
 ScoreScale = GainScale

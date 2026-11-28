@@ -2,14 +2,12 @@
 
 The tests use small local chain and fork/join DAGs. They record the existing
 history modes, failure-treatment rules, real parent references, remaining-cost
-accounting, pending-action handling, successes-only PREDICTED_MEAN imputation, and
-the finite p-KGFN reduction arithmetic.
+accounting, pending-action handling, and successes-only PREDICTED_MEAN imputation.
 """
 
 from __future__ import annotations
 
 import pytest
-import torch
 
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import (
@@ -20,7 +18,6 @@ from baybe.multistep import (
     MultiStepData,
     MultiStepNode,
     NodeMeasurement,
-    PartialKnowledgeGradientFN,
 )
 from baybe.multistep.data import (
     _EvaluationRef,
@@ -503,51 +500,6 @@ def test_pending_duplicates_are_rejected() -> None:
         )
     with pytest.raises(IncompatibilityError, match="already has a pending action"):
         contexts["exp-1"].with_pending(contexts["exp-1"].pending["root"])
-
-
-def test_legacy_gain_clamps_after_fantasy_mean() -> None:
-    """The documented two-fantasy example clamps only after averaging."""
-    means = torch.tensor([[12.0, 8.0], [7.0, 6.0]], dtype=torch.double)
-    gain = PartialKnowledgeGradientFN._compute_pkgfn_gain(means, torch.tensor(10.0))
-    assert gain.item() == 0.0
-
-
-def test_legacy_gain_averages_fantasies_before_clamping() -> None:
-    """Opposite-signed fantasy gains are averaged before the final clamp."""
-    means = torch.tensor([[[12.0], [8.0]], [[9.0], [9.0]]], dtype=torch.double)
-    gain = PartialKnowledgeGradientFN._compute_pkgfn_gain(means, torch.tensor([10.0]))
-    assert torch.equal(gain, torch.tensor([0.5], dtype=torch.double))
-
-
-def test_legacy_gain_preserves_candidate_order() -> None:
-    """The reduction keeps candidate order and clamps each batch element."""
-    means = torch.tensor(
-        [
-            [[12.0, 7.0, 20.0], [8.0, 6.0, 15.0]],
-            [[11.0, 8.0, 15.0], [9.0, 6.0, 25.0]],
-        ],
-        dtype=torch.double,
-    )
-    gain = PartialKnowledgeGradientFN._compute_pkgfn_gain(
-        means, torch.tensor([10.0, 10.0, 10.0], dtype=torch.double)
-    )
-    assert torch.equal(gain, torch.tensor([1.5, 0.0, 12.5], dtype=torch.double))
-
-
-def test_legacy_gain_rejects_nonfinite_means() -> None:
-    """The legacy estimator refuses non-finite inputs."""
-    means = torch.tensor([[float("inf"), 1.0]], dtype=torch.double)
-    with pytest.raises(IncompatibilityError, match="finite means"):
-        PartialKnowledgeGradientFN._compute_pkgfn_gain(means, torch.tensor(0.0))
-
-
-def test_legacy_gain_rejects_nonbroadcastable_baseline() -> None:
-    """A baseline must broadcast to the best-terminal fantasy means."""
-    means = torch.zeros((2, 2, 3), dtype=torch.double)
-    with pytest.raises(IncompatibilityError, match="does not broadcast"):
-        PartialKnowledgeGradientFN._compute_pkgfn_gain(
-            means, torch.zeros(2, dtype=torch.double)
-        )
 
 
 CHAIN_CONTEXT_CASES = [

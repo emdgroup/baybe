@@ -15,6 +15,7 @@ from cattrs import ClassValidationError
 from baybe.acquisition import qExpectedImprovement
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import (
+    DirectPartialKnowledgeGradientFN,
     MultiStepCampaign,
     MultiStepDAG,
     MultiStepData,
@@ -933,6 +934,7 @@ def test_random_stage_ignores_cost_mode(
 ) -> None:
     """Equal random seeds produce equal initial actions without score weighting."""
     dag, _ = dag_and_plan
+    dag = MultiStepDAG(nodes=dag.nodes, objective=dag.objective, product_free=True)
     campaigns = [
         MultiStepCampaign.from_dag(
             dag, recommender=TwoPhaseMetaRecommender(switch_after=1), cost_mode=mode
@@ -975,3 +977,43 @@ def test_existing_graph_aware_protocol_still_works(
 
     assert len(actions) == 1
     assert actions.iloc[0]["node"] == "B"
+
+
+def test_default_acquisition_resolves_to_direct(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A campaign without an explicit acquisition uses the direct pKGFN policy."""
+    legacy = _discrete_scoring_dag()
+    dag = MultiStepDAG(
+        nodes=legacy.nodes, objective=legacy.objective, product_free=True
+    )
+    campaign = _populated_campaign(dag, include_pending=False)
+    assert campaign.acquisition_function is None
+    monkeypatch.setattr(campaign, "_fit_node_models", lambda: None)
+    recorded: list[object] = []
+
+    def stub_direct(model, plans, pending=(), *, policy, **kwargs):
+        del model, pending, kwargs
+        recorded.append(policy)
+        plan = plans[0]
+        inputs = dict(plan.inputs)
+        for parameter in campaign.dag.node_by_name[plan.node].inputs:
+            inputs.setdefault(parameter.name, parameter.values[0])
+        return (
+            _PendingAction(plan.node, inputs, plan.experiment_id, plan.parent_refs),
+            {},
+        )
+
+    def stub_graph_aware(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError(
+            "The default acquisition used the legacy graph-aware path."
+        )
+
+    monkeypatch.setattr(multistep_campaign, "recommend_direct", stub_direct)
+    monkeypatch.setattr(multistep_campaign, "recommend_graph_aware", stub_graph_aware)
+
+    campaign.recommend()
+
+    assert len(recorded) == 1
+    assert isinstance(recorded[0], DirectPartialKnowledgeGradientFN)

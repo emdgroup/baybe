@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 import torch
 
+from baybe.acquisition import qExpectedImprovement
 from baybe.exceptions import IncompatibilityError, IncompatibleAcquisitionFunctionError
 from baybe.multistep import (
     FeasibilityCondition,
@@ -265,6 +266,7 @@ def test_historical_complete_process_reference_is_eligible(campaign, monkeypatch
 
     import baybe.multistep._configuration_acquisition as configuration_acquisition
 
+    campaign.acquisition_function = qExpectedImprovement()
     historical_action = campaign.recommend()
     historical_id = historical_action.iloc[0]["experiment_id"]
     campaign.add_measurements(historical_action.assign(utility=3.0))

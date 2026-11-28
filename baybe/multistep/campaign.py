@@ -50,7 +50,6 @@ from ._columns import EXPERIMENT_ID, NODE
 from .acquisition import (
     CostMode,
     GraphAwareAcquisitionProtocol,
-    PartialKnowledgeGradientFN,
     ScoreScale,
     _make_node_actions,
     _resolve_score_scale,
@@ -189,9 +188,11 @@ class MultiStepCampaign(SerialMixin):
     )
     """The graph-aware policy or stock acquisition function.
 
-    ``None`` selects :class:`~baybe.multistep.PartialKnowledgeGradientFN`.
-    This default requires ``batch_size=1``, a scalar numerical objective, and node
-    surrogates that support GP priors and fantasy conditioning.
+    ``None`` selects :class:`~baybe.multistep.DirectPartialKnowledgeGradientFN`,
+    which requires a product-free DAG, ``batch_size=1``, a scalar numerical
+    objective, and node surrogates that support GP priors and fantasy
+    conditioning. Non-product-free DAGs need an explicit stock acquisition or a
+    graph-aware policy.
     Graph-aware policies that do not derive from BayBE's
     :class:`~baybe.acquisition.base.AcquisitionFunction` can be used at runtime,
     but cannot currently be serialized as part of a campaign.
@@ -1061,11 +1062,11 @@ class MultiStepCampaign(SerialMixin):
                 "Configure the acquisition either on the campaign or on its "
                 "BotorchRecommender, not both."
             )
-        acquisition_function = (
-            self.acquisition_function
-            if self.acquisition_function is not None
-            else bayesian.acquisition_function
-        )
+        acquisition_function = self.acquisition_function
+        if acquisition_function is None:
+            acquisition_function = bayesian.acquisition_function
+        if acquisition_function is None:
+            acquisition_function = DirectPartialKnowledgeGradientFN()
         direct_policy = (
             acquisition_function
             if isinstance(acquisition_function, DirectPartialKnowledgeGradientFN)
@@ -1085,26 +1086,17 @@ class MultiStepCampaign(SerialMixin):
                 return self._recommend_random_direct(batch_size, direct_policy)
             return self._recommend_random(batch_size, selected)
 
-        graph_aware = acquisition_function is None or isinstance(
-            acquisition_function, GraphAwareAcquisitionProtocol
-        )
+        graph_aware = isinstance(acquisition_function, GraphAwareAcquisitionProtocol)
         policy: GraphAwareAcquisitionProtocol | None = None
         resolved_acquisition: AcquisitionFunction | None = None
         score_scale: ScoreScale | None = None
         call_seed = None
         if direct_policy is None:
             if graph_aware:
-                selected_policy = (
-                    cast(GraphAwareAcquisitionProtocol, PartialKnowledgeGradientFN())
-                    if acquisition_function is None
-                    else cast(GraphAwareAcquisitionProtocol, acquisition_function)
-                )
-                policy = selected_policy
+                policy = cast(GraphAwareAcquisitionProtocol, acquisition_function)
                 policy.validate_context(self.dag, self.data, batch_size)
             else:
-                assert acquisition_function is None or isinstance(
-                    acquisition_function, AcquisitionFunction
-                )
+                assert isinstance(acquisition_function, AcquisitionFunction)
                 resolver = BotorchRecommender(acquisition_function=acquisition_function)
                 resolved_acquisition = resolver._get_acquisition_function(
                     self.dag.objective

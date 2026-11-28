@@ -12,7 +12,6 @@ measurement, then recommends the next node action.
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-from .acquisition import PartialKnowledgeGradientFN
 from .campaign import MultiStepCampaign
 from .context import ContextMode, MultiStepContext
 from .dag import MultiStepDAG
@@ -52,7 +51,6 @@ __all__ = [
     "DirectPartialKnowledgeGradientFN",
     "FeasibilityCondition",
     "NodeMeasurement",
-    "PartialKnowledgeGradientFN",
     "TerminalSearchProfile",
     "ModelReferenceExpectedImprovement",
     "MREI",
