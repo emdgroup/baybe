@@ -1064,6 +1064,12 @@ class MultiStepCampaign(SerialMixin):
             if isinstance(acquisition_function, DirectPartialKnowledgeGradientFN)
             else None
         )
+        if self.dag.product_free and direct_policy is None:
+            raise IncompatibilityError(
+                "A product-free DAG requires the direct pKGFN policy; stock and "
+                "model-reference acquisitions materialize the parameter product and "
+                "are therefore rejected before their random stage."
+            )
         # Validate the direct opt-in before recommender selection or any expensive
         # model fit can run.
         if direct_policy is not None:

@@ -160,51 +160,51 @@ def test_local_points_have_valid_discrete_levels():
     )
 
 
-def test_search_set_projects_optimizer_points_before_evaluating(monkeypatch):
-    """Optimizer outputs are projected before inclusion or baseline evaluation."""
+def test_search_set_stays_on_exact_active_levels_with_the_real_optimizer(monkeypatch):
+    """Every search point is an exact active level even when the value peaks inside.
+
+    The value has its relaxed maximum at fractional one-hot components and a
+    fractional numerical-discrete coordinate. Only the optimization in the code
+    space, which never evaluates such a relaxed row, can return the exact corner
+    that actually maximizes the value on the experiment manifold.
+    """
     model = _model(
         CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c")),
         NumericalDiscreteParameter("near", (0.0, 1.0)),
     )
     profile = _profile(num_ts=1, num_local=1)
     space = model.dag._configuration_space
-    raw = torch.as_tensor(
-        space.transform(
-            pd.DataFrame(
-                [{"kind": "b", "near": 0.0}],
-                columns=space.parameter_names,
+    kind_b = space.comp_rep_columns.index("kind_b")
+    kind_c = space.comp_rep_columns.index("kind_c")
+    near = space.comp_rep_columns.index("near")
+
+    def value(points):
+        kind_b_values = points[..., kind_b]
+        kind_c_values = points[..., kind_c]
+        near_values = points[..., near]
+        bump = 100.0 * torch.exp(
+            -(
+                (kind_b_values - 0.6) ** 2
+                + (kind_c_values - 0.9) ** 2
+                + (near_values - 0.5) ** 2
             )
-        ).to_numpy(dtype=float),
-        dtype=torch.double,
-    )
-    raw[0, space.comp_rep_columns.index("kind_b")] = 0.5
-    raw[0, space.comp_rep_columns.index("kind_c")] = 0.5
-    raw[0, space.comp_rep_columns.index("near")] = 0.05
-    optimizer_calls = 0
+            / 0.05
+        )
+        return kind_b_values - kind_c_values + 5.0 * near_values + bump
 
-    def fake_optimizer(*args, **kwargs):
-        nonlocal optimizer_calls
-        optimizer_calls += 1
-        return raw.clone()
-
-    monkeypatch.setattr(
-        "baybe.multistep.layout.configuration.optimize_configuration_comp_rep",
-        fake_optimizer,
-    )
     monkeypatch.setattr(
         references,
         "_make_terminal_path_value",
-        lambda *args, **kwargs: lambda points: points.sum(dim=-1),
+        lambda *args, **kwargs: value,
     )
     monkeypatch.setattr(
         references,
         "_terminal_means_from_model",
-        lambda model, points, **kwargs: points.sum(dim=-1),
+        lambda model, points, **kwargs: value(points).reshape(points.shape[0]),
     )
 
     points, baseline = references._make_paper_search_set(model, profile)
 
-    assert optimizer_calls == 2
     assert points.shape == (3, 1, len(space.comp_rep_columns))
     decoded = pd.concat(
         [references._configuration_from_comp_rep(space, row) for row in points[:, 0]],
@@ -217,9 +217,74 @@ def test_search_set_projects_optimizer_points_before_evaluating(monkeypatch):
     assert set(decoded["kind"]) <= {"b", "c"}
     assert set(decoded["near"]) <= {0.0, 1.0}
     assert decoded.loc[0, "kind"] == "b"
-    assert decoded.loc[0, "near"] == 0.0
-    torch.testing.assert_close(baseline, expected[0].sum())
-    assert baseline.item() != raw.sum().item()
+    assert decoded.loc[0, "near"] == 1.0
+    torch.testing.assert_close(baseline, value(expected[:1]).reshape(()))
+
+
+def test_code_space_optimizer_returns_the_best_valid_one_hot_row():
+    """The optimizer must not return the projection of a relaxed one-hot optimum."""
+    from baybe.multistep.layout.configuration import (
+        make_comp_rep_acquisition,
+        optimize_configuration_comp_rep,
+    )
+
+    model = _model(CategoricalParameter("kind", ("a", "b")))
+    space = model.dag._configuration_space
+    kind_a = space.comp_rep_columns.index("kind_a")
+    kind_b = space.comp_rep_columns.index("kind_b")
+
+    def value(points):
+        a = points[:, kind_a]
+        b = points[:, kind_b]
+        bump = 100.0 * torch.exp(-((a - 0.9) ** 2 + (b - 0.6) ** 2) / 0.05)
+        return b - a + bump
+
+    point = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=0,
+        num_restarts=4,
+        raw_samples=64,
+    )
+
+    torch.testing.assert_close(point, torch.tensor([[0.0, 1.0]], dtype=torch.double))
+
+
+def test_single_active_categorical_is_fixed_in_the_continuous_branch():
+    """A parameter with one active level never searches its inactive indicators."""
+    from baybe.multistep.layout.configuration import (
+        make_comp_rep_acquisition,
+        optimize_configuration_comp_rep,
+    )
+
+    model = _model(
+        CategoricalParameter("kind", ("a", "b", "c"), active_values=("b",)),
+        NumericalContinuousParameter("x", (0.0, 1.0)),
+    )
+    space = model.dag._configuration_space
+    kind_a = space.comp_rep_columns.index("kind_a")
+    kind_b = space.comp_rep_columns.index("kind_b")
+    kind_c = space.comp_rep_columns.index("kind_c")
+
+    def value(points):
+        inactive_pull = -((points[..., kind_a] - 1.0) ** 2)
+        return inactive_pull - (points[..., -1] - 0.4) ** 2
+
+    point = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=3,
+        num_restarts=2,
+        raw_samples=16,
+    )
+
+    assert point.shape == (1, len(space.comp_rep_columns))
+    assert point[0, kind_a].item() == 0.0
+    assert point[0, kind_b].item() == 1.0
+    assert point[0, kind_c].item() == 0.0
+    torch.testing.assert_close(
+        point[0, -1], torch.tensor(0.4, dtype=torch.double), atol=1e-2, rtol=0
+    )
 
 
 @pytest.mark.parametrize(

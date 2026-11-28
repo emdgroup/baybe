@@ -131,35 +131,18 @@ def _maximize_value(
     )
     space = model.dag._configuration_space
     expected_shape = (1, len(space.comp_rep_columns))
-    if point.shape != expected_shape:
+    if point.shape != expected_shape or not torch.isfinite(point).all():
         raise IncompatibilityError(
-            f"The '{part}' optimizer returned point shape {tuple(point.shape)}; "
-            f"expected {expected_shape}."
+            f"The '{part}' optimizer returned an invalid point with shape "
+            f"{tuple(point.shape)}."
         )
 
-    try:
-        configuration = _configuration_from_comp_rep(space, point[0])
-        projected = torch.as_tensor(
-            space.transform(configuration).to_numpy(dtype=float, copy=True),
-            dtype=point.dtype,
-            device=point.device,
-        )
-    except (IncompatibilityError, TypeError, ValueError) as ex:
-        raise IncompatibilityError(
-            f"The '{part}' optimizer returned an invalid point: {ex}"
-        ) from ex
-    if projected.shape != expected_shape or not torch.isfinite(projected).all():
-        raise IncompatibilityError(
-            f"The '{part}' optimizer returned an invalid projected point with "
-            f"shape {tuple(projected.shape)}."
-        )
-
-    point_value = value(projected)
+    point_value = value(point)
     if point_value.numel() != 1 or not torch.isfinite(point_value).all():
         raise IncompatibilityError(
             f"The '{part}' optimizer returned a non-finite terminal value."
         )
-    return point_value.reshape(()), projected.unsqueeze(-2)
+    return point_value.reshape(()), point.unsqueeze(-2)
 
 
 def _ts_maximizers(
@@ -275,22 +258,20 @@ def _configuration_from_comp_rep(
 ) -> pd.DataFrame:
     """Decode one comp-rep row into experimental parameter values.
 
-    Discrete parameters are projected onto their active levels: a numerical
+    Discrete parameters are snapped onto their active levels: a numerical
     discrete value becomes the nearest active value, and a categorical becomes
     the active value with the strongest comp-rep component (or nearest index
-    for integer encoding). This keeps the decoded configuration on the
-    experiment manifold even when the global optimizer relaxes an inactive
-    level.
+    for integer encoding).
     """
-    values = point.detach().reshape(-1).cpu().tolist()
-    if len(values) != len(space.comp_rep_columns):
+    coordinates = point.detach().reshape(-1).cpu().tolist()
+    if len(coordinates) != len(space.comp_rep_columns):
         raise IncompatibilityError(
-            f"Cannot decode {len(values)} comp-rep values into "
+            f"Cannot decode {len(coordinates)} comp-rep values into "
             f"{len(space.comp_rep_columns)} columns."
         )
-    if not all(np.isfinite(value) for value in values):
+    if not all(np.isfinite(value) for value in coordinates):
         raise IncompatibilityError("Cannot decode a non-finite comp-rep row.")
-    mapping = dict(zip(space.comp_rep_columns, values, strict=True))
+    mapping = dict(zip(space.comp_rep_columns, coordinates, strict=True))
     row: dict[str, Any] = {}
     for parameter in space.parameters:
         if isinstance(parameter, NumericalContinuousParameter):
@@ -304,10 +285,10 @@ def _configuration_from_comp_rep(
                 )
             )
         elif isinstance(parameter, CategoricalParameter):
-            values = parameter.values
+            levels = parameter.values
             active_indices = [
                 index
-                for index, value in enumerate(values)
+                for index, value in enumerate(levels)
                 if value in parameter.active_values
             ]
             if parameter.encoding is CategoricalEncoding.OHE:
@@ -319,7 +300,7 @@ def _configuration_from_comp_rep(
                     active_indices,
                     key=lambda candidate: abs(candidate - requested),
                 )
-            row[parameter.name] = values[index]
+            row[parameter.name] = levels[index]
         else:
             raise IncompatibilityError(
                 f"Cannot decode parameter '{parameter.name}' of type "

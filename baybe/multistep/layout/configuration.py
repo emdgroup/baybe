@@ -783,6 +783,7 @@ def _validate_optimizer_api(*, has_discrete_parameters: bool) -> None:
             {
                 "acq_function",
                 "bounds",
+                "cat_dims",
                 "discrete_dims",
                 "options",
                 "q",
@@ -964,6 +965,236 @@ def _validate_optimizer_arguments(
         raise ValueError("raw_samples must be at least num_restarts.")
 
 
+_MIXED_OPTIMIZER_SETTINGS: dict[str, Any] = {
+    "initialization_strategy": "random",
+    "maxiter_alternating": 64,
+    "maxiter_discrete": 4,
+    "maxiter_continuous": 8,
+    "tol": 1e-8,
+    "batch_limit": 1,
+    "init_batch_limit": 1,
+    "num_spray_points": 0,
+    "max_discrete_values": 10**6,
+}
+"""Settings enumerating every active level instead of relaxing discrete codes."""
+
+_CODE_TOLERANCE: float = 1e-6
+"""Maximum numerical deviation of a returned level code."""
+
+
+@define(frozen=True, slots=False)
+class _ConfigurationCodeSpace:
+    """Encode every discrete parameter as one integer level coordinate.
+
+    The computational representation expands a categorical parameter into one
+    indicator column per value. Optimizing such columns independently can leave
+    the simplex, so this space instead gives each discrete parameter one
+    coordinate over the indices of its active levels and decodes a candidate into
+    the exact computational row of that level before it is evaluated.
+    """
+
+    layout: _ConfigurationSpace = field()
+    """The computational-representation layout being optimized."""
+
+    discrete: tuple[DiscreteParameter, ...] = field(init=False, repr=False)
+    """The discrete parameters with more than one active level."""
+
+    continuous: tuple[NumericalContinuousParameter, ...] = field(init=False, repr=False)
+    """The continuous parameters in computational-representation order."""
+
+    tables: Mapping[str, np.ndarray] = field(init=False, repr=False)
+    """The active-level computational rows of every discrete parameter."""
+
+    discrete_dims: Mapping[int, tuple[float, ...]] = field(init=False)
+    """BoTorch discrete coordinates and their admissible level indices."""
+
+    cat_dims: Mapping[int, tuple[float, ...]] = field(init=False)
+    """BoTorch categorical coordinates and their admissible level indices."""
+
+    _bounds: np.ndarray = field(init=False, repr=False, eq=False)
+    """The private code bounds returned by :meth:`bounds_as_tensor`."""
+
+    def __attrs_post_init__(self) -> None:
+        """Derive the code coordinates from the computational order."""
+        layout = self.layout
+        discrete = tuple(
+            parameter
+            for parameter in layout._discrete_parameters
+            if len(parameter.active_values) > 1
+        )
+        continuous = layout._continuous_parameters
+        tables = {
+            parameter.name: parameter.comp_df.loc[
+                list(parameter.active_values), list(parameter.comp_rep_columns)
+            ].to_numpy(dtype=float, copy=True)
+            for parameter in layout._discrete_parameters
+        }
+        lower: list[float] = []
+        upper: list[float] = []
+        discrete_dims: dict[int, tuple[float, ...]] = {}
+        cat_dims: dict[int, tuple[float, ...]] = {}
+        for position, parameter in enumerate(discrete):
+            count = len(parameter.active_values)
+            levels = tuple(float(level) for level in range(count))
+            lower.append(0.0)
+            upper.append(float(count - 1))
+            if isinstance(parameter, CategoricalParameter):
+                cat_dims[position] = levels
+            else:
+                discrete_dims[position] = levels
+        for parameter in continuous:
+            low, high = parameter.bounds.to_tuple()
+            lower.append(float(low))
+            upper.append(float(high))
+        object.__setattr__(self, "discrete", discrete)
+        object.__setattr__(self, "continuous", continuous)
+        object.__setattr__(self, "tables", MappingProxyType(tables))
+        object.__setattr__(self, "discrete_dims", MappingProxyType(discrete_dims))
+        object.__setattr__(self, "cat_dims", MappingProxyType(cat_dims))
+        object.__setattr__(self, "_bounds", np.asarray([lower, upper], dtype=float))
+
+    @classmethod
+    def from_layout(cls, layout: _ConfigurationSpace) -> _ConfigurationCodeSpace:
+        """Build the code space of one computational-representation layout.
+
+        Args:
+            layout: The layout to encode.
+
+        Returns:
+            The corresponding code space.
+        """
+        return cls(layout=layout)
+
+    @property
+    def has_choices(self) -> bool:
+        """Whether any discrete parameter has more than one active level."""
+        return bool(self.discrete)
+
+    @property
+    def dimension(self) -> int:
+        """The number of code coordinates."""
+        return len(self.discrete) + len(self.continuous)
+
+    def bounds_as_tensor(self, *, dtype: Any, device: Any) -> Tensor:
+        """Return the ``(2, d)`` code bounds for one tensor dtype and device.
+
+        Args:
+            dtype: The tensor dtype.
+            device: The tensor device.
+
+        Returns:
+            The lower and upper code bounds.
+        """
+        import torch
+
+        return torch.as_tensor(self._bounds.copy(), dtype=dtype, device=device)
+
+    def decode(self, codes: Tensor) -> Tensor:
+        """Map code rows to exact computational-representation rows.
+
+        Args:
+            codes: Code rows with shape ``(*batch, d)``.
+
+        Returns:
+            Computational-representation rows with shape ``(*batch, n_columns)``.
+        """
+        import torch
+
+        position = 0
+        pieces: list[Tensor] = []
+        for parameter in self.layout._comp_parameters:
+            if not parameter.is_discrete:
+                pieces.append(codes[..., position].unsqueeze(-1))
+                position += 1
+                continue
+            table = torch.as_tensor(
+                self.tables[parameter.name], dtype=codes.dtype, device=codes.device
+            )
+            if len(parameter.active_values) > 1:
+                index = codes[..., position].round().long().clamp(0, table.shape[0] - 1)
+                position += 1
+            else:
+                index = torch.zeros(
+                    codes.shape[:-1], dtype=torch.long, device=codes.device
+                )
+            pieces.append(table[index])
+        return torch.cat(pieces, dim=-1)
+
+    def validate_codes(self, codes: Tensor) -> None:
+        """Reject code rows whose discrete coordinates are not exact levels.
+
+        Args:
+            codes: Code rows with shape ``(*batch, d)``.
+
+        Raises:
+            IncompatibilityError: If a discrete coordinate is non-integral or
+                outside the active level range.
+        """
+        for position, parameter in enumerate(self.discrete):
+            column = codes[..., position]
+            count = len(parameter.active_values)
+            rounded = column.round()
+            if (
+                ((column - rounded).abs() > _CODE_TOLERANCE).any()
+                or (rounded < 0).any()
+                or (rounded > count - 1).any()
+            ):
+                raise IncompatibilityError(
+                    "Configuration optimization returned a discrete code outside "
+                    f"the allowed values for parameter '{parameter.name}'."
+                )
+
+
+def _validated_candidate(candidate: Tensor, dimension: int) -> Tensor:
+    """Return one finite candidate row of the expected dimension.
+
+    Args:
+        candidate: Optimizer output with one candidate of ``dimension`` values.
+        dimension: The expected number of coordinates.
+
+    Returns:
+        The candidate as a ``(1, dimension)`` tensor.
+
+    Raises:
+        IncompatibilityError: If the candidate is nonfinite or has another size.
+    """
+    if candidate.numel() != dimension or not candidate.isfinite().all():
+        raise IncompatibilityError(
+            "Configuration optimization returned an invalid candidate shape or "
+            "nonfinite values."
+        )
+    return candidate.reshape(1, -1)
+
+
+def _make_code_space_acquisition(
+    acquisition: BoAcquisitionFunction,
+    code_space: _ConfigurationCodeSpace,
+) -> BoAcquisitionFunction:
+    """Wrap a comp-rep acquisition so it evaluates decoded configurations.
+
+    Args:
+        acquisition: The acquisition defined on computational-representation rows.
+        code_space: The code space supplying the decoding.
+
+    Returns:
+        An acquisition accepting code-space candidates with shape
+        ``(*batch, q, d)``.
+    """
+    from botorch.acquisition.acquisition import (
+        AcquisitionFunction as BoAcquisitionFunction,
+    )
+    from botorch.utils.transforms import t_batch_mode_transform
+
+    class _CodeSpaceAcquisition(BoAcquisitionFunction):
+        """Decode code-space candidates before evaluating the acquisition."""
+
+        @t_batch_mode_transform(expected_q=1)
+        def forward(self, X: Tensor) -> Tensor:
+            return acquisition(code_space.decode(X[..., 0, :]).unsqueeze(-2))
+
+    return _CodeSpaceAcquisition(model=acquisition.model)
+
+
 def optimize_configuration_comp_rep(
     model: MultiStepModel,
     acquisition: BoAcquisitionFunction,
@@ -973,6 +1204,12 @@ def optimize_configuration_comp_rep(
     raw_samples: int,
 ) -> Tensor:
     """Optimize one candidate over a factorized numeric DAG parameter space.
+
+    Discrete parameters are optimized in a code space with one integer
+    coordinate per parameter. Every coordinate is decoded into the exact
+    computational representation of one active level before it is evaluated, so
+    the search never visits an inconsistent one-hot encoding or an inactive
+    numerical level.
 
     Args:
         model: The fitted multi-step network model.
@@ -1000,17 +1237,19 @@ def optimize_configuration_comp_rep(
     )
 
     configuration_space = model.dag._configuration_space
-    has_discrete = bool(configuration_space.discrete_dims)
     reference = next(model.parameters())
     if not configuration_space.comp_rep_columns:
         return torch.empty((1, 0), dtype=reference.dtype, device=reference.device)
-    _validate_optimizer_api(has_discrete_parameters=has_discrete)
 
-    bounds = torch.as_tensor(
-        configuration_space.bounds.to_numpy(copy=True),
-        dtype=reference.dtype,
-        device=reference.device,
-    )
+    code_space = _ConfigurationCodeSpace.from_layout(configuration_space)
+    if code_space.dimension == 0:
+        codes = torch.empty(0, dtype=reference.dtype, device=reference.device)
+        fixed = code_space.decode(codes)
+        return _validated_candidate(
+            fixed, len(configuration_space.comp_rep_columns)
+        ).detach()
+    _validate_optimizer_api(has_discrete_parameters=code_space.has_choices)
+
     devices = (
         [
             reference.device.index
@@ -1020,67 +1259,53 @@ def optimize_configuration_comp_rep(
         if reference.device.type == "cuda"
         else []
     )
-    options = {
-        "maxiter_alternating": 64,
-        "maxiter_discrete": 4,
-        "maxiter_continuous": 8,
-        "tol": 1e-8,
-        "batch_limit": 1,
-        "init_batch_limit": 1,
-        "num_spray_points": 0,
-        "max_discrete_values": max(
-            20,
-            max(
-                (len(values) for values in configuration_space.discrete_dims.values()),
-                default=0,
-            ),
-        ),
-    }
     with torch.random.fork_rng(devices=devices):
         torch.random.default_generator.manual_seed(sampling_seed)
         if reference.device.type == "cuda":
             with torch.cuda.device(reference.device):
                 torch.cuda.manual_seed(sampling_seed)
-        if has_discrete:
+        if code_space.has_choices:
             from botorch.optim import optimize_acqf_mixed_alternating
 
             candidate, _ = optimize_acqf_mixed_alternating(
-                acq_function=acquisition,
-                bounds=bounds,
-                discrete_dims=configuration_space.discrete_dims,
+                acq_function=_make_code_space_acquisition(acquisition, code_space),
+                bounds=code_space.bounds_as_tensor(
+                    dtype=reference.dtype, device=reference.device
+                ),
+                discrete_dims=dict(code_space.discrete_dims) or None,
+                cat_dims=dict(code_space.cat_dims) or None,
                 q=1,
                 sequential=True,
                 num_restarts=num_restarts,
                 raw_samples=raw_samples,
-                options=options,
+                options=dict(_MIXED_OPTIMIZER_SETTINGS),
             )
+            candidate = _validated_candidate(candidate, code_space.dimension)
+            code_space.validate_codes(candidate)
+            point = code_space.decode(candidate)
         else:
             from botorch.optim import optimize_acqf
 
             candidate, _ = optimize_acqf(
-                acq_function=acquisition,
-                bounds=bounds,
+                acq_function=_make_code_space_acquisition(acquisition, code_space),
+                bounds=code_space.bounds_as_tensor(
+                    dtype=reference.dtype, device=reference.device
+                ),
                 q=1,
                 num_restarts=num_restarts,
                 raw_samples=raw_samples,
                 options={"maxiter": 200, "batch_limit": 1},
             )
+            point = code_space.decode(
+                _validated_candidate(candidate, code_space.dimension)
+            )
 
-    if (
-        candidate.shape
-        not in (
-            torch.Size([1, len(configuration_space.comp_rep_columns)]),
-            torch.Size([1, 1, len(configuration_space.comp_rep_columns)]),
-        )
-        or not torch.isfinite(candidate).all()
-    ):
-        raise IncompatibilityError(
-            "Configuration optimization returned an invalid candidate shape or "
-            "nonfinite values."
-        )
-    point = candidate.reshape(1, -1).detach()
+    point = _validated_candidate(point, len(configuration_space.comp_rep_columns))
+    point = point.detach()
+
+    bounds = configuration_space.bounds.to_numpy(copy=True)
     if any(
-        value < bounds[0, index].item() or value > bounds[1, index].item()
+        value < bounds[0, index] or value > bounds[1, index]
         for index, value in enumerate(point.reshape(-1).cpu().tolist())
     ):
         raise IncompatibilityError(

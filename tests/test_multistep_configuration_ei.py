@@ -427,8 +427,17 @@ def test_configuration_optimizer_rejects_nearby_discrete_setpoint(monkeypatch):
         ),
     )
 
-    def optimize_nearby(acq_function, bounds, discrete_dims, options, q,
-                        raw_samples, num_restarts, sequential):
+    def optimize_nearby(
+        acq_function,
+        bounds,
+        discrete_dims,
+        cat_dims,
+        options,
+        q,
+        raw_samples,
+        num_restarts,
+        sequential,
+    ):
         """Return a finite in-bounds value between the allowed setpoints."""
         return torch.tensor([[0.05]], dtype=bounds.dtype, device=bounds.device), None
 
@@ -446,7 +455,11 @@ def test_configuration_optimizer_rejects_nearby_discrete_setpoint(monkeypatch):
 
     with pytest.raises(IncompatibilityError, match="outside the allowed values"):
         configuration_acquisition.optimize_configuration(
-            model, object(), sampling_seed=79, num_restarts=1, raw_samples=1
+            model,
+            make_comp_rep_acquisition(model, lambda points: points.sum(dim=-1)),
+            sampling_seed=79,
+            num_restarts=1,
+            raw_samples=1,
         )
 
 
@@ -801,7 +814,7 @@ def test_mixed_optimizer_uses_exact_dimensions_without_global_product(monkeypatc
     monkeypatch.setattr("botorch.optim.optimize_acqf_mixed_alternating", optimize_mixed)
     candidate = optimize_configuration(
         model,
-        acquisition=object(),
+        acquisition=make_comp_rep_acquisition(model, lambda points: points.sum(dim=-1)),
         sampling_seed=31,
         num_restarts=3,
         raw_samples=12,
@@ -814,8 +827,8 @@ def test_mixed_optimizer_uses_exact_dimensions_without_global_product(monkeypatc
     assert calls["num_restarts"] == 3
     assert calls["raw_samples"] == 12
     assert calls["discrete_dims"] == {index: tuple(range(10)) for index in range(20)}
-    assert "initialization_strategy" not in calls["options"]
     assert calls["options"] == {
+        "initialization_strategy": "random",
         "maxiter_alternating": 64,
         "maxiter_discrete": 4,
         "maxiter_continuous": 8,
@@ -823,7 +836,7 @@ def test_mixed_optimizer_uses_exact_dimensions_without_global_product(monkeypatc
         "batch_limit": 1,
         "init_batch_limit": 1,
         "num_spray_points": 0,
-        "max_discrete_values": 20,
+        "max_discrete_values": 10**6,
     }
 
 
@@ -862,12 +875,13 @@ def test_continuous_optimizer_is_reproducible_and_restores_global_rng(
     expected_next = torch.rand(1)
     torch.random.set_rng_state(initial_state)
 
+    acquisition = make_comp_rep_acquisition(model, lambda points: points.sum(dim=-1))
     first = optimize_configuration(
-        model, object(), sampling_seed=19, num_restarts=2, raw_samples=5
+        model, acquisition, sampling_seed=19, num_restarts=2, raw_samples=5
     )
     actual_next = torch.rand(1)
     second = optimize_configuration(
-        model, object(), sampling_seed=19, num_restarts=2, raw_samples=5
+        model, acquisition, sampling_seed=19, num_restarts=2, raw_samples=5
     )
 
     assert first.equals(second)
@@ -998,7 +1012,7 @@ def test_invalid_discrete_optimizer_result_is_rejected(monkeypatch):
     with pytest.raises(IncompatibilityError, match="outside the allowed values"):
         optimize_configuration(
             model,
-            object(),
+            make_comp_rep_acquisition(model, lambda points: points.sum(dim=-1)),
             sampling_seed=5,
             num_restarts=1,
             raw_samples=1,
@@ -1164,9 +1178,7 @@ def test_make_comp_rep_acquisition_wraps_a_q1_value_function():
 
     model = SimpleNamespace()
     acquisition = make_comp_rep_acquisition(model, value)
-    candidates = torch.tensor(
-        [[[1.0, 2.0]], [[3.0, 4.0]]], dtype=torch.double
-    )
+    candidates = torch.tensor([[[1.0, 2.0]], [[3.0, 4.0]]], dtype=torch.double)
 
     result = acquisition(candidates)
 
