@@ -267,6 +267,92 @@ def _install_controlled_recommender_inputs(
         )
 
 
+def test_stock_batch_exceeding_executable_plans_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One plan yields only one action even when more discrete levels exist."""
+    campaign = _populated_campaign(
+        _discrete_scoring_dag(), recommender_path="stock", include_pending=False
+    )
+    campaign._fit_node_models()
+    plan = next(plan for plan in campaign._executable_plans() if plan.node == "A")
+    assert plan.is_new
+    monkeypatch.setattr(acquisition_stock, "_N_RESTARTS", 2)
+    monkeypatch.setattr(acquisition_stock, "_N_RAW_SAMPLES", 8)
+    monkeypatch.setattr(
+        MultiStepDAG,
+        "full_searchspace",
+        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+    )
+
+    with pytest.raises(
+        IncompatibilityError, match="Only 1 distinct pending-free executable actions"
+    ):
+        acquisition_stock.recommend_stock(
+            campaign.model,
+            campaign.data,
+            campaign.data._contexts,
+            (plan,),
+            (),
+            acquisition_function=campaign.acquisition_function,
+            score_scale="linear",
+            batch_size=2,
+        )
+
+
+def test_stock_uses_one_optimizer_result_per_plan_and_keeps_fixed_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The returned score selects the projected action without reevaluation."""
+    campaign = _populated_campaign(
+        _discrete_scoring_dag(), recommender_path="stock", include_pending=False
+    )
+    plans = campaign._executable_plans()
+    plan = next(plan for plan in plans if plan.node == "B")
+    fresh = next(plan for plan in plans if plan.node == "A")
+    _install_controlled_recommender_inputs(campaign, monkeypatch)
+    monkeypatch.setattr(
+        acquisition_stock,
+        "_make_stock_acquisition_branches",
+        lambda *args: (SimpleNamespace(model=campaign.model),),
+    )
+    calls = []
+
+    def optimize(
+        model, acquisition, *, fixed, sampling_seed, num_restarts, raw_samples
+    ):
+        calls.append((dict(fixed), sampling_seed, num_restarts, raw_samples))
+        if fixed:
+            return torch.tensor([[0.5, 0.25]], dtype=torch.double), torch.tensor(10.0)
+        return torch.tensor([[0.9, 0.75]], dtype=torch.double), torch.tensor(2.0)
+
+    monkeypatch.setattr(acquisition_stock, "optimize_configuration_comp_rep", optimize)
+    (action,) = acquisition_stock.recommend_stock(
+        campaign.model,
+        campaign.data,
+        campaign.data._contexts,
+        (plan, fresh),
+        (),
+        acquisition_function=campaign.acquisition_function,
+        score_scale="linear",
+        batch_size=1,
+    )
+
+    assert action.node == "B"
+    assert action.inputs == {"a_output": 0.5, "b_input": 0.25}
+    assert action.parent_refs == plan.parent_refs
+    assert [call[0] for call in calls] == [{"a_input": 0.5}, {}]
+    assert all(
+        call[1:]
+        == (
+            acquisition_stock._OPTIMIZER_SEED,
+            acquisition_stock._N_RESTARTS,
+            acquisition_stock._N_RAW_SAMPLES,
+        )
+        for call in calls
+    )
+
+
 @pytest.mark.parametrize(
     ("cost_mode", "expected_cost"),
     [
@@ -476,7 +562,7 @@ def test_selected_cost_reaches_score_optimizer(
 
     def make_score_acquisition(*, cost: float, **kwargs: object) -> object:
         captured_costs.append(cost)
-        return object()
+        return SimpleNamespace(model=model)
 
     def optimize_node(*, bounds: torch.Tensor, **kwargs: object):
         return (
@@ -484,9 +570,11 @@ def test_selected_cost_reaches_score_optimizer(
             torch.tensor([1.0]),
         )
 
-    def optimize_stock(*, bounds: torch.Tensor, **kwargs: object):
+    def optimize_stock(model: object, acquisition: object, **kwargs: object):
         return (
-            torch.zeros((1, bounds.shape[-1]), dtype=torch.float64),
+            torch.zeros(
+                (1, len(dag._configuration_space.comp_rep_columns)), dtype=torch.float64
+            ),
             torch.tensor([1.0]),
         )
 
@@ -500,6 +588,9 @@ def test_selected_cost_reaches_score_optimizer(
         )
     monkeypatch.setattr(botorch.optim, "optimize_acqf_mixed", optimize_node)
     monkeypatch.setattr(botorch.optim, "optimize_acqf_discrete", optimize_node)
+    monkeypatch.setattr(
+        acquisition_stock, "optimize_configuration_comp_rep", optimize_stock
+    )
 
     for cost_mode, expected_cost in (("node", 2.0), ("remaining", 10.0)):
         acquisition_graph_aware._optimize_node_actions(
@@ -512,11 +603,9 @@ def test_selected_cost_reaches_score_optimizer(
             pending=(),
             cost_mode=cost_mode,
         )
-        monkeypatch.setattr(botorch.optim, "optimize_acqf_mixed", optimize_stock)
         acquisition_stock._optimize_stock_context(
             model=model,
             plan=plan,
-            discrete_candidate={},
             fixed_parameters={},
             branches=(SimpleNamespace(model=model),),
             score_scale="linear",
@@ -525,7 +614,6 @@ def test_selected_cost_reaches_score_optimizer(
             cost_mode=cost_mode,
         )
         assert captured_costs[-2:] == [expected_cost, expected_cost]
-        monkeypatch.setattr(botorch.optim, "optimize_acqf_mixed", optimize_node)
 
 
 @pytest.mark.parametrize(

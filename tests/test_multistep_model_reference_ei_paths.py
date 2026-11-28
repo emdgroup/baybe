@@ -75,6 +75,112 @@ def fixture_make_single_node_campaign(single_node_dag):
     return make_campaign
 
 
+def test_stock_observed_searchspace_contains_only_observed_rows(single_node_dag):
+    from baybe.multistep.acquisition.stock import _observed_searchspace
+
+    frame = pd.DataFrame({"x": [0.0, 1.0]})
+    space = _observed_searchspace(single_node_dag, frame)
+
+    assert set(space.parameter_names) == set(single_node_dag.parameter_by_name)
+    assert len(space.discrete.exp_rep) <= 2
+    assert (
+        space.comp_rep_columns == single_node_dag._configuration_space.comp_rep_columns
+    )
+    pd.testing.assert_frame_equal(space.transform(frame), frame)
+
+
+def test_stock_observed_searchspace_continuous_and_empty(single_node_dag):
+    from baybe.multistep.acquisition.stock import _observed_searchspace
+
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(NumericalContinuousParameter("x", (0, 1)),),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,), objective=NumericalTarget("utility").to_objective()
+    )
+    frame = pd.DataFrame({"x": [0.2, 0.8]})
+    space = _observed_searchspace(dag, frame)
+    assert space.discrete.is_empty
+    assert space.comp_rep_columns == dag._configuration_space.comp_rep_columns
+    pd.testing.assert_frame_equal(space.transform(frame), frame)
+
+    with pytest.raises(IncompatibilityError, match="at least one.*measurement"):
+        _observed_searchspace(single_node_dag, pd.DataFrame({"x": []}))
+
+
+def test_stock_observed_searchspace_preserves_mixed_encoding_order():
+    from baybe.multistep.acquisition.stock import _observed_searchspace
+
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(
+            NumericalContinuousParameter("z", (0.0, 1.0)),
+            CategoricalParameter("kind", ("a", "b", "c")),
+            NumericalDiscreteParameter("level", (1.0, 2.0)),
+        ),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,), objective=NumericalTarget("utility").to_objective()
+    )
+    frame = pd.DataFrame({"z": [0.2, 0.8], "kind": ["a", "b"], "level": [1.0, 2.0]})
+    view = _observed_searchspace(dag, frame)
+    unseen = pd.DataFrame({"z": [0.4], "kind": ["c"], "level": [1.0]})
+
+    assert tuple(
+        name for name in dag.parameter_by_name if name in view.parameter_names
+    ) == ("z", "kind", "level")
+    assert len(view.discrete.exp_rep) == 2
+    assert view.comp_rep_columns == dag._configuration_space.comp_rep_columns
+    pd.testing.assert_frame_equal(
+        view.transform(unseen), dag._configuration_space.transform(unseen)
+    )
+
+
+def test_stock_rejects_integrated_posterior_variance(single_node_dag):
+    from baybe.acquisition import qNegIntegratedPosteriorVariance
+    from baybe.multistep.acquisition.stock import recommend_stock
+    from baybe.multistep.data import _ExecutablePlan
+
+    with pytest.raises(
+        IncompatibilityError, match="qNegIntegratedPosteriorVariance.*integration"
+    ):
+        recommend_stock(
+            SimpleNamespace(dag=single_node_dag),
+            object(),
+            {},
+            (_ExecutablePlan("exp-1", "root", is_new=True),),
+            (),
+            acquisition_function=qNegIntegratedPosteriorVariance(),
+            score_scale="linear",
+            batch_size=1,
+        )
+
+
+def test_stock_rejects_constrained_layout_before_scoring(single_node_dag, monkeypatch):
+    from baybe.acquisition import qExpectedImprovement
+    from baybe.multistep.acquisition.stock import recommend_stock
+
+    monkeypatch.setattr(
+        MultiStepDAG,
+        "_configuration_space",
+        property(lambda self: SimpleNamespace(is_constrained=True)),
+    )
+    with pytest.raises(IncompatibilityError, match="constrained DAG search spaces"):
+        recommend_stock(
+            SimpleNamespace(dag=single_node_dag),
+            object(),
+            {},
+            (),
+            (),
+            acquisition_function=qExpectedImprovement(),
+            score_scale="linear",
+            batch_size=1,
+        )
+
+
 def test_graph_aware_actions_use_active_levels_without_node_searchspace(monkeypatch):
     from baybe.multistep.acquisition import _make_node_actions
     from baybe.multistep.data import _ExecutablePlan
@@ -1367,15 +1473,9 @@ def test_mrei_stock_adapter_uses_next_node_probability_and_selected_cost(
         "_stock_action_probability",
         next_node_probability,
     )
-    discrete_candidate = {
-        parameter.name: parameter.values[0]
-        for parameter in dag.full_searchspace.discrete.parameters
-    }
-
     _candidate, score = acquisition_stock._optimize_stock_context(
         model=model,
         plan=plan,
-        discrete_candidate=discrete_candidate,
         fixed_parameters={},
         branches=(ConstantEI(model),),
         score_scale="linear",
@@ -1385,7 +1485,7 @@ def test_mrei_stock_adapter_uses_next_node_probability_and_selected_cost(
     )
 
     assert score.item() == pytest.approx(expected_score)
-    assert probability_nodes == ["B"]
+    assert probability_nodes and set(probability_nodes) == {"B"}
 
 
 def test_mrei_risk_weighting_changes_the_projected_discrete_action(monkeypatch):
@@ -1441,6 +1541,63 @@ def test_mrei_risk_weighting_changes_the_projected_discrete_action(monkeypatch):
     )
 
     assert selected.inputs["x"] == 1.0
+
+
+@pytest.mark.parametrize("continuous", [False, True], ids=["discrete", "continuous"])
+def test_stock_all_excluded_actions_are_infeasible(monkeypatch, continuous):
+    import torch
+    from botorch.models import SingleTaskGP
+
+    import baybe.multistep.acquisition.stock as acquisition_stock
+    from baybe.exceptions import InfeasibilityError
+    from baybe.multistep.data import _ExecutablePlan
+
+    parameter = (
+        NumericalContinuousParameter("x", (0.0, 1.0))
+        if continuous
+        else NumericalDiscreteParameter("x", (0.0, 0.5, 1.0))
+    )
+    node = MultiStepNode("root", "utility", inputs=(parameter,))
+    dag = MultiStepDAG(
+        nodes=(node,), objective=NumericalTarget("utility").to_objective()
+    )
+    gp = SingleTaskGP(
+        torch.tensor([[0.0], [1.0]], dtype=torch.double),
+        torch.tensor([[0.0], [1.0]], dtype=torch.double),
+    )
+    model = MultiStepModel.from_node_models(dag, {"root": gp})
+
+    class UnreachableBranch:
+        def __init__(self, model):
+            self.model = model
+
+        def __call__(self, _inputs):
+            pytest.fail("Excluded candidates must not evaluate the acquisition")
+
+    monkeypatch.setattr(
+        ModelReferenceExpectedImprovement,
+        "make_botorch_branches",
+        lambda *_args, **_kwargs: (UnreachableBranch(model),),
+    )
+    monkeypatch.setattr(
+        acquisition_stock,
+        "_stock_action_probability",
+        lambda _model, _plan, inputs, _pending: torch.zeros(inputs.shape[:-2]),
+    )
+    monkeypatch.setattr(acquisition_stock, "_N_RESTARTS", 2)
+    monkeypatch.setattr(acquisition_stock, "_N_RAW_SAMPLES", 8)
+    plan = _ExecutablePlan("exp-1", "root", is_new=True)
+    with pytest.raises(InfeasibilityError, match="No executable action"):
+        acquisition_stock.recommend_stock(
+            model,
+            object(),
+            {},
+            (plan,),
+            (),
+            acquisition_function=MREI(),
+            score_scale="linear",
+            batch_size=1,
+        )
 
 
 @pytest.mark.parametrize("cost_mode", ["remaining", "node"])
@@ -1513,11 +1670,6 @@ def test_stock_recommendation_selects_between_competing_next_nodes(
         lambda *_args, **_kwargs: (object(),),
     )
     monkeypatch.setattr(acquisition_stock, "_stock_fixed_parameters", lambda *_args: {})
-    monkeypatch.setattr(
-        acquisition_stock,
-        "_stock_discrete_candidates",
-        lambda *_args: (candidate,),
-    )
 
     def optimize(*, plan, **_kwargs):
         optimized_nodes.append(plan.node)
@@ -1797,9 +1949,6 @@ def test_stock_path_builds_one_shared_reference_branch_set(
     )
     monkeypatch.setattr(model_reference_ei, "_draw_model_reference_seed", draw_seed)
     monkeypatch.setattr(acquisition_stock, "_stock_fixed_parameters", lambda *_args: {})
-    monkeypatch.setattr(
-        acquisition_stock, "_stock_discrete_candidates", lambda *_args: ({},)
-    )
     monkeypatch.setattr(acquisition_stock, "_optimize_stock_context", optimize)
     monkeypatch.setattr(
         acquisition_stock,

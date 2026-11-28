@@ -125,6 +125,14 @@ class _AcquisitionSurrogateAdapter:
     def __init__(self, model: MultiStepModel) -> None:
         self._model = model
 
+    def to_botorch(self) -> Model:
+        """Return the network model in the form required by acquisition builders.
+
+        Returns:
+            A BoTorch model exposing objective-ordered network outputs.
+        """
+        return _make_acquisition_model_adapter(self._model)
+
     def fit(
         self,
         searchspace: SearchSpace,

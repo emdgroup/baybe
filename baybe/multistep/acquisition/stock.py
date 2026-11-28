@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
-import numpy as np
 import pandas as pd
 
+from baybe.acquisition.acqfs import qNegIntegratedPosteriorVariance
 from baybe.acquisition.base import AcquisitionFunction
 from baybe.exceptions import IncompatibilityError, InfeasibilityError
 from baybe.parameters.base import DiscreteParameter
+from baybe.searchspace.continuous import SubspaceContinuous
 from baybe.searchspace.core import SearchSpace
 
 from ..dag import MultiStepDAG
 from ..data import (
     MultiStepData,
     _ExecutablePlan,
-    _identifier_number,
     _PendingAction,
+)
+from ..layout.configuration import (
+    configuration_from_comp_rep,
+    optimize_configuration_comp_rep,
 )
 from .base import (
     _N_RAW_SAMPLES,
@@ -73,13 +76,54 @@ def _project_candidate(
     )
 
 
+def _observed_searchspace(dag: MultiStepDAG, measurements: pd.DataFrame) -> SearchSpace:
+    """Create a transformation view over observed rows, not a candidate set.
+
+    Args:
+        dag: The DAG supplying parameter definitions.
+        measurements: Complete observed configurations and target values.
+
+    Returns:
+        A search space used only to transform measurement and pending rows; its
+        discrete rows must never be enumerated as optimization candidates.
+
+    Raises:
+        IncompatibilityError: If no measurements are supplied.
+    """
+    if measurements.empty:
+        raise IncompatibilityError(
+            "Stock acquisition requires at least one measurement."
+        )
+    parameters = tuple(dag.parameter_by_name.values())
+    continuous = tuple(p for p in parameters if p.is_continuous)
+    if not any(p.is_discrete for p in parameters):
+        return SearchSpace(continuous=SubspaceContinuous(parameters=continuous))
+    return SearchSpace.from_dataframe(
+        measurements.loc[:, list(dag.parameter_by_name)], parameters
+    )
+
+
 def _make_stock_acquisition_branches(
     model: MultiStepModel,
     pending: tuple[_PendingAction, ...],
     acquisition_function: AcquisitionFunction,
     measurements: pd.DataFrame,
 ) -> tuple[BoAcquisitionFunction, ...]:
-    """Prepare stock acquisition functions over the fitted network model."""
+    """Prepare stock acquisition functions over the fitted network model.
+
+    Args:
+        model: The fitted network model.
+        pending: Reserved local actions to condition on.
+        acquisition_function: The BayBE stock acquisition.
+        measurements: Complete real reference measurements.
+
+    Returns:
+        One acquisition function for each pending-conditioned model.
+
+    Raises:
+        IncompatibilityError: If conditioning yields no models or measurements are
+            empty.
+    """
     from attrs import evolve
 
     from baybe.objectives.desirability import DesirabilityObjective
@@ -102,10 +146,11 @@ def _make_stock_acquisition_branches(
             "Pending conditioning returned no stock acquisition branches."
         )
 
+    searchspace = _observed_searchspace(model.dag, measurements)
     return tuple(
         acquisition_function.to_botorch(
             _AcquisitionSurrogateAdapter(conditioned),
-            model.dag.full_searchspace,
+            searchspace,
             objective,
             measurements,
         )
@@ -131,47 +176,30 @@ def _stock_fixed_parameters(
     return fixed
 
 
-def _stock_discrete_candidates(
-    searchspace: SearchSpace, fixed: Mapping[str, Any]
-) -> list[dict[str, Any]]:
-    """Enumerate discrete global assignments compatible with a process context."""
-    if searchspace.discrete.is_empty:
-        return [{}]
-    frame = searchspace.discrete.exp_rep
-    for parameter in searchspace.discrete.parameters:
-        if parameter.name not in fixed:
-            continue
-        value = fixed[parameter.name]
-        if parameter.is_numerical:
-            matches = np.isclose(
-                frame[parameter.name].to_numpy(dtype=float),
-                float(value),
-                rtol=0.0,
-                atol=float(getattr(parameter, "tolerance", 0.0)) + 1e-12,
-            )
-        else:
-            matches = frame[parameter.name].eq(value).to_numpy(dtype=bool)
-        frame = frame.loc[matches]
-    return [
-        {str(key): value for key, value in row.items()}
-        for row in frame.to_dict("records")
-    ]
-
-
 def _stock_action_probability(
     model: MultiStepModel,
     plan: _ExecutablePlan,
     global_inputs: Tensor,
     pending: tuple[_PendingAction, ...],
 ) -> Tensor:
-    """Score and gate local risk using one optimized global configuration."""
+    """Score and gate local risk using one optimized global configuration.
+
+    Args:
+        model: The fitted network model.
+        plan: The executable action context.
+        global_inputs: Global configurations in computational representation.
+        pending: Reserved actions to exclude.
+
+    Returns:
+        Local success probabilities with pending actions excluded.
+    """
     import torch
 
     node = model.dag.node_by_name[plan.node]
     columns = model.get_node_model_columns(node.name)
     global_indices = {
         name: index
-        for index, name in enumerate(model.dag.full_searchspace.comp_rep_columns)
+        for index, name in enumerate(model.dag._configuration_space.comp_rep_columns)
     }
     history_comp: dict[str, float] = {}
     for feature in model.dag.context._features(node):
@@ -211,7 +239,6 @@ def _optimize_stock_context(
     *,
     model: MultiStepModel,
     plan: _ExecutablePlan,
-    discrete_candidate: Mapping[str, Any],
     fixed_parameters: Mapping[str, Any],
     branches: tuple[BoAcquisitionFunction, ...],
     score_scale: ScoreScale,
@@ -224,7 +251,6 @@ def _optimize_stock_context(
     Args:
         model: The fitted network model.
         plan: The executable action context.
-        discrete_candidate: One valid discrete global assignment.
         fixed_parameters: Global inputs bound by the concrete process context.
         branches: Pending-conditioned stock acquisition functions.
         score_scale: The representation used by the acquisition gains.
@@ -235,39 +261,24 @@ def _optimize_stock_context(
 
     Returns:
         The optimized global candidate and score, or ``None`` if it is excluded.
+
+    Raises:
+        IncompatibilityError: If the optimized candidate or score is invalid.
     """
     import torch
-    from botorch.exceptions.warnings import OptimizationWarning
-    from botorch.optim import optimize_acqf_mixed
-
-    searchspace = model.dag.full_searchspace
-    reference = next(model.parameters())
-    bounds = torch.as_tensor(searchspace.comp_rep_bounds.to_numpy(copy=True)).to(
-        reference
-    )
-    column_index = {
-        name: index for index, name in enumerate(searchspace.comp_rep_columns)
-    }
-    discrete = pd.DataFrame([dict(discrete_candidate)])
-    discrete_comp = (
-        searchspace.discrete.transform(discrete).iloc[0].to_dict()
-        if not searchspace.discrete.is_empty
-        else {}
-    )
-    fixed_features = {
-        column_index[str(column)]: float(value)
-        for column, value in discrete_comp.items()
-    }
-    fixed_features.update(
-        {
-            column_index[name]: float(value)
-            for name, value in fixed_parameters.items()
-            if name in column_index and name in searchspace.continuous.parameter_names
-        }
+    from botorch.acquisition.acquisition import (
+        AcquisitionFunction as BoAcquisitionFunction,
     )
 
     def raw_score(inputs: Tensor) -> Tensor:
-        """Average pending branches in the acquisition's declared scale."""
+        """Average pending branches in the acquisition's declared scale.
+
+        Args:
+            inputs: Global configurations in computational representation.
+
+        Returns:
+            One aggregated acquisition score per configuration.
+        """
         return _reduce_score_branches(
             torch.stack([branch(inputs) for branch in branches]), scale=score_scale
         )
@@ -283,33 +294,38 @@ def _optimize_stock_context(
         feasibility_threshold=feasibility_threshold,
     )
 
-    free_continuous = [
-        parameter.name
-        for parameter in searchspace.continuous.parameters
-        if parameter.name not in fixed_parameters
-    ]
-    if free_continuous:
-        with torch.random.fork_rng(), warnings.catch_warnings():
-            torch.manual_seed(_OPTIMIZER_SEED)
-            warnings.filterwarnings(
-                "error", "Candidate generation failed for", OptimizationWarning
+    class _FiniteExcludedScores(BoAcquisitionFunction):
+        """Provide finite exclusion scores to BoTorch's mixed initializer."""
+
+        def forward(self, X: Tensor) -> Tensor:
+            """Evaluate scores with excluded points mapped to a finite floor.
+
+            Args:
+                X: Global configurations in computational representation.
+
+            Returns:
+                The weighted acquisition scores, with exclusions replaced.
+
+            Raises:
+                IncompatibilityError: If a valid score is below the exclusion floor.
+            """
+            values = acquisition(X).to(X)
+            floor = values.new_tensor(-(torch.finfo(values.dtype).max ** 0.25))
+            if (torch.isfinite(values) & (values <= floor)).any():
+                raise IncompatibilityError("Stock acquisition score is too small.")
+            return (
+                torch.where(torch.isneginf(values), floor, values)
+                + X.sum(dim=(-1, -2)) * 0.0
             )
-            candidate, score = optimize_acqf_mixed(
-                acq_function=acquisition,
-                bounds=bounds,
-                q=1,
-                fixed_features_list=[fixed_features],
-                num_restarts=_N_RESTARTS,
-                raw_samples=_N_RAW_SAMPLES,
-                options={"seed": _OPTIMIZER_SEED},
-            )
-    else:
-        candidate_3d = bounds[0].new_zeros((1, 1, bounds.shape[-1]))
-        for column, value in fixed_features.items():
-            candidate_3d[..., column] = value
-        score = acquisition(candidate_3d)
-        # ``optimize_acqf_mixed`` returns ``(q, d)``; normalize both paths.
-        candidate = candidate_3d[0]
+
+    candidate, score = optimize_configuration_comp_rep(
+        model,
+        _FiniteExcludedScores(model=acquisition.model),
+        sampling_seed=_OPTIMIZER_SEED,
+        num_restarts=_N_RESTARTS,
+        raw_samples=_N_RAW_SAMPLES,
+        fixed=fixed_parameters,
+    )
 
     if (
         not torch.isfinite(candidate).all()
@@ -320,35 +336,12 @@ def _optimize_stock_context(
             f"Stock acquisition optimization returned invalid values for node "
             f"'{plan.node}'."
         )
-    if torch.isneginf(score).all():
+    floor = score.new_tensor(-(torch.finfo(score.dtype).max ** 0.25))
+    if torch.isneginf(score).all() or (score == floor).all():
         return None
 
-    values = dict(discrete_candidate)
-    values.update(
-        {
-            parameter.name: candidate[0, column_index[parameter.name]].item()
-            for parameter in searchspace.continuous.parameters
-        }
-    )
-    return pd.Series(values), score.reshape(-1)[0]
-
-
-def _next_extra_identifier(
-    first_new_id: int, plans: tuple[_ExecutablePlan, ...]
-) -> int:
-    """Return the first identifier available for additional planned actions.
-
-    Args:
-        first_new_id: The first identifier available without the plans.
-        plans: The executable plans already carrying prepared identifiers.
-
-    Returns:
-        One larger than every identifier reserved by the plans or known state.
-    """
-    return max(
-        [first_new_id]
-        + [_identifier_number(plan.experiment_id) + 1 for plan in plans if plan.is_new]
-    )
+    values = configuration_from_comp_rep(model.dag._configuration_space, candidate)
+    return values.iloc[0], score.reshape(-1)[0]
 
 
 def recommend_stock(
@@ -391,7 +384,7 @@ def recommend_stock(
         batch_size: The number of node actions to recommend.
         feasibility_threshold: Minimum local feasibility scoring factor for an
             admissible candidate.
-        first_new_id: The first identifier available for a new experiment.
+        first_new_id: Retained for compatibility; plans already carry identifiers.
         execution_mode: Whether global reference rows must be process-complete or
             may be composed from successful real references across experiments.
         cost_mode: The cost basis used for scoring each executable action.
@@ -419,10 +412,17 @@ def recommend_stock(
             "pKGFN policy instead."
         )
 
-    searchspace = model.dag.full_searchspace
-    if searchspace.is_constrained:
+    # DAGs currently expose no constraint fields; retain the guard for layouts
+    # that may explicitly provide them without materializing a product.
+    if getattr(model.dag._configuration_space, "is_constrained", False):
         raise IncompatibilityError(
             "Stock acquisitions do not support constrained DAG search spaces."
+        )
+    if isinstance(acquisition_function, qNegIntegratedPosteriorVariance):
+        raise IncompatibilityError(
+            f"{type(acquisition_function).__name__} samples discrete candidates as "
+            "integration points, which the observed transformation view cannot "
+            "enumerate."
         )
     if not plans:
         raise IncompatibilityError("No executable node remains in any open experiment.")
@@ -448,37 +448,23 @@ def recommend_stock(
         branches = _make_stock_acquisition_branches(
             model, pending, acquisition_function, measurements
         )
-    next_identifier = _next_extra_identifier(first_new_id, plans)
     scored: list[tuple[_PendingAction, Tensor]] = []
     for plan in plans:
         fixed = _stock_fixed_parameters(plan, experiments, data, model.dag)
-        has_new_action = False
-        for discrete in _stock_discrete_candidates(searchspace, fixed):
-            optimized = _optimize_stock_context(
-                model=model,
-                plan=plan,
-                discrete_candidate=discrete,
-                fixed_parameters=fixed,
-                branches=branches,
-                score_scale=score_scale,
-                pending=pending,
-                feasibility_threshold=feasibility_threshold,
-                cost_mode=cost_mode,
-            )
-            if optimized is None:
-                continue
-            candidate, score = optimized
-            action = _project_candidate(plan, candidate, dag=model.dag)
-            if plan.is_new and has_new_action:
-                action = _PendingAction(
-                    node=action.node,
-                    inputs=action.inputs,
-                    parent_refs=action.parent_refs,
-                    experiment_id=f"exp-{next_identifier}",
-                )
-                next_identifier += 1
-            scored.append((action, score))
-            has_new_action = True
+        optimized = _optimize_stock_context(
+            model=model,
+            plan=plan,
+            fixed_parameters=fixed,
+            branches=branches,
+            score_scale=score_scale,
+            pending=pending,
+            feasibility_threshold=feasibility_threshold,
+            cost_mode=cost_mode,
+        )
+        if optimized is None:
+            continue
+        candidate, score = optimized
+        scored.append((_project_candidate(plan, candidate, dag=model.dag), score))
 
     if not scored:
         raise InfeasibilityError(
