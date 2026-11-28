@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import hashlib
 import inspect
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -52,6 +53,12 @@ def _ordered_parameters(parameters: Sequence[Parameter]) -> tuple[Parameter, ...
         *sort_parameters(p for p in parameters if p.is_discrete),
         *sort_parameters(p for p in parameters if p.is_continuous),
     )
+
+
+def _derive_seed(base_seed: int, *parts: str) -> int:
+    """Derive a stable nonnegative PCG64 seed from explicit components."""
+    payload = ":".join((str(base_seed), *parts)).encode()
+    return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
 
 
 def _validate_supported_parameter(parameter: Parameter) -> None:
@@ -465,35 +472,41 @@ class _ConfigurationSpace:
             parameter for parameter in self._comp_parameters if parameter.name in names
         )
 
-    def sample(self, *, sampling_seed: int) -> pd.DataFrame:
-        """Draw one independent uniform sample per parameter.
+    def sample(self, *, sampling_seed: int, n_rows: int = 1) -> pd.DataFrame:
+        """Draw independent uniform samples per parameter.
 
         Args:
             sampling_seed: Non-negative integer seed for the local random generator.
+            n_rows: The number of configuration rows to sample.
 
         Returns:
-            One experimental-representation configuration row.
+            Experimental-representation configuration rows.
 
         Raises:
             TypeError: If the seed is not an integer.
-            ValueError: If the seed is negative.
+            ValueError: If the seed is negative or the row count is less than one.
         """
         if isinstance(sampling_seed, bool) or not isinstance(sampling_seed, int):
             raise TypeError("sampling_seed must be a non-negative integer.")
         if sampling_seed < 0:
             raise ValueError("sampling_seed must be a non-negative integer.")
+        if n_rows < 1:
+            raise ValueError("n_rows must be at least 1.")
 
         rng = np.random.default_rng(sampling_seed)
         values: dict[str, Any] = {}
         for parameter in self.parameters:
             if parameter.is_discrete:
-                allowed = parameter.values
-                values[parameter.name] = allowed[int(rng.integers(len(allowed)))]
+                allowed = parameter.active_values
+                values[parameter.name] = [
+                    allowed[int(index)]
+                    for index in rng.integers(len(allowed), size=n_rows)
+                ]
             else:
                 assert isinstance(parameter, NumericalContinuousParameter)
                 lower, upper = parameter.bounds.to_tuple()
-                values[parameter.name] = float(rng.uniform(lower, upper))
-        return pd.DataFrame([values], columns=self.parameter_names)
+                values[parameter.name] = rng.uniform(lower, upper, size=n_rows)
+        return pd.DataFrame(values, index=range(n_rows), columns=self.parameter_names)
 
     def transform(
         self,
@@ -1314,6 +1327,122 @@ def optimize_configuration_comp_rep(
     return point
 
 
+def maximize_configuration_value(
+    model: MultiStepModel,
+    *,
+    value: Callable[[Tensor], Tensor],
+    num_restarts: int,
+    raw_samples: int,
+    seed: int,
+    part: str,
+) -> tuple[Tensor, Tensor]:
+    """Globally maximize one terminal value function over the DAG layout.
+
+    Args:
+        model: The fitted multi-step network model.
+        value: The value function on computational-representation rows.
+        num_restarts: The number of optimizer restarts.
+        raw_samples: The number of raw initial candidates.
+        seed: The seed used to derive the optimizer seed.
+        part: A label used in optimizer error messages.
+
+    Returns:
+        The scalar maximum value and its point with shape ``(1, 1, d)``.
+
+    Raises:
+        IncompatibilityError: If the optimizer returns an invalid point or value.
+    """
+    import torch
+
+    point = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=_derive_seed(seed, "optimizer"),
+        num_restarts=num_restarts,
+        raw_samples=raw_samples,
+    )
+    space = model.dag._configuration_space
+    expected_shape = (1, len(space.comp_rep_columns))
+    if point.shape != expected_shape or not torch.isfinite(point).all():
+        raise IncompatibilityError(
+            f"The '{part}' optimizer returned an invalid point with shape "
+            f"{tuple(point.shape)}."
+        )
+
+    point_value = value(point)
+    if point_value.numel() != 1 or not torch.isfinite(point_value).all():
+        raise IncompatibilityError(
+            f"The '{part}' optimizer returned a non-finite terminal value."
+        )
+    return point_value.reshape(()), point.unsqueeze(-2)
+
+
+def configuration_from_comp_rep(
+    space: _ConfigurationSpace, point: Tensor
+) -> pd.DataFrame:
+    """Decode one comp-rep row into experimental parameter values.
+
+    Discrete parameters are snapped onto their active levels: a numerical
+    discrete value becomes the nearest active value, and a categorical becomes
+    the active value with the strongest comp-rep component (or nearest index
+    for integer encoding).
+
+    Args:
+        space: The configuration layout to decode.
+        point: One computational-representation row.
+
+    Returns:
+        One experimental-representation configuration row.
+
+    Raises:
+        IncompatibilityError: If the point or a parameter cannot be decoded.
+    """
+    coordinates = point.detach().reshape(-1).cpu().tolist()
+    if len(coordinates) != len(space.comp_rep_columns):
+        raise IncompatibilityError(
+            f"Cannot decode {len(coordinates)} comp-rep values into "
+            f"{len(space.comp_rep_columns)} columns."
+        )
+    if not all(np.isfinite(value) for value in coordinates):
+        raise IncompatibilityError("Cannot decode a non-finite comp-rep row.")
+    mapping = dict(zip(space.comp_rep_columns, coordinates, strict=True))
+    row: dict[str, Any] = {}
+    for parameter in space.parameters:
+        if isinstance(parameter, NumericalContinuousParameter):
+            row[parameter.name] = float(mapping[parameter.name])
+        elif isinstance(parameter, NumericalDiscreteParameter):
+            requested = float(mapping[parameter.name])
+            row[parameter.name] = float(
+                min(
+                    parameter.active_values,
+                    key=lambda value: abs(value - requested),
+                )
+            )
+        elif isinstance(parameter, CategoricalParameter):
+            levels = parameter.values
+            active_indices = [
+                index
+                for index, value in enumerate(levels)
+                if value in parameter.active_values
+            ]
+            if parameter.encoding is CategoricalEncoding.OHE:
+                block = [mapping[column] for column in parameter.comp_rep_columns]
+                index = max(active_indices, key=lambda candidate: block[candidate])
+            else:
+                requested = float(mapping[parameter.comp_rep_columns[0]])
+                index = min(
+                    active_indices,
+                    key=lambda candidate: abs(candidate - requested),
+                )
+            row[parameter.name] = levels[index]
+        else:
+            raise IncompatibilityError(
+                f"Cannot decode parameter '{parameter.name}' of type "
+                f"'{type(parameter).__name__}' from the comp-rep row."
+            )
+    return pd.DataFrame([row], columns=space.parameter_names)
+
+
 def optimize_configuration(
     model: MultiStepModel,
     acquisition: BoAcquisitionFunction,
@@ -1367,8 +1496,10 @@ def optimize_configuration(
 
 
 __all__ = [
+    "configuration_from_comp_rep",
     "make_comp_rep_acquisition",
     "make_configuration_acquisition",
+    "maximize_configuration_value",
     "optimize_configuration",
     "optimize_configuration_comp_rep",
     "validate_configuration_optimization_api",

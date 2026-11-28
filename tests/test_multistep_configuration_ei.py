@@ -29,6 +29,72 @@ from baybe.parameters.numerical import (
 from baybe.targets.numerical import NumericalTarget
 
 
+@pytest.fixture(name="mixed_parameters")
+def fixture_mixed_parameters():
+    """Create numerical discrete and continuous parameters."""
+    return (
+        NumericalDiscreteParameter("choice", (0.0, 1.0, 2.0)),
+        NumericalContinuousParameter("x", (0.0, 1.0)),
+    )
+
+
+def test_configuration_layout_samples_n_rows_without_global_rng(mixed_parameters):
+    """Sample independent rows without advancing the global Torch RNG."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    space = _ConfigurationSpace.from_parameters(mixed_parameters)
+    torch_state = torch.random.get_rng_state()
+
+    frame = space.sample(sampling_seed=7, n_rows=32)
+
+    assert list(frame.columns) == list(space.parameter_names)
+    assert len(frame) == 32
+    assert torch.equal(torch.random.get_rng_state(), torch_state)
+    for parameter in space.parameters:
+        if parameter.is_discrete:
+            assert set(frame[parameter.name]) <= set(parameter.active_values)
+        else:
+            assert (
+                frame[parameter.name]
+                .between(parameter.bounds.lower, parameter.bounds.upper)
+                .all()
+            )
+
+
+@pytest.mark.parametrize("seed", [7, 19], ids=["seed-7", "seed-19"])
+def test_configuration_layout_samples_only_active_discrete_levels(seed):
+    """Exclude inactive categorical levels from every sampled configuration."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    parameter = CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c"))
+    space = _ConfigurationSpace.from_parameters((parameter,))
+
+    frame = space.sample(sampling_seed=seed, n_rows=64)
+
+    assert len(frame) == 64
+    assert set(frame["kind"]) == {"b", "c"}
+    assert "a" not in frame["kind"].values
+
+
+@pytest.mark.parametrize("n_rows", [0, -1], ids=["zero", "negative"])
+def test_configuration_layout_rejects_nonpositive_row_count(mixed_parameters, n_rows):
+    """Reject requests for fewer than one sample."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    space = _ConfigurationSpace.from_parameters(mixed_parameters)
+    with pytest.raises(ValueError, match="n_rows"):
+        space.sample(sampling_seed=7, n_rows=n_rows)
+
+
+def test_parameterless_configuration_layout_samples_requested_rows():
+    """Preserve the empty one-row configuration and support multiple rows."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    space = _ConfigurationSpace.from_parameters(())
+    assert space.sample(sampling_seed=7).shape == (1, 0)
+    assert space.sample(sampling_seed=7, n_rows=3).shape == (3, 0)
+
+
 @pytest.fixture(name="campaign")
 def fixture_campaign():
     """Create a one-node numerical campaign with one owned parameter."""

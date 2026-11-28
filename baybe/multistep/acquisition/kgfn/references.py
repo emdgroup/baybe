@@ -8,20 +8,19 @@ maximum, never a maximum over ``A``.
 
 from __future__ import annotations
 
-import hashlib
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
 from baybe.exceptions import IncompatibilityError
-from baybe.parameters.categorical import CategoricalParameter
-from baybe.parameters.enum import CategoricalEncoding
-from baybe.parameters.numerical import (
-    NumericalContinuousParameter,
-    NumericalDiscreteParameter,
-)
+from baybe.parameters.numerical import NumericalContinuousParameter
 
+from ...layout.configuration import (
+    _derive_seed,
+    configuration_from_comp_rep,
+    maximize_configuration_value,
+)
 from ...model import _make_terminal_path_value
 from .gain import _terminal_means_from_model
 
@@ -30,15 +29,8 @@ if TYPE_CHECKING:
 
     from torch import Tensor
 
-    from ...layout import _ConfigurationSpace
     from ...model import MultiStepModel
     from .direct import TerminalSearchProfile
-
-
-def _derive_seed(base_seed: int, *parts: str) -> int:
-    """Derive a stable nonnegative PCG64 seed from explicit components."""
-    payload = ":".join((str(base_seed), *parts)).encode()
-    return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
 
 
 def _make_paper_search_set(
@@ -90,7 +82,7 @@ def _terminal_mean_max(
 ) -> tuple[Tensor, Tensor]:
     """Return ``(value, point)`` for the global maximum of the sampled mean."""
     seed = _derive_seed(profile.sampling_seed, part)
-    return _maximize_value(
+    return maximize_configuration_value(
         model,
         value=lambda points: _terminal_means_from_model(
             model,
@@ -103,46 +95,6 @@ def _terminal_mean_max(
         seed=seed,
         part=part,
     )
-
-
-def _maximize_value(
-    model: MultiStepModel,
-    *,
-    value: Callable[[Tensor], Tensor],
-    num_restarts: int,
-    raw_samples: int,
-    seed: int,
-    part: str,
-) -> tuple[Tensor, Tensor]:
-    """Globally maximize one terminal value function over the DAG layout."""
-    import torch
-
-    from baybe.multistep.layout.configuration import (
-        make_comp_rep_acquisition,
-        optimize_configuration_comp_rep,
-    )
-
-    point = optimize_configuration_comp_rep(
-        model,
-        make_comp_rep_acquisition(model, value),
-        sampling_seed=_derive_seed(seed, "optimizer"),
-        num_restarts=num_restarts,
-        raw_samples=raw_samples,
-    )
-    space = model.dag._configuration_space
-    expected_shape = (1, len(space.comp_rep_columns))
-    if point.shape != expected_shape or not torch.isfinite(point).all():
-        raise IncompatibilityError(
-            f"The '{part}' optimizer returned an invalid point with shape "
-            f"{tuple(point.shape)}."
-        )
-
-    point_value = value(point)
-    if point_value.numel() != 1 or not torch.isfinite(point_value).all():
-        raise IncompatibilityError(
-            f"The '{part}' optimizer returned a non-finite terminal value."
-        )
-    return point_value.reshape(()), point.unsqueeze(-2)
 
 
 def _ts_maximizers(
@@ -171,7 +123,7 @@ def _ts_maximizers(
         ) -> Tensor:
             return draw(candidates.unsqueeze(-2)).squeeze(-1)
 
-        _, point = _maximize_value(
+        _, point = maximize_configuration_value(
             model,
             value=value,
             num_restarts=num_restarts,
@@ -192,7 +144,7 @@ def _local_points(
     import torch
 
     space = model.dag._configuration_space
-    observed = _configuration_from_comp_rep(space, best_point.reshape(-1))
+    observed = configuration_from_comp_rep(space, best_point.reshape(-1))
     continuous = space._continuous_parameters
     continuous_index = {
         parameter.name: index for index, parameter in enumerate(continuous)
@@ -251,59 +203,3 @@ def _local_points(
             f"non-finite values; expected {expected}."
         )
     return points
-
-
-def _configuration_from_comp_rep(
-    space: _ConfigurationSpace, point: Tensor
-) -> pd.DataFrame:
-    """Decode one comp-rep row into experimental parameter values.
-
-    Discrete parameters are snapped onto their active levels: a numerical
-    discrete value becomes the nearest active value, and a categorical becomes
-    the active value with the strongest comp-rep component (or nearest index
-    for integer encoding).
-    """
-    coordinates = point.detach().reshape(-1).cpu().tolist()
-    if len(coordinates) != len(space.comp_rep_columns):
-        raise IncompatibilityError(
-            f"Cannot decode {len(coordinates)} comp-rep values into "
-            f"{len(space.comp_rep_columns)} columns."
-        )
-    if not all(np.isfinite(value) for value in coordinates):
-        raise IncompatibilityError("Cannot decode a non-finite comp-rep row.")
-    mapping = dict(zip(space.comp_rep_columns, coordinates, strict=True))
-    row: dict[str, Any] = {}
-    for parameter in space.parameters:
-        if isinstance(parameter, NumericalContinuousParameter):
-            row[parameter.name] = float(mapping[parameter.name])
-        elif isinstance(parameter, NumericalDiscreteParameter):
-            requested = float(mapping[parameter.name])
-            row[parameter.name] = float(
-                min(
-                    parameter.active_values,
-                    key=lambda value: abs(value - requested),
-                )
-            )
-        elif isinstance(parameter, CategoricalParameter):
-            levels = parameter.values
-            active_indices = [
-                index
-                for index, value in enumerate(levels)
-                if value in parameter.active_values
-            ]
-            if parameter.encoding is CategoricalEncoding.OHE:
-                block = [mapping[column] for column in parameter.comp_rep_columns]
-                index = max(active_indices, key=lambda candidate: block[candidate])
-            else:
-                requested = float(mapping[parameter.comp_rep_columns[0]])
-                index = min(
-                    active_indices,
-                    key=lambda candidate: abs(candidate - requested),
-                )
-            row[parameter.name] = levels[index]
-        else:
-            raise IncompatibilityError(
-                f"Cannot decode parameter '{parameter.name}' of type "
-                f"'{type(parameter).__name__}' from the comp-rep row."
-            )
-    return pd.DataFrame([row], columns=space.parameter_names)

@@ -2,12 +2,14 @@
 
 from .configuration import _ConfigurationSpace as _ConfigurationSpace
 from .configuration import _DiscreteParameterView as _DiscreteParameterView
+from .configuration import configuration_from_comp_rep as configuration_from_comp_rep
 from .configuration import (
     make_comp_rep_acquisition as make_comp_rep_acquisition,
 )
 from .configuration import (
     make_configuration_acquisition as make_configuration_acquisition,
 )
+from .configuration import maximize_configuration_value as maximize_configuration_value
 from .configuration import optimize_configuration as optimize_configuration
 from .configuration import (
     optimize_configuration_comp_rep as optimize_configuration_comp_rep,
@@ -29,8 +31,10 @@ __all__ = [
     "_make_model_context",
     "_require_layout_features",
     "_validate_layout_surrogate",
+    "configuration_from_comp_rep",
     "make_comp_rep_acquisition",
     "make_configuration_acquisition",
+    "maximize_configuration_value",
     "optimize_configuration",
     "optimize_configuration_comp_rep",
     "validate_configuration_optimization_api",

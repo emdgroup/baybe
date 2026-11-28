@@ -13,6 +13,7 @@ import torch
 from baybe.multistep import MultiStepDAG, MultiStepNode
 from baybe.multistep.acquisition.kgfn import references
 from baybe.multistep.acquisition.kgfn.direct import TerminalSearchProfile
+from baybe.multistep.layout import configuration_from_comp_rep
 from baybe.parameters.categorical import CategoricalEncoding, CategoricalParameter
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
@@ -144,10 +145,7 @@ def test_local_points_have_valid_discrete_levels():
 
     assert points.shape == (profile.num_local, 1, len(space.comp_rep_columns))
     decoded = pd.concat(
-        [
-            references._configuration_from_comp_rep(space, row)
-            for row in points[:, 0, :]
-        ],
+        [configuration_from_comp_rep(space, row) for row in points[:, 0, :]],
         ignore_index=True,
     )
     assert set(decoded["choice"]) <= {0.0, 1.0}
@@ -207,7 +205,7 @@ def test_search_set_stays_on_exact_active_levels_with_the_real_optimizer(monkeyp
 
     assert points.shape == (3, 1, len(space.comp_rep_columns))
     decoded = pd.concat(
-        [references._configuration_from_comp_rep(space, row) for row in points[:, 0]],
+        [configuration_from_comp_rep(space, row) for row in points[:, 0]],
         ignore_index=True,
     )
     expected = torch.as_tensor(
@@ -304,7 +302,7 @@ def test_decode_respects_a_categorical_active_subset(encoding):
     for value in parameter.active_values:
         frame = pd.DataFrame([{"kind": value}], columns=space.parameter_names)
         known = space.transform(frame)
-        decoded = references._configuration_from_comp_rep(
+        decoded = configuration_from_comp_rep(
             space,
             torch.as_tensor(
                 known.iloc[0].to_numpy(dtype=float, copy=True), dtype=torch.double
@@ -314,7 +312,7 @@ def test_decode_respects_a_categorical_active_subset(encoding):
         pd.testing.assert_frame_equal(space.transform(decoded), known)
 
     inactive = pd.DataFrame([{"kind": "a"}], columns=space.parameter_names)
-    decoded = references._configuration_from_comp_rep(
+    decoded = configuration_from_comp_rep(
         space,
         torch.as_tensor(
             space.transform(inactive).iloc[0].to_numpy(dtype=float, copy=True),
@@ -329,7 +327,7 @@ def test_decode_projects_a_relaxed_numerical_discrete_value():
     parameter = NumericalDiscreteParameter("level", (0.0, 1.0, 2.0))
     space = _model(parameter).dag._configuration_space
 
-    decoded = references._configuration_from_comp_rep(
+    decoded = configuration_from_comp_rep(
         space, torch.tensor([0.6], dtype=torch.double)
     )
 
@@ -355,10 +353,7 @@ def test_local_points_support_a_categorical_active_subset():
     points = references._local_points(model, profile, best)
 
     decoded = pd.concat(
-        [
-            references._configuration_from_comp_rep(space, row)
-            for row in points[:, 0, :]
-        ],
+        [configuration_from_comp_rep(space, row) for row in points[:, 0, :]],
         ignore_index=True,
     )
     assert set(decoded["kind"]) == {"c"}
