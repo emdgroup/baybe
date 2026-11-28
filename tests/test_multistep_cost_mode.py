@@ -1051,6 +1051,105 @@ def test_direct_random_stage_preserves_seeded_sequence() -> None:
     assert second["x"] == pytest.approx(0.3770930943793549)
 
 
+def test_random_stage_preserves_fixed_own_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fixed plan inputs take precedence over sampled own parameters."""
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    campaign = MultiStepCampaign.from_dag(dag)
+    plan = _ExecutablePlan("exp-1", "root", inputs={"x": 0.75}, is_new=True)
+    monkeypatch.setattr(
+        multistep_campaign, "make_executable_plans", lambda *args, **kwargs: (plan,)
+    )
+
+    action = campaign._recommend_random(1, base_seed=0, purpose="direct-random")
+
+    assert action.loc[0, "x"] == 0.75
+    assert campaign.data._contexts["exp-1"].pending["root"].inputs["x"] == 0.75
+
+
+def test_random_stage_exhausts_discrete_space_without_spurious_failure() -> None:
+    """A full discrete batch is found even when random retries collide."""
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(NumericalDiscreteParameter("x", tuple(float(i) for i in range(200))),),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    campaign = MultiStepCampaign.from_dag(dag)
+
+    actions = campaign._recommend_random(200, base_seed=0, purpose="direct-random")
+
+    assert len(actions) == 200
+    assert set(actions["x"]) == set(float(i) for i in range(200))
+
+
+@pytest.mark.parametrize(
+    "pinned", [pytest.param(True, id="pinned"), pytest.param(False, id="free")]
+)
+def test_random_stage_fallback_only_enumerates_discrete_free_inputs(
+    monkeypatch: pytest.MonkeyPatch, pinned: bool
+) -> None:
+    """Pinned continuous inputs permit fallback; free continuous inputs do not."""
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(
+            NumericalContinuousParameter("x", (0.0, 1.0)),
+            NumericalDiscreteParameter("level", (0.0, 1.0)),
+        ),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    campaign = MultiStepCampaign.from_dag(dag)
+    contexts, counter = register_action(
+        {},
+        0,
+        experiment_id="exp-1",
+        node="root",
+        inputs={"x": 0.75, "level": 0.0},
+        parent_refs={},
+        data=campaign.data,
+        dag=dag,
+    )
+    campaign.data = campaign.data.with_process_state(contexts, counter)
+    plan = _ExecutablePlan(
+        "exp-2", "root", inputs={"x": 0.75} if pinned else {}, is_new=True
+    )
+    monkeypatch.setattr(
+        multistep_campaign, "make_executable_plans", lambda *args, **kwargs: (plan,)
+    )
+    generator = SimpleNamespace(
+        permutation=lambda _: [0], integers=lambda _: 0, uniform=lambda *_: 0.75
+    )
+    monkeypatch.setattr(np.random, "Generator", lambda _: generator)
+
+    if pinned:
+        action = campaign._recommend_random(1, base_seed=0, purpose="direct-random")
+        assert action.loc[0, "x"] == 0.75
+        assert action.loc[0, "level"] == 1.0
+    else:
+        with pytest.raises(IncompatibilityError, match="could not sample a distinct"):
+            campaign._recommend_random(1, base_seed=0, purpose="direct-random")
+        assert len(campaign.data._contexts) == 1
+
+
 def test_random_stage_ignores_cost_mode(
     dag_and_plan: tuple[MultiStepDAG, _ExecutablePlan],
     monkeypatch: pytest.MonkeyPatch,

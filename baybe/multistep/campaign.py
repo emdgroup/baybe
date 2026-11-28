@@ -26,6 +26,7 @@ import warnings
 from collections.abc import Mapping
 from copy import deepcopy
 from functools import cached_property
+from itertools import product
 from typing import TYPE_CHECKING, Any, cast
 
 import cattrs
@@ -1265,25 +1266,52 @@ class MultiStepCampaign(SerialMixin):
                     candidate_plan = candidates[
                         int(generator.integers(len(candidates)))
                     ]
-                    candidate_inputs = dict(candidate_plan.inputs)
+                    sampled: dict[str, Any] = {}
                     for parameter in layout.parameters:
                         if parameter.is_continuous:
-                            candidate_inputs[parameter.name] = float(
+                            sampled[parameter.name] = float(
                                 generator.uniform(
                                     parameter.bounds.lower, parameter.bounds.upper
                                 )
                             )
                         else:
                             values = parameter.active_values
-                            candidate_inputs[parameter.name] = values[
+                            sampled[parameter.name] = values[
                                 int(generator.integers(len(values)))
                             ]
+                    candidate_inputs = {**sampled, **candidate_plan.inputs}
                     if not contains_action(
                         pending, node=name, inputs=candidate_inputs, dag=self.dag
                     ):
                         plan = candidate_plan
                         inputs = candidate_inputs
                         break
+                if plan is None:
+                    available: list[tuple[_ExecutablePlan, dict[str, Any]]] = []
+                    for candidate_plan in candidates:
+                        free = [
+                            parameter
+                            for parameter in layout.parameters
+                            if parameter.name not in candidate_plan.inputs
+                        ]
+                        if any(parameter.is_continuous for parameter in free):
+                            continue
+                        for values in product(
+                            *(parameter.active_values for parameter in free)
+                        ):
+                            sampled = dict(zip((p.name for p in free), values))
+                            candidate_inputs = {**sampled, **candidate_plan.inputs}
+                            if not contains_action(
+                                pending,
+                                node=name,
+                                inputs=candidate_inputs,
+                                dag=self.dag,
+                            ):
+                                available.append((candidate_plan, candidate_inputs))
+                    if available:
+                        plan, inputs = available[
+                            int(generator.integers(len(available)))
+                        ]
                 if plan is not None:
                     break
             if plan is None or inputs is None:
