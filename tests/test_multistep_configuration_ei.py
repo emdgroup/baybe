@@ -812,8 +812,8 @@ def test_mixed_optimizer_uses_exact_dimensions_without_global_product(monkeypatc
     assert calls["num_restarts"] == 3
     assert calls["raw_samples"] == 12
     assert calls["discrete_dims"] == {index: tuple(range(10)) for index in range(20)}
+    assert "initialization_strategy" not in calls["options"]
     assert calls["options"] == {
-        "initialization_strategy": "random",
         "maxiter_alternating": 64,
         "maxiter_discrete": 4,
         "maxiter_continuous": 8,

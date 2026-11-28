@@ -397,7 +397,6 @@ def optimize_configuration_comp_rep(
         else []
     )
     options = {
-        "initialization_strategy": "random",
         "maxiter_alternating": 64,
         "maxiter_discrete": 4,
         "maxiter_continuous": 8,
