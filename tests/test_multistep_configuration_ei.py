@@ -503,6 +503,7 @@ def test_configuration_optimizer_rejects_nearby_discrete_setpoint(monkeypatch):
         raw_samples,
         num_restarts,
         sequential,
+        fixed_features=None,
     ):
         """Return a finite in-bounds value between the allowed setpoints."""
         return torch.tensor([[0.05]], dtype=bounds.dtype, device=bounds.device), None
@@ -872,7 +873,9 @@ def test_mixed_optimizer_uses_exact_dimensions_without_global_product(monkeypatc
             num_restarts=num_restarts,
             raw_samples=raw_samples,
         )
-        return torch.ones((1, 20), dtype=bounds.dtype, device=bounds.device), None
+        return torch.ones(
+            (1, 20), dtype=bounds.dtype, device=bounds.device
+        ), bounds.new_tensor(20.0)
 
     from botorch.optim import optimize_acqf_mixed_alternating as installed_optimizer
 
@@ -933,7 +936,8 @@ def test_continuous_optimizer_is_reproducible_and_restores_global_rng(
             raw_samples=raw_samples,
             options=options,
         )
-        return torch.rand((1, bounds.shape[-1]), dtype=bounds.dtype), None
+        candidate = torch.rand((1, bounds.shape[-1]), dtype=bounds.dtype)
+        return candidate, candidate.sum()
 
     monkeypatch.setattr("botorch.optim.optimize_acqf", optimize_continuous)
     torch.manual_seed(811)
@@ -1265,7 +1269,7 @@ def test_optimize_configuration_comp_rep_returns_the_wrapper_point(campaign):
     def value(X):
         return -((X - 0.75) ** 2).sum(dim=-1)
 
-    point = optimize_configuration_comp_rep(
+    point, _ = optimize_configuration_comp_rep(
         model,
         make_comp_rep_acquisition(model, value),
         sampling_seed=5,
@@ -1282,3 +1286,286 @@ def test_optimize_configuration_comp_rep_returns_the_wrapper_point(campaign):
 
     assert point.shape == (1, len(space.comp_rep_columns))
     assert configuration.loc[0, "x"] == pytest.approx(point[0, 0].item())
+
+
+def test_fixed_code_space_pins_a_discrete_level_and_a_continuous_value(
+    mixed_parameters,
+):
+    """Decode pinned and free parameters in computational order."""
+    from baybe.multistep.layout.configuration import (
+        _ConfigurationCodeSpace,
+        _ConfigurationSpace,
+    )
+
+    parameters = (*mixed_parameters, CategoricalParameter("kind", ("a", "b", "c")))
+    space = _ConfigurationSpace.from_parameters(parameters)
+    discrete = next(p for p in space.parameters if p.is_discrete)
+    continuous = next(p for p in space.parameters if p.is_continuous)
+    pinned = {discrete.name: discrete.active_values[0], continuous.name: 0.0}
+    code_space = _ConfigurationCodeSpace.from_layout(space, fixed=pinned)
+    expected_dim = sum(
+        p.name not in pinned and len(p.active_values) > 1
+        for p in space._discrete_parameters
+    ) + sum(p.name not in pinned for p in space._continuous_parameters)
+    assert code_space.dimension == expected_dim
+    decoded = code_space.decode(
+        code_space.bounds_as_tensor(dtype=torch.double, device="cpu")[0].reshape(1, -1)
+    )
+    mapping = dict(zip(space.comp_rep_columns, decoded[0].tolist(), strict=True))
+    assert mapping[continuous.name] == pytest.approx(0.0)
+    expected = discrete.comp_df.loc[pinned[discrete.name]]
+    for column in discrete.comp_rep_columns:
+        assert mapping[column] == pytest.approx(float(expected[column]))
+
+
+def test_fixed_code_space_rejects_a_non_active_level():
+    """Reject declared but inactive categorical values."""
+    from baybe.multistep.layout.configuration import (
+        _ConfigurationCodeSpace,
+        _ConfigurationSpace,
+    )
+
+    parameter = CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c"))
+    space = _ConfigurationSpace.from_parameters((parameter,))
+    with pytest.raises(IncompatibilityError, match="active"):
+        _ConfigurationCodeSpace.from_layout(space, fixed={"kind": "a"})
+
+
+@pytest.mark.parametrize(
+    "fixed",
+    [{"unknown": 0}, {"x": -1}, {"x": float("nan")}, {"x": "0"}],
+    ids=["unknown", "bounds", "nan", "type"],
+)
+def test_fixed_code_space_rejects_invalid_values(mixed_parameters, fixed):
+    """Reject unknown names and invalid continuous values."""
+    from baybe.multistep.layout.configuration import (
+        _ConfigurationCodeSpace,
+        _ConfigurationSpace,
+    )
+
+    with pytest.raises(IncompatibilityError):
+        _ConfigurationCodeSpace.from_layout(
+            _ConfigurationSpace.from_parameters(mixed_parameters), fixed=fixed
+        )
+
+
+def test_fixed_code_space_handles_zero_free_coordinates(mixed_parameters):
+    """All pinned parameters have no optimizer coordinates."""
+    from baybe.multistep.layout.configuration import (
+        _ConfigurationCodeSpace,
+        _ConfigurationSpace,
+    )
+
+    space = _ConfigurationSpace.from_parameters(mixed_parameters)
+    pinned = {
+        p.name: p.active_values[0] if p.is_discrete else float(p.bounds.lower)
+        for p in space.parameters
+    }
+    code_space = _ConfigurationCodeSpace.from_layout(space, fixed=pinned)
+    assert code_space.dimension == 0
+    assert code_space.decode(torch.empty((1, 0), dtype=torch.double)).shape == (
+        1,
+        len(space.comp_rep_columns),
+    )
+
+
+def test_optimize_configuration_comp_rep_returns_point_and_value(campaign):
+    """Return the acquisition value together with the comp-rep point."""
+    model = SimpleNamespace(
+        dag=campaign.dag,
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.double))]
+        ),
+    )
+
+    def value(X):
+        return -((X - 0.5) ** 2).sum(dim=-1)
+
+    point, score = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=1,
+        raw_samples=4,
+    )
+    assert point.shape == (1, len(campaign.dag._configuration_space.comp_rep_columns))
+    assert score.numel() == 1
+    assert score.item() == pytest.approx(value(point).item())
+
+
+@pytest.mark.parametrize(
+    "fixed",
+    [{"choice": 2.0}, {"choice": 2.0, "x": 0.25}],
+    ids=["continuous-free", "all-pinned"],
+)
+def test_fixed_optimizer_returns_decoded_point_and_value(mixed_parameters, fixed):
+    """Optimize or directly score a configuration with pinned inputs."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    space = _ConfigurationSpace.from_parameters(mixed_parameters)
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=space),
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.double))]
+        ),
+    )
+
+    def value(X):
+        return -((X - X.new_tensor([2.0, 0.75])) ** 2).sum(dim=-1)
+
+    point, score = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=1,
+        raw_samples=4,
+        fixed=fixed,
+    )
+    assert point[0, 0].item() == 2.0
+    assert point[0, 1].item() == pytest.approx(fixed.get("x", 0.75), abs=1e-4)
+    assert score.item() == pytest.approx(value(point).item())
+
+
+def test_fixed_optimizer_parameterless_scores_empty_row():
+    """Evaluate the sole empty comp-rep row exactly once."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=_ConfigurationSpace(())),
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.double))]
+        ),
+    )
+    seen = []
+
+    def value(X):
+        seen.append(X.shape)
+        return X.sum(dim=-1) + 3
+
+    point, score = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=1,
+        raw_samples=1,
+    )
+    assert point.shape == (1, 0)
+    assert score.item() == 3
+    assert seen == [(1, 0)]
+
+
+def test_fixed_optimizer_parameterless_rejects_unscorable_row():
+    """Report an incompatible acquisition that cannot score an empty row."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=_ConfigurationSpace(())),
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.double))]
+        ),
+    )
+
+    def value(X):
+        return X[..., 0]
+
+    with pytest.raises(IncompatibilityError, match="empty"):
+        optimize_configuration_comp_rep(
+            model,
+            make_comp_rep_acquisition(model, value),
+            sampling_seed=5,
+            num_restarts=1,
+            raw_samples=1,
+        )
+
+
+def test_fixed_optimizer_mixed_path_respects_pinned_ohe_and_free_levels():
+    """Keep a pinned one-hot block while optimizing a remaining discrete level."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    parameters = (
+        CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c")),
+        NumericalDiscreteParameter("choice", (0.0, 1.0, 2.0)),
+        NumericalContinuousParameter("x", (0.0, 1.0)),
+    )
+    space = _ConfigurationSpace.from_parameters(parameters)
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=space),
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.double))]
+        ),
+    )
+    expected = torch.tensor(
+        space.transform(
+            pd.DataFrame([{"kind": "c", "choice": 2.0, "x": 0.25}])
+        ).to_numpy(),
+        dtype=torch.double,
+    )
+
+    def value(X):
+        return -((X - expected) ** 2).sum(dim=-1)
+
+    point, score = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=2,
+        raw_samples=8,
+        fixed={"kind": "c", "x": 0.25},
+    )
+    torch.testing.assert_close(point, expected)
+    assert score.item() == pytest.approx(0.0)
+
+
+def test_fixed_code_space_pinned_single_level_does_not_remove_free_coordinate():
+    """A single-level pin does not consume a code coordinate before pinning."""
+    from baybe.multistep.layout.configuration import (
+        _ConfigurationCodeSpace,
+        _ConfigurationSpace,
+    )
+
+    space = _ConfigurationSpace.from_parameters(
+        (
+            CategoricalParameter("kind", ("a", "b"), active_values=("a",)),
+            NumericalContinuousParameter("x", (0.0, 1.0)),
+        )
+    )
+    code_space = _ConfigurationCodeSpace.from_layout(space, fixed={"kind": "a"})
+    assert code_space.dimension == 1
+    decoded = code_space.decode(torch.tensor([[0.75]], dtype=torch.double))
+    expected = space.transform(pd.DataFrame([{"kind": "a", "x": 0.75}]))
+    torch.testing.assert_close(
+        decoded, torch.tensor(expected.to_numpy(), dtype=torch.double)
+    )
+
+
+def test_optimizer_returns_optimizer_value_and_maximizer_reevaluates(
+    campaign, monkeypatch
+):
+    """Keep optimizer scores distinct from fixed-seed terminal re-evaluation."""
+    from baybe.multistep.layout import maximize_configuration_value
+
+    model = SimpleNamespace(
+        dag=campaign.dag,
+        parameters=lambda: iter(
+            [torch.nn.Parameter(torch.tensor(0.0, dtype=torch.double))]
+        ),
+    )
+
+    def optimizer(acq_function, bounds, q, num_restarts, raw_samples, options):
+        return bounds.new_tensor([[0.25]]), bounds.new_tensor([99.0])
+
+    monkeypatch.setattr("botorch.optim.optimize_acqf", optimizer)
+    value = lambda X: X.sum(dim=-1)  # noqa: E731
+    point, score = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=1,
+        raw_samples=1,
+    )
+    maximum, best = maximize_configuration_value(
+        model, value=value, num_restarts=1, raw_samples=1, seed=5, part="test"
+    )
+    assert score.item() == 99.0
+    assert maximum.item() == 0.25
+    torch.testing.assert_close(best, point.unsqueeze(-2))

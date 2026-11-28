@@ -803,6 +803,7 @@ def _validate_optimizer_api(*, has_discrete_parameters: bool) -> None:
                 "raw_samples",
                 "num_restarts",
                 "sequential",
+                "fixed_features",
             },
             label="optimize_acqf_mixed_alternating",
         )
@@ -1009,6 +1010,14 @@ class _ConfigurationCodeSpace:
     layout: _ConfigurationSpace = field()
     """The computational-representation layout being optimized."""
 
+    pinned: Mapping[str, Any] = field(
+        factory=dict, converter=lambda x: MappingProxyType(dict(x))
+    )
+    """Fixed experimental values keyed by parameter name."""
+
+    pinned_tables: Mapping[str, np.ndarray] = field(init=False, repr=False)
+    """Computational rows corresponding to pinned discrete values."""
+
     discrete: tuple[DiscreteParameter, ...] = field(init=False, repr=False)
     """The discrete parameters with more than one active level."""
 
@@ -1030,12 +1039,39 @@ class _ConfigurationCodeSpace:
     def __attrs_post_init__(self) -> None:
         """Derive the code coordinates from the computational order."""
         layout = self.layout
+        if unknown := set(self.pinned) - set(layout.parameter_names):
+            raise IncompatibilityError(
+                f"Unknown fixed parameter(s): {sorted(unknown)}."
+            )
+        for parameter in layout._comp_parameters:
+            if parameter.name not in self.pinned:
+                continue
+            value = self.pinned[parameter.name]
+            if parameter.is_discrete:
+                if value not in parameter.active_values:
+                    raise IncompatibilityError(
+                        f"Fixed value for '{parameter.name}' must be an active level."
+                    )
+            elif (
+                isinstance(value, bool)
+                or not isinstance(value, Real)
+                or not isfinite(float(value))
+                or not parameter.bounds.lower <= value <= parameter.bounds.upper
+            ):
+                raise IncompatibilityError(
+                    f"Fixed value for '{parameter.name}' must be finite and within "
+                    "bounds."
+                )
         discrete = tuple(
             parameter
             for parameter in layout._discrete_parameters
-            if len(parameter.active_values) > 1
+            if parameter.name not in self.pinned and len(parameter.active_values) > 1
         )
-        continuous = layout._continuous_parameters
+        continuous = tuple(
+            parameter
+            for parameter in layout._continuous_parameters
+            if parameter.name not in self.pinned
+        )
         tables = {
             parameter.name: parameter.comp_df.loc[
                 list(parameter.active_values), list(parameter.comp_rep_columns)
@@ -1062,21 +1098,40 @@ class _ConfigurationCodeSpace:
         object.__setattr__(self, "discrete", discrete)
         object.__setattr__(self, "continuous", continuous)
         object.__setattr__(self, "tables", MappingProxyType(tables))
+        object.__setattr__(
+            self,
+            "pinned_tables",
+            MappingProxyType(
+                {
+                    parameter.name: tables[parameter.name][
+                        parameter.active_values.index(self.pinned[parameter.name])
+                    ]
+                    for parameter in layout._discrete_parameters
+                    if parameter.name in self.pinned
+                }
+            ),
+        )
         object.__setattr__(self, "discrete_dims", MappingProxyType(discrete_dims))
         object.__setattr__(self, "cat_dims", MappingProxyType(cat_dims))
         object.__setattr__(self, "_bounds", np.asarray([lower, upper], dtype=float))
 
     @classmethod
-    def from_layout(cls, layout: _ConfigurationSpace) -> _ConfigurationCodeSpace:
+    def from_layout(
+        cls, layout: _ConfigurationSpace, *, fixed: Mapping[str, Any] | None = None
+    ) -> _ConfigurationCodeSpace:
         """Build the code space of one computational-representation layout.
 
         Args:
             layout: The layout to encode.
+            fixed: Experimental parameter values to hold fixed.
 
         Returns:
             The corresponding code space.
+
+        Raises:
+            IncompatibilityError: If a fixed name or value is invalid.
         """
-        return cls(layout=layout)
+        return cls(layout=layout, pinned={} if fixed is None else fixed)
 
     @property
     def has_choices(self) -> bool:
@@ -1117,8 +1172,23 @@ class _ConfigurationCodeSpace:
         pieces: list[Tensor] = []
         for parameter in self.layout._comp_parameters:
             if not parameter.is_discrete:
-                pieces.append(codes[..., position].unsqueeze(-1))
-                position += 1
+                if parameter.name in self.pinned:
+                    pieces.append(
+                        codes.new_full(
+                            (*codes.shape[:-1], 1), self.pinned[parameter.name]
+                        )
+                    )
+                else:
+                    pieces.append(codes[..., position].unsqueeze(-1))
+                    position += 1
+                continue
+            if parameter.name in self.pinned:
+                row = torch.as_tensor(
+                    self.pinned_tables[parameter.name],
+                    dtype=codes.dtype,
+                    device=codes.device,
+                )
+                pieces.append(row.expand(*codes.shape[:-1], -1))
                 continue
             table = torch.as_tensor(
                 self.tables[parameter.name], dtype=codes.dtype, device=codes.device
@@ -1131,7 +1201,11 @@ class _ConfigurationCodeSpace:
                     codes.shape[:-1], dtype=torch.long, device=codes.device
                 )
             pieces.append(table[index])
-        return torch.cat(pieces, dim=-1)
+        return (
+            torch.cat(pieces, dim=-1)
+            if pieces
+            else codes.new_empty((*codes.shape[:-1], 0))
+        )
 
     def validate_codes(self, codes: Tensor) -> None:
         """Reject code rows whose discrete coordinates are not exact levels.
@@ -1215,7 +1289,8 @@ def optimize_configuration_comp_rep(
     sampling_seed: int,
     num_restarts: int,
     raw_samples: int,
-) -> Tensor:
+    fixed: Mapping[str, Any] | None = None,
+) -> tuple[Tensor, Tensor]:
     """Optimize one candidate over a factorized numeric DAG parameter space.
 
     Discrete parameters are optimized in a code space with one integer
@@ -1230,9 +1305,10 @@ def optimize_configuration_comp_rep(
         sampling_seed: The optimizer seed, independent from the MC sample seed.
         num_restarts: Positive number of continuous optimizer restarts.
         raw_samples: Number of raw initial candidates, at least ``num_restarts``.
+        fixed: Experimental parameter values to hold fixed.
 
     Returns:
-        One comp-rep row with shape ``(1, d)``.
+        One comp-rep row with shape ``(1, d)`` and its acquisition value.
 
     Raises:
         IncompatibilityError: If the optimizer returns invalid candidate values.
@@ -1251,16 +1327,21 @@ def optimize_configuration_comp_rep(
 
     configuration_space = model.dag._configuration_space
     reference = next(model.parameters())
-    if not configuration_space.comp_rep_columns:
-        return torch.empty((1, 0), dtype=reference.dtype, device=reference.device)
-
-    code_space = _ConfigurationCodeSpace.from_layout(configuration_space)
+    code_space = _ConfigurationCodeSpace.from_layout(configuration_space, fixed=fixed)
     if code_space.dimension == 0:
-        codes = torch.empty(0, dtype=reference.dtype, device=reference.device)
-        fixed = code_space.decode(codes)
-        return _validated_candidate(
-            fixed, len(configuration_space.comp_rep_columns)
-        ).detach()
+        codes = torch.empty((1, 0), dtype=reference.dtype, device=reference.device)
+        point = _validate_comp_rep_candidate(
+            code_space.decode(codes), configuration_space
+        )
+        try:
+            value = acquisition(point.unsqueeze(-2))
+        except Exception as ex:
+            if configuration_space.comp_rep_columns:
+                raise
+            raise IncompatibilityError(
+                "The acquisition cannot score an empty comp-rep row."
+            ) from ex
+        return point, value.reshape(-1)[0].detach()
     _validate_optimizer_api(has_discrete_parameters=code_space.has_choices)
 
     devices = (
@@ -1280,7 +1361,7 @@ def optimize_configuration_comp_rep(
         if code_space.has_choices:
             from botorch.optim import optimize_acqf_mixed_alternating
 
-            candidate, _ = optimize_acqf_mixed_alternating(
+            candidate, value = optimize_acqf_mixed_alternating(
                 acq_function=_make_code_space_acquisition(acquisition, code_space),
                 bounds=code_space.bounds_as_tensor(
                     dtype=reference.dtype, device=reference.device
@@ -1292,6 +1373,7 @@ def optimize_configuration_comp_rep(
                 num_restarts=num_restarts,
                 raw_samples=raw_samples,
                 options=dict(_MIXED_OPTIMIZER_SETTINGS),
+                fixed_features=None,
             )
             candidate = _validated_candidate(candidate, code_space.dimension)
             code_space.validate_codes(candidate)
@@ -1299,7 +1381,7 @@ def optimize_configuration_comp_rep(
         else:
             from botorch.optim import optimize_acqf
 
-            candidate, _ = optimize_acqf(
+            candidate, value = optimize_acqf(
                 acq_function=_make_code_space_acquisition(acquisition, code_space),
                 bounds=code_space.bounds_as_tensor(
                     dtype=reference.dtype, device=reference.device
@@ -1313,10 +1395,26 @@ def optimize_configuration_comp_rep(
                 _validated_candidate(candidate, code_space.dimension)
             )
 
-    point = _validated_candidate(point, len(configuration_space.comp_rep_columns))
-    point = point.detach()
+    point = _validate_comp_rep_candidate(point, configuration_space)
+    return point, value.reshape(-1)[0].detach()
 
-    bounds = configuration_space.bounds.to_numpy(copy=True)
+
+def _validate_comp_rep_candidate(point: Tensor, space: _ConfigurationSpace) -> Tensor:
+    """Validate a comp-rep candidate against the complete layout bounds.
+
+    Args:
+        point: The candidate to validate.
+        space: The complete computational layout.
+
+    Returns:
+        One detached valid candidate row.
+
+    Raises:
+        IncompatibilityError: If the candidate is invalid or outside the bounds.
+    """
+    point = _validated_candidate(point, len(space.comp_rep_columns)).detach()
+
+    bounds = space.bounds.to_numpy(copy=True)
     if any(
         value < bounds[0, index] or value > bounds[1, index]
         for index, value in enumerate(point.reshape(-1).cpu().tolist())
@@ -1354,7 +1452,7 @@ def maximize_configuration_value(
     """
     import torch
 
-    point = optimize_configuration_comp_rep(
+    point, _ = optimize_configuration_comp_rep(
         model,
         make_comp_rep_acquisition(model, value),
         sampling_seed=_derive_seed(seed, "optimizer"),
@@ -1479,7 +1577,7 @@ def optimize_configuration(
     configuration_space = model.dag._configuration_space
     if not configuration_space.parameter_names:
         return pd.DataFrame([{}], columns=configuration_space.parameter_names)
-    point = optimize_configuration_comp_rep(
+    point, _ = optimize_configuration_comp_rep(
         model,
         acquisition,
         sampling_seed=sampling_seed,

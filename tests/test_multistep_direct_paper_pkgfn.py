@@ -237,7 +237,7 @@ def test_code_space_optimizer_returns_the_best_valid_one_hot_row():
         bump = 100.0 * torch.exp(-((a - 0.9) ** 2 + (b - 0.6) ** 2) / 0.05)
         return b - a + bump
 
-    point = optimize_configuration_comp_rep(
+    point, _ = optimize_configuration_comp_rep(
         model,
         make_comp_rep_acquisition(model, value),
         sampling_seed=0,
@@ -268,7 +268,7 @@ def test_single_active_categorical_is_fixed_in_the_continuous_branch():
         inactive_pull = -((points[..., kind_a] - 1.0) ** 2)
         return inactive_pull - (points[..., -1] - 0.4) ** 2
 
-    point = optimize_configuration_comp_rep(
+    point, _ = optimize_configuration_comp_rep(
         model,
         make_comp_rep_acquisition(model, value),
         sampling_seed=3,
@@ -416,7 +416,7 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
 
     def fake_optimizer(model, acquisition, *, sampling_seed, num_restarts, raw_samples):
         budgets.append((num_restarts, raw_samples))
-        return torch.tensor([[0.5]], dtype=torch.double)
+        return torch.tensor([[0.5]], dtype=torch.double), torch.tensor(123.0)
 
     monkeypatch.setattr(references, "_make_terminal_path_value", fake_terminal_path)
     monkeypatch.setattr(references, "_terminal_means_from_model", fake_terminal_means)
