@@ -51,7 +51,6 @@ from .acquisition import (
     CostMode,
     GraphAwareAcquisitionProtocol,
     ScoreScale,
-    _make_node_actions,
     _resolve_score_scale,
     recommend_graph_aware,
     recommend_stock,
@@ -60,7 +59,6 @@ from .acquisition.kgfn.direct import (
     DirectPartialKnowledgeGradientFN,
     recommend_direct,
 )
-from .acquisition.kgfn.references import _derive_seed
 from .acquisition.mrei import ModelReferenceExpectedImprovement
 from .acquisition.mrei.acquisition import _draw_model_reference_seed
 from .dag import MultiStepDAG, MultiStepNode
@@ -88,6 +86,7 @@ from .data import (
     pending_actions,
     register_action,
 )
+from .layout.configuration import _derive_seed
 
 if TYPE_CHECKING:
     from .model import MultiStepModel
@@ -1081,8 +1080,12 @@ class MultiStepCampaign(SerialMixin):
         )
         if isinstance(selected, RandomRecommender):
             if direct_policy is not None:
-                return self._recommend_random_direct(batch_size, direct_policy)
-            return self._recommend_random(batch_size, selected)
+                return self._recommend_random(
+                    batch_size,
+                    base_seed=direct_policy.search_profile.sampling_seed,
+                    purpose="direct-random",
+                )
+            return self._recommend_random(batch_size, base_seed=0, purpose="random")
 
         graph_aware = isinstance(acquisition_function, GraphAwareAcquisitionProtocol)
         policy: GraphAwareAcquisitionProtocol | None = None
@@ -1202,101 +1205,33 @@ class MultiStepCampaign(SerialMixin):
         return result
 
     def _recommend_random(
-        self, batch_size: int, recommender: RandomRecommender
-    ) -> pd.DataFrame:
-        """Sample executable node actions without fitting or scoring models."""
-        experiments = dict(self.data._contexts)
-        counter = self.data._experiment_counter
-        first_new_id = self._first_new_identifier()
-        actions: list[_PendingAction] = []
-        for _ in range(batch_size):
-            pending = pending_actions(experiments)
-            plans = make_executable_plans(
-                self.dag,
-                self.data,
-                experiments,
-                mode=self.execution_mode,
-                first_new_id=max(first_new_id, counter + 1),
-            )
-            problems = _make_node_actions(self.dag, plans, pending)
-            if not problems:
-                raise IncompatibilityError(
-                    "The random stage found no distinct executable local action."
-                )
-            names = sorted({problem.node for problem in problems})
-            name = str(np.random.choice(names))
-            candidates = [problem for problem in problems if problem.node == name]
-            plan = candidates[int(np.random.randint(len(candidates)))]
-            node = self.dag.node_by_name[name]
-            inputs = dict(plan.inputs)
-            if node.inputs and not node.searchspace.continuous.is_empty:
-                # Discrete coordinates were selected above from the remaining actions.
-                discrete = pd.DataFrame(
-                    [
-                        {
-                            key: inputs[key]
-                            for key in node.searchspace.discrete.parameter_names
-                        }
-                    ]
-                )
-                for _attempt in range(100):
-                    values = recommender._recommend_hybrid(
-                        node.searchspace, discrete, 1
-                    ).iloc[0]
-                    inputs.update(values.to_dict())
-                    if not contains_action(
-                        pending, node=name, inputs=inputs, dag=self.dag
-                    ):
-                        break
-                else:
-                    raise IncompatibilityError(
-                        f"Could not sample a distinct pending action for node '{name}'."
-                    )
-            action = _PendingAction(name, inputs, plan.experiment_id, plan.parent_refs)
-            experiments, counter = register_action(
-                experiments,
-                counter,
-                experiment_id=action.experiment_id,
-                node=action.node,
-                inputs=action.inputs,
-                parent_refs=action.parent_refs,
-                data=self.data,
-                dag=self.dag,
-            )
-            actions.append(action)
-        columns = [EXPERIMENT_ID, NODE]
-        rows = []
-        for action in actions:
-            rows.append(
-                {
-                    EXPERIMENT_ID: action.experiment_id,
-                    NODE: action.node,
-                    **action.inputs,
-                }
-            )
-            for name in self.dag.context.input_names(
-                self.dag.node_by_name[action.node]
-            ):
-                if name not in columns:
-                    columns.append(name)
-        result = pd.DataFrame(rows).reindex(columns=columns)
-        self.data = self.data.with_process_state(experiments, counter)
-        return result
-
-    def _recommend_random_direct(
         self,
         batch_size: int,
-        policy: DirectPartialKnowledgeGradientFN,
+        *,
+        base_seed: int,
+        purpose: str,
     ) -> pd.DataFrame:
-        """Sample executable initial actions parameter-wise without a product."""
+        """Sample executable initial actions parameter-wise without a product.
+
+        Args:
+            batch_size: The number of actions requested.
+            base_seed: The policy's base sampling seed.
+            purpose: The seed domain for the random stage.
+
+        Returns:
+            The sampled, reserved actions in experimental representation.
+
+        Raises:
+            IncompatibilityError: If no executable or distinct action is found.
+        """
         experiments = dict(self.data._contexts)
         counter = self.data._experiment_counter
         first_new_id = self._first_new_identifier()
         generator = np.random.Generator(
             np.random.PCG64(
                 _derive_seed(
-                    policy.search_profile.sampling_seed,
-                    "direct-random",
+                    base_seed,
+                    purpose,
                     str(first_new_id),
                     str(len(self.data.measurements)),
                 )
@@ -1314,7 +1249,7 @@ class MultiStepCampaign(SerialMixin):
             )
             if not plans:
                 raise IncompatibilityError(
-                    "The direct random stage found no executable local action."
+                    "The random stage found no executable local action."
                 )
             names = sorted({plan.node for plan in plans})
             order = [names[int(index)] for index in generator.permutation(len(names))]
@@ -1353,7 +1288,7 @@ class MultiStepCampaign(SerialMixin):
                     break
             if plan is None or inputs is None:
                 raise IncompatibilityError(
-                    "The direct random stage could not sample a distinct pending "
+                    "The random stage could not sample a distinct pending "
                     "action from any executable node."
                 )
             action = _PendingAction(

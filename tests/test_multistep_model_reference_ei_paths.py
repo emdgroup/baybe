@@ -75,6 +75,28 @@ def fixture_make_single_node_campaign(single_node_dag):
     return make_campaign
 
 
+def test_graph_aware_actions_use_active_levels_without_node_searchspace(monkeypatch):
+    from baybe.multistep.acquisition import _make_node_actions
+    from baybe.multistep.data import _ExecutablePlan
+
+    parameter = CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c"))
+    node = MultiStepNode(name="root", output="utility", inputs=(parameter,))
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    monkeypatch.setattr(
+        MultiStepNode,
+        "searchspace",
+        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+    )
+
+    problems = _make_node_actions(dag, (_ExecutablePlan("exp-1", "root", is_new=True),))
+
+    assert [problem.inputs["kind"] for problem in problems] == ["b", "c"]
+
+
 @pytest.mark.parametrize(
     ("kernel_name", "scaled"),
     [

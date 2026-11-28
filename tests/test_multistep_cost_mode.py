@@ -27,6 +27,7 @@ from baybe.multistep import campaign as multistep_campaign
 from baybe.multistep.acquisition import GraphAwareAcquisitionProtocol
 from baybe.multistep.acquisition.base import _get_action_cost, _score_actions
 from baybe.multistep.acquisition.graph_aware import _make_node_actions
+from baybe.multistep.acquisition.kgfn.config import TerminalSearchProfile
 from baybe.multistep.data import (
     _EvaluationRef,
     _ExecutablePlan,
@@ -34,6 +35,7 @@ from baybe.multistep.data import (
     pending_actions,
     register_action,
 )
+from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
@@ -976,6 +978,77 @@ def test_invalid_snapshot_cost_mode_is_rejected(
         "automatic" in str(cause) and "Literal" in str(cause)
         for cause in error.value.exceptions
     )
+
+
+@pytest.mark.parametrize(
+    "policy", [pytest.param("direct", id="direct"), pytest.param("stock", id="stock")]
+)
+def test_random_stage_samples_active_inputs_without_node_searchspace(
+    monkeypatch: pytest.MonkeyPatch, policy: str
+) -> None:
+    """Both policy paths draw local mixed inputs without a node product."""
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(
+            CategoricalParameter(
+                "kind",
+                ("a", "b", "c"),
+                active_values=("b", "c") if policy == "direct" else ("a", "b", "c"),
+            ),
+            NumericalContinuousParameter("x", (0.0, 1.0)),
+        ),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=policy == "direct",
+    )
+    acquisition = (
+        DirectPartialKnowledgeGradientFN()
+        if policy == "direct"
+        else qExpectedImprovement()
+    )
+    campaign = MultiStepCampaign.from_dag(dag, acquisition_function=acquisition)
+    monkeypatch.setattr(
+        MultiStepNode,
+        "searchspace",
+        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+    )
+
+    action = campaign.recommend()
+
+    assert action.loc[0, "kind"] in node.inputs[0].active_values
+    assert 0.0 <= action.loc[0, "x"] <= 1.0
+
+
+def test_direct_random_stage_preserves_seeded_sequence() -> None:
+    """The unified sampler retains the direct policy's established RNG sequence."""
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(
+            CategoricalParameter("kind", ("a", "b", "c"), active_values=("b", "c")),
+            NumericalContinuousParameter("x", (0.0, 1.0)),
+        ),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("utility").to_objective(),
+        product_free=True,
+    )
+    policy = DirectPartialKnowledgeGradientFN(
+        search_profile=TerminalSearchProfile(sampling_seed=29)
+    )
+    campaign = MultiStepCampaign.from_dag(dag, acquisition_function=policy)
+
+    first = campaign.recommend().iloc[0]
+    second = campaign.recommend().iloc[0]
+
+    assert (first["experiment_id"], first["kind"]) == ("exp-1", "b")
+    assert first["x"] == pytest.approx(0.12535785061773363)
+    assert (second["experiment_id"], second["kind"]) == ("exp-2", "b")
+    assert second["x"] == pytest.approx(0.3770930943793549)
 
 
 def test_random_stage_ignores_cost_mode(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable
+from itertools import product
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -63,20 +64,9 @@ def _make_node_actions(
     for plan in plans:
         name = plan.node
         node = dag.node_by_name[name]
-        own_inputs = (
-            node.searchspace.discrete.exp_rep
-            if node.inputs and not node.searchspace.discrete.is_empty
-            else pd.DataFrame(index=[0])
-        )
-        own_rows: list[dict[str, Any]] = (
-            [
-                {str(key): value for key, value in row.items()}
-                for row in own_inputs.to_dict("records")
-            ]
-            if len(own_inputs.columns)
-            else [{} for _ in range(len(own_inputs))]
-        )
-        for own in own_rows:
+        discrete = [parameter for parameter in node.inputs if parameter.is_discrete]
+        for values in product(*(parameter.active_values for parameter in discrete)):
+            own = dict(zip((parameter.name for parameter in discrete), values))
             fixed_inputs = {**own, **plan.inputs}
             if contains_action(pending, node=name, inputs=fixed_inputs, dag=dag):
                 continue
