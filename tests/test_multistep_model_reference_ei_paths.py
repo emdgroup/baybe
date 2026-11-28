@@ -159,28 +159,6 @@ def test_stock_rejects_integrated_posterior_variance(single_node_dag):
         )
 
 
-def test_stock_rejects_constrained_layout_before_scoring(single_node_dag, monkeypatch):
-    from baybe.acquisition import qExpectedImprovement
-    from baybe.multistep.acquisition.stock import recommend_stock
-
-    monkeypatch.setattr(
-        MultiStepDAG,
-        "_configuration_space",
-        property(lambda self: SimpleNamespace(is_constrained=True)),
-    )
-    with pytest.raises(IncompatibilityError, match="constrained DAG search spaces"):
-        recommend_stock(
-            SimpleNamespace(dag=single_node_dag),
-            object(),
-            {},
-            (),
-            (),
-            acquisition_function=qExpectedImprovement(),
-            score_scale="linear",
-            batch_size=1,
-        )
-
-
 def test_graph_aware_actions_use_active_levels_without_node_searchspace(monkeypatch):
     from baybe.multistep.acquisition import _make_node_actions
     from baybe.multistep.data import _ExecutablePlan

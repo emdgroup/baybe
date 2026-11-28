@@ -412,12 +412,6 @@ def recommend_stock(
             "pKGFN policy instead."
         )
 
-    # DAGs currently expose no constraint fields; retain the guard for layouts
-    # that may explicitly provide them without materializing a product.
-    if getattr(model.dag._configuration_space, "is_constrained", False):
-        raise IncompatibilityError(
-            "Stock acquisitions do not support constrained DAG search spaces."
-        )
     if isinstance(acquisition_function, qNegIntegratedPosteriorVariance):
         raise IncompatibilityError(
             f"{type(acquisition_function).__name__} samples discrete candidates as "

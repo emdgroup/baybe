@@ -1056,11 +1056,9 @@ class _ConfigurationCodeSpace:
                 isinstance(value, bool)
                 or not isinstance(value, Real)
                 or not isfinite(float(value))
-                or not parameter.bounds.lower <= value <= parameter.bounds.upper
             ):
                 raise IncompatibilityError(
-                    f"Fixed value for '{parameter.name}' must be finite and within "
-                    "bounds."
+                    f"Fixed value for '{parameter.name}' must be a finite real number."
                 )
         discrete = tuple(
             parameter
@@ -1305,7 +1303,9 @@ def optimize_configuration_comp_rep(
         sampling_seed: The optimizer seed, independent from the MC sample seed.
         num_restarts: Positive number of continuous optimizer restarts.
         raw_samples: Number of raw initial candidates, at least ``num_restarts``.
-        fixed: Experimental parameter values to hold fixed.
+        fixed: Experimental parameter values to hold fixed. Continuous values
+            must be finite and may lie outside the declared bounds; discrete
+            values must be active levels.
 
     Returns:
         One comp-rep row with shape ``(1, d)`` and its acquisition value.
@@ -1330,7 +1330,7 @@ def optimize_configuration_comp_rep(
     if code_space.dimension == 0:
         codes = torch.empty((1, 0), dtype=reference.dtype, device=reference.device)
         point = _validate_comp_rep_candidate(
-            code_space.decode(codes), configuration_space
+            code_space.decode(codes), configuration_space, fixed=code_space.pinned
         )
         value = acquisition(point.unsqueeze(-2))
         return point, value.reshape(-1)[0].detach()
@@ -1387,22 +1387,28 @@ def optimize_configuration_comp_rep(
                 _validated_candidate(candidate, code_space.dimension)
             )
 
-    point = _validate_comp_rep_candidate(point, configuration_space)
+    point = _validate_comp_rep_candidate(
+        point, configuration_space, fixed=code_space.pinned
+    )
     return point, value.reshape(-1)[0].detach()
 
 
-def _validate_comp_rep_candidate(point: Tensor, space: _ConfigurationSpace) -> Tensor:
-    """Validate a comp-rep candidate against the complete layout bounds.
+def _validate_comp_rep_candidate(
+    point: Tensor, space: _ConfigurationSpace, *, fixed: Collection[str] = ()
+) -> Tensor:
+    """Validate a comp-rep candidate against the free-parameter layout bounds.
 
     Args:
         point: The candidate to validate.
         space: The complete computational layout.
+        fixed: Parameter names pinned to known historical values.
 
     Returns:
         One detached valid candidate row.
 
     Raises:
-        IncompatibilityError: If the candidate is invalid or outside the bounds.
+        IncompatibilityError: If the candidate is invalid or free columns lie
+            outside their bounds.
     """
     import torch
 
@@ -1411,7 +1417,16 @@ def _validate_comp_rep_candidate(point: Tensor, space: _ConfigurationSpace) -> T
     bounds = torch.as_tensor(
         space.bounds.to_numpy(copy=True), dtype=point.dtype, device=point.device
     )
-    if ((point < bounds[0]) | (point > bounds[1])).any():
+    free_indices = [
+        index
+        for parameter in space._comp_parameters
+        if parameter.name not in fixed
+        for index in space.get_comp_rep_parameter_indices(parameter.name)
+    ]
+    if (
+        (point[:, free_indices] < bounds[0, free_indices])
+        | (point[:, free_indices] > bounds[1, free_indices])
+    ).any():
         raise IncompatibilityError(
             "Configuration optimization returned a candidate outside the bounds."
         )

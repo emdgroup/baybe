@@ -1329,12 +1329,31 @@ def test_fixed_code_space_rejects_a_non_active_level():
     space = _ConfigurationSpace.from_parameters((parameter,))
     with pytest.raises(IncompatibilityError, match="active"):
         _ConfigurationCodeSpace.from_layout(space, fixed={"kind": "a"})
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=space),
+        parameters=lambda: iter([torch.tensor(0.0, dtype=torch.double)]),
+    )
+    with pytest.raises(IncompatibilityError, match="active"):
+        optimize_configuration_comp_rep(
+            model,
+            make_comp_rep_acquisition(model, lambda X: X.sum(dim=-1)),
+            sampling_seed=5,
+            num_restarts=1,
+            raw_samples=4,
+            fixed={"kind": "a"},
+        )
 
 
 @pytest.mark.parametrize(
     "fixed",
-    [{"unknown": 0}, {"x": -1}, {"x": float("nan")}, {"x": "0"}],
-    ids=["unknown", "bounds", "nan", "type"],
+    [
+        {"unknown": 0},
+        {"x": float("nan")},
+        {"x": float("inf")},
+        {"x": True},
+        {"x": "0"},
+    ],
+    ids=["unknown", "nan", "infinity", "bool", "type"],
 )
 def test_fixed_code_space_rejects_invalid_values(mixed_parameters, fixed):
     """Reject unknown names and invalid continuous values."""
@@ -1424,6 +1443,86 @@ def test_fixed_optimizer_returns_decoded_point_and_value(mixed_parameters, fixed
     assert point[0, 0].item() == 2.0
     assert point[0, 1].item() == pytest.approx(fixed.get("x", 0.75), abs=1e-4)
     assert score.item() == pytest.approx(value(point).item())
+
+
+@pytest.mark.parametrize("pinned", [-1e-7, 1.0 + 1e-7], ids=["below", "above"])
+@pytest.mark.parametrize("free", ["none", "continuous", "discrete"])
+def test_optimizer_accepts_out_of_bounds_continuous_pin(pinned, free):
+    """Keep historical continuous values even slightly outside declared bounds."""
+    from baybe.multistep.layout import _ConfigurationSpace
+    from baybe.multistep.layout.configuration import configuration_from_comp_rep
+
+    parameters = [NumericalContinuousParameter("x", (0.0, 1.0))]
+    if free == "continuous":
+        parameters.append(NumericalContinuousParameter("y", (0.0, 1.0)))
+    elif free == "discrete":
+        parameters.append(NumericalDiscreteParameter("choice", (0.0, 1.0)))
+    space = _ConfigurationSpace.from_parameters(parameters)
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=space),
+        parameters=lambda: iter([torch.tensor(0.0, dtype=torch.double)]),
+    )
+    x_index = space.comp_rep_columns.index("x")
+
+    def value(X):
+        if free == "none":
+            return X[..., x_index]
+        free_index = space.comp_rep_columns.index(
+            "y" if free == "continuous" else "choice"
+        )
+        target = 0.5 if free == "continuous" else 1.0
+        return X[..., x_index] - (X[..., free_index] - target) ** 2
+
+    point, score = optimize_configuration_comp_rep(
+        model,
+        make_comp_rep_acquisition(model, value),
+        sampling_seed=5,
+        num_restarts=2,
+        raw_samples=8,
+        fixed={"x": pinned},
+    )
+
+    assert point[0, x_index].item() == pinned
+    assert configuration_from_comp_rep(space, point).loc[0, "x"] == pinned
+    if free != "none":
+        free_index = space.comp_rep_columns.index(
+            "y" if free == "continuous" else "choice"
+        )
+        assert point[0, free_index].item() == pytest.approx(
+            0.5 if free == "continuous" else 1.0, abs=1e-4
+        )
+    assert score.item() == pytest.approx(pinned, abs=1e-8)
+
+
+def test_fixed_optimizer_still_rejects_out_of_bounds_free_coordinate(monkeypatch):
+    """A tolerated history pin must not exempt free optimizer coordinates."""
+    from baybe.multistep.layout import _ConfigurationSpace
+
+    space = _ConfigurationSpace.from_parameters(
+        (
+            NumericalContinuousParameter("x", (0.0, 1.0)),
+            NumericalContinuousParameter("y", (0.0, 1.0)),
+        )
+    )
+    model = SimpleNamespace(
+        dag=SimpleNamespace(_configuration_space=space),
+        parameters=lambda: iter([torch.tensor(0.0, dtype=torch.double)]),
+    )
+
+    def invalid_optimizer(acq_function, bounds, q, num_restarts, raw_samples, options):
+        return torch.tensor([[1.1]], dtype=torch.double), torch.tensor(0.0)
+
+    monkeypatch.setattr("botorch.optim.optimize_acqf", invalid_optimizer)
+
+    with pytest.raises(IncompatibilityError, match="outside the bounds"):
+        optimize_configuration_comp_rep(
+            model,
+            make_comp_rep_acquisition(model, lambda X: X.sum(dim=-1)),
+            sampling_seed=5,
+            num_restarts=1,
+            raw_samples=4,
+            fixed={"x": -1e-7},
+        )
 
 
 def test_fixed_optimizer_parameterless_scores_empty_row():
