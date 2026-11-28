@@ -21,6 +21,8 @@ from baybe.surrogates.base import SurrogateProtocol
 from baybe.targets.numerical import NumericalTarget
 from baybe.utils.basic import classproperty
 
+from ...model import _validate_path_models
+
 if TYPE_CHECKING:
     import pandas as pd
     from botorch.acquisition.acquisition import (
@@ -367,74 +369,6 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
             f"'{self.__class__.__name__}' is a multi-step acquisition. Use "
             "'MultiStepCampaign.recommend()' instead."
         )
-
-
-def _validate_path_models(model: MultiStepModel) -> None:
-    """Validate supported unbatched scalar ExactGP models.
-
-    The paths require Gaussian likelihoods and supported kernels.
-
-    Args:
-        model: The fitted DAG network whose node models are used for paths.
-
-    Raises:
-        IncompatibilityError: If a node output uses an unsupported GP, likelihood,
-            kernel, or batch shape.
-    """
-    import torch
-    from botorch.models.model_list_gp_regression import ModelListGP
-    from gpytorch.kernels import MaternKernel, RBFKernel, ScaleKernel
-    from gpytorch.likelihoods import _GaussianLikelihoodBase
-    from gpytorch.models import ExactGP
-
-    def is_supported_kernel(kernel: Any) -> bool:
-        """Check the finite-feature paths supported by BoTorch."""
-        if isinstance(kernel, (RBFKernel, MaternKernel)):
-            return True
-        return isinstance(kernel, ScaleKernel) and is_supported_kernel(
-            kernel.base_kernel
-        )
-
-    for node_name in model.dag.topological_order:
-        node = model.dag.node_by_name[node_name]
-        node_model = model.get_node_model(node_name)
-        components = (
-            tuple(node_model.models)
-            if isinstance(node_model, ModelListGP)
-            else (node_model,)
-        )
-        if len(components) != len(node.output_names):
-            raise IncompatibilityError(
-                f"Thompson paths for node '{node_name}' require one scalar GP per "
-                f"output; found {len(components)} models for {len(node.output_names)} "
-                "outputs."
-            )
-        for output_name, component in zip(node.output_names, components):
-            if not isinstance(component, ExactGP):
-                raise IncompatibilityError(
-                    f"Thompson paths require an unbatched scalar ExactGP for node "
-                    f"'{node_name}', output '{output_name}'; found "
-                    f"'{type(component).__name__}'."
-                )
-            if component.batch_shape != torch.Size():
-                raise IncompatibilityError(
-                    f"Thompson paths require an unbatched scalar ExactGP for node "
-                    f"'{node_name}', output '{output_name}'; found batch shape "
-                    f"{tuple(component.batch_shape)}."
-                )
-            likelihood = getattr(component, "likelihood", None)
-            if not isinstance(likelihood, _GaussianLikelihoodBase):
-                raise IncompatibilityError(
-                    f"Thompson paths require a Gaussian likelihood for node "
-                    f"'{node_name}', output '{output_name}'; found "
-                    f"'{type(likelihood).__name__}'."
-                )
-            if not is_supported_kernel(component.covar_module):
-                raise IncompatibilityError(
-                    f"Thompson paths support only RBF, Matérn, and nested Scale "
-                    f"kernels for node '{node_name}', output '{output_name}'; found "
-                    f"'{type(component.covar_module).__name__}'."
-                )
 
 
 def _derive_acquisition_seed(

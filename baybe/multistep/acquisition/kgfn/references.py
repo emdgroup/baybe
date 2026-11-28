@@ -22,6 +22,7 @@ from baybe.parameters.numerical import (
     NumericalDiscreteParameter,
 )
 
+from ...model import _make_terminal_path_value
 from .gain import _terminal_means_from_model
 
 if TYPE_CHECKING:
@@ -149,6 +150,7 @@ def _ts_maximizers(
 
     Each maximizer optimizes one fresh, coherent posterior path: a deterministic
     function of the candidate configuration, not a per-candidate marginal sample.
+    The path is drawn once per maximizer and reused for every optimizer query.
     """
     import torch
 
@@ -159,11 +161,12 @@ def _ts_maximizers(
     for index in range(profile.num_ts):
         part = f"ts:{index}"
         seed = _derive_seed(profile.sampling_seed, part)
+        draw = _make_terminal_path_value(model, seed=seed)
 
-        def value(candidates: Tensor, *, seed: int = seed) -> Tensor:
-            return model.draw_terminal_path(
-                candidates.unsqueeze(-2), sampling_seed=seed
-            ).squeeze(-1)
+        def value(
+            candidates: Tensor, *, draw: Callable[[Tensor], Tensor] = draw
+        ) -> Tensor:
+            return draw(candidates.unsqueeze(-2)).squeeze(-1)
 
         _, point = _maximize_value(
             model,

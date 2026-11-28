@@ -411,6 +411,75 @@ def _sample_node_posterior(model: Model, inputs: Tensor, sampling_seed: int) -> 
     return samples
 
 
+def _validate_path_models(model: MultiStepModel) -> None:
+    """Validate the node models that pathwise sampling can represent.
+
+    The paths require one unbatched scalar ExactGP per node output, a Gaussian
+    likelihood, and an RBF, Matérn, or nested Scale kernel.
+
+    Args:
+        model: The fitted DAG network whose node models are used for paths.
+
+    Raises:
+        IncompatibilityError: If a node output uses an unsupported GP, likelihood,
+            kernel, or batch shape.
+    """
+    import torch
+    from botorch.models.model_list_gp_regression import ModelListGP
+    from gpytorch.kernels import MaternKernel, RBFKernel, ScaleKernel
+    from gpytorch.likelihoods import _GaussianLikelihoodBase
+    from gpytorch.models import ExactGP
+
+    def is_supported_kernel(kernel: Any) -> bool:
+        """Check the finite-feature paths supported by BoTorch."""
+        if isinstance(kernel, (RBFKernel, MaternKernel)):
+            return True
+        return isinstance(kernel, ScaleKernel) and is_supported_kernel(
+            kernel.base_kernel
+        )
+
+    for node_name in model.dag.topological_order:
+        node = model.dag.node_by_name[node_name]
+        node_model = model.get_node_model(node_name)
+        components = (
+            tuple(node_model.models)
+            if isinstance(node_model, ModelListGP)
+            else (node_model,)
+        )
+        if len(components) != len(node.output_names):
+            raise IncompatibilityError(
+                f"Posterior paths for node '{node_name}' require one scalar GP per "
+                f"output; found {len(components)} models for {len(node.output_names)} "
+                "outputs."
+            )
+        for output_name, component in zip(node.output_names, components):
+            if not isinstance(component, ExactGP):
+                raise IncompatibilityError(
+                    f"Posterior paths require an unbatched scalar ExactGP for node "
+                    f"'{node_name}', output '{output_name}'; found "
+                    f"'{type(component).__name__}'."
+                )
+            if component.batch_shape != torch.Size():
+                raise IncompatibilityError(
+                    f"Posterior paths require an unbatched scalar ExactGP for node "
+                    f"'{node_name}', output '{output_name}'; found batch shape "
+                    f"{tuple(component.batch_shape)}."
+                )
+            likelihood = getattr(component, "likelihood", None)
+            if not isinstance(likelihood, _GaussianLikelihoodBase):
+                raise IncompatibilityError(
+                    f"Posterior paths require a Gaussian likelihood for node "
+                    f"'{node_name}', output '{output_name}'; found "
+                    f"'{type(likelihood).__name__}'."
+                )
+            if not is_supported_kernel(component.covar_module):
+                raise IncompatibilityError(
+                    f"Posterior paths support only RBF, Matérn, and nested Scale "
+                    f"kernels for node '{node_name}', output '{output_name}'; found "
+                    f"'{type(component.covar_module).__name__}'."
+                )
+
+
 def _draw_node_path(
     component: Model,
     *,
@@ -433,7 +502,8 @@ def _draw_node_path(
     from botorch.sampling.pathwise.prior_samplers import draw_kernel_feature_paths
 
     sampler = draw_kernel_feature_paths if prior_sampler is None else prior_sampler
-    device = next(component.parameters()).device
+    reference = next(component.parameters(), None)
+    device = torch.device("cpu") if reference is None else reference.device
     devices = (
         [device.index if device.index is not None else torch.cuda.current_device()]
         if device.type == "cuda"
@@ -500,11 +570,11 @@ def _make_path_snapshot(
         A model snapshot that propagates the drawn paths deterministically.
 
     Raises:
-        IncompatibilityError: If a node model's output count does not match its
-            declared outputs.
+        IncompatibilityError: If a node model cannot draw a supported posterior path.
     """
     from botorch.models.model_list_gp_regression import ModelListGP
 
+    _validate_path_models(model)
     snapshot = _snapshot_model(model)
     for node_name in model.dag.topological_order:
         node_model = model.get_node_model(node_name)
@@ -514,11 +584,6 @@ def _make_path_snapshot(
             else (node_model,)
         )
         output_names = model.dag.node_by_name[node_name].output_names
-        if len(components) != len(output_names):
-            raise IncompatibilityError(
-                f"The node model of '{node_name}' exposes {len(components)} "
-                f"outputs, but the node declares {output_names}."
-            )
         paths = tuple(
             _draw_node_path(
                 component,
@@ -531,6 +596,48 @@ def _make_path_snapshot(
             paths, output_names, node_name
         )
     return snapshot
+
+
+def _make_terminal_path_value(
+    model: MultiStepModel,
+    *,
+    seed: int,
+) -> Callable[[Tensor], Tensor]:
+    """Fix one network path and return its terminal utility function.
+
+    The path is drawn once, so repeated evaluations evaluate the same
+    deterministic function of the candidate configuration instead of redrawing
+    the node paths.
+
+    Args:
+        model: The fitted network model.
+        seed: The seed owning this path's random features.
+
+    Returns:
+        A function mapping candidates with shape ``(*batch..., q, d)`` to terminal
+        utilities with shape ``(*batch..., q)``.
+
+    Raises:
+        ValueError: If ``seed`` is invalid.
+        ModelNotTrainedError: If the DAG is not fully fitted.
+        IncompatibilityError: If a node model cannot draw a supported posterior path.
+    """
+    from ..acquisition.kgfn.gain import compute_terminal_means_from_network_samples
+
+    _validate_sampling_seed(seed)
+    snapshot = _make_path_snapshot(
+        model,
+        seed_for=lambda node_name, output_index: _derive_seed(
+            seed, node_name, f"path:{output_index}"
+        ),
+    )
+
+    def value(X: Tensor) -> Tensor:
+        samples = snapshot.draw_network_samples(X, 1, sampling_seed=0)
+        values = compute_terminal_means_from_network_samples(model.dag, samples)
+        return values.reshape(*X.shape[:-2], X.shape[-2])
+
+    return value
 
 
 def _validate_sampling_seed(sampling_seed: int) -> None:

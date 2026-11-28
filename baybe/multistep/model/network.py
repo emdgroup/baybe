@@ -69,8 +69,7 @@ from .paths import (
     _derive_seed,
     _draw_network_paths,
     _make_network_posterior,
-    _make_path_snapshot,
-    _validate_sampling_seed,
+    _make_terminal_path_value,
 )
 
 if TYPE_CHECKING:
@@ -1406,22 +1405,12 @@ class _MultiStepModelBase(_ModelBase):
         Raises:
             ValueError: If ``sampling_seed`` is invalid.
             ModelNotTrainedError: If the DAG is not fully fitted.
-            IncompatibilityError: If the input width is incompatible.
+            IncompatibilityError: If the input width is incompatible or a node
+                model cannot draw a supported posterior path.
         """
-        from ..acquisition.kgfn.gain import compute_terminal_means_from_network_samples
-
         self._validate_posterior_arguments(X, None, False, {})
         seed = self.sampling_seed if sampling_seed is None else sampling_seed
-        _validate_sampling_seed(seed)
-        snapshot = _make_path_snapshot(
-            self,
-            seed_for=lambda node_name, output_index: _derive_seed(
-                seed, node_name, f"path:{output_index}"
-            ),
-        )
-        samples = snapshot.draw_network_samples(X, 1, sampling_seed=0)
-        values = compute_terminal_means_from_network_samples(self.dag, samples)
-        return values.reshape(*X.shape[:-2], X.shape[-2])
+        return _make_terminal_path_value(self, seed=seed)(X)
 
     def draw_network_outcomes(
         self,

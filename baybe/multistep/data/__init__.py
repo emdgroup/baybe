@@ -26,6 +26,7 @@ from .data import _validate_node_inputs as _validate_node_inputs
 from .data import contains_action as contains_action
 from .data import executable_nodes as executable_nodes
 from .data import experiment_actions as experiment_actions
+from .data import experiment_is_closed as experiment_is_closed
 from .data import failed_nodes as failed_nodes
 from .data import make_executable_plans as make_executable_plans
 from .data import pending_actions as pending_actions
@@ -60,6 +61,7 @@ __all__ = [
     "evaluate_configuration",
     "executable_nodes",
     "experiment_actions",
+    "experiment_is_closed",
     "failed_nodes",
     "make_executable_plans",
     "pending_actions",

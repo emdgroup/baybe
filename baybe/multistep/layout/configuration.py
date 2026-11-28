@@ -566,9 +566,7 @@ class _ConfigurationSpace:
         ]
         comp_rep = pd.concat(frames, axis=1) if frames else pd.DataFrame()
         columns = [
-            column
-            for parameter in self._discrete_parameters
-            for column in parameter.comp_rep_columns
+            column for parameter in parameters for column in parameter.comp_rep_columns
         ]
         return comp_rep[columns]
 
@@ -1005,9 +1003,7 @@ def optimize_configuration_comp_rep(
     has_discrete = bool(configuration_space.discrete_dims)
     reference = next(model.parameters())
     if not configuration_space.comp_rep_columns:
-        return torch.empty(
-            (1, 0), dtype=reference.dtype, device=reference.device
-        )
+        return torch.empty((1, 0), dtype=reference.dtype, device=reference.device)
     _validate_optimizer_api(has_discrete_parameters=has_discrete)
 
     bounds = torch.as_tensor(
@@ -1143,6 +1139,7 @@ def optimize_configuration(
     }
     configuration_space.validate(configuration)
     return pd.DataFrame([configuration], columns=configuration_space.parameter_names)
+
 
 __all__ = [
     "make_comp_rep_acquisition",

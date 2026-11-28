@@ -37,6 +37,8 @@ from .fitting import validate_network_measurements as validate_network_measureme
 from .network import _MultiStepModelBase
 from .paths import _derive_seed as _derive_seed
 from .paths import _make_path_snapshot as _make_path_snapshot
+from .paths import _make_terminal_path_value as _make_terminal_path_value
+from .paths import _validate_path_models as _validate_path_models
 
 if TYPE_CHECKING:
     MultiStepModel = _MultiStepModelBase
