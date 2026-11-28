@@ -21,6 +21,7 @@ from baybe.surrogates.base import SurrogateProtocol
 from baybe.targets.numerical import NumericalTarget
 from baybe.utils.basic import classproperty
 
+from ...layout.configuration import maximize_configuration_value
 from ...model import _validate_path_models
 
 if TYPE_CHECKING:
@@ -37,7 +38,6 @@ if TYPE_CHECKING:
 
 _Reference = Literal["max_mean", "mean", "thompson_max"]
 _INTEGER_VALIDATOR = and_(instance_of(int), not_(instance_of(bool)))
-_MAX_DISCRETE_CONFIGURATIONS = 4096
 
 
 def _draw_model_reference_seed() -> int:
@@ -131,9 +131,9 @@ def _compute_sample_expected_improvement(samples: Tensor, reference: float) -> T
 class ModelReferenceExpectedImprovement(AcquisitionFunction):
     """Score a next-node action by sample EI against a global DAG-utility reference.
 
-    Continuous reference maxima use the configured multistart optimizer and are
-    best-found values, not certificates of global optimality. Thompson references
-    use finite random Fourier-feature Matheron paths and are approximate.
+    Reference maxima use the configured multistart optimizer and are best-found
+    values, not certificates of global optimality. Thompson references use finite
+    random Fourier-feature Matheron paths and are approximate.
     """
 
     abbreviation: ClassVar[str] = "MREI"
@@ -187,7 +187,7 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
         return True
 
     def validate_context(self, dag: MultiStepDAG, data: Any, batch_size: int) -> None:
-        """Validate DAG/objective and discrete-size prerequisites before fitting.
+        """Validate objective, parameter type, and batch size before fitting.
 
         Args:
             dag: The multi-step DAG.
@@ -195,13 +195,9 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
             batch_size: Requested recommendation count.
 
         Raises:
-            IncompatibilityError: If the DAG is product-free or the objective,
-                parameter space, or batch size is unsupported.
+            IncompatibilityError: If the objective, parameter space, or batch size
+                is unsupported.
         """
-        if dag.product_free:
-            raise IncompatibilityError(
-                "Model-reference EI does not support product-free DAGs."
-            )
         if batch_size != 1:
             raise IncompatibilityError(
                 f"{self.__class__.__name__} supports only batch_size=1."
@@ -224,20 +220,6 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
             raise IncompatibilityError(
                 "Model-reference EI supports only discrete and numerical continuous "
                 f"parameters; unsupported parameters: {unsupported}."
-            )
-        n_discrete = math.prod(
-            len(parameter.values)
-            for parameter in dag.parameter_by_name.values()
-            if isinstance(parameter, DiscreteParameter)
-        )
-        if n_discrete > _MAX_DISCRETE_CONFIGURATIONS:
-            raise IncompatibilityError(
-                f"The global discrete space has {n_discrete} combinations, exceeding "
-                f"the model-reference EI limit of {_MAX_DISCRETE_CONFIGURATIONS}."
-            )
-        if any(node.searchspace.is_constrained for node in dag.nodes):
-            raise IncompatibilityError(
-                "Model-reference EI does not support constrained node search spaces."
             )
 
     def validate_model(self, model: MultiStepModel) -> None:
@@ -425,108 +407,22 @@ def _uniform_global_configurations(
     """Sample global configurations uniformly without changing Torch's RNG state.
 
     Discrete choices and continuous coordinates follow their declared distributions.
+
+    Args:
+        dag: The DAG defining the configuration layout.
+        n_points: The number of configurations to sample.
+        reference: A tensor defining the output dtype and device.
+        seed: The local sampling seed.
+
+    Returns:
+        Sampled computational representations of shape ``(n_points, 1, d)``.
     """
-    import pandas as pd
     import torch
 
-    searchspace = dag.full_searchspace
-    generator = torch.Generator(device="cpu")
-    generator.manual_seed(seed)
-    discrete = searchspace.discrete
-    if discrete.is_empty:
-        configurations = pd.DataFrame(index=range(n_points))
-    else:
-        choices = discrete.exp_rep
-        indices = torch.randint(len(choices), (n_points,), generator=generator).tolist()
-        configurations = choices.iloc[indices].reset_index(drop=True).copy()
-
-    for parameter in searchspace.continuous.parameters:
-        lower = float(parameter.bounds.lower)
-        upper = float(parameter.bounds.upper)
-        uniform = torch.rand(n_points, generator=generator, dtype=torch.double)
-        configurations[parameter.name] = lower + (upper - lower) * uniform.numpy()
-
-    comp_rep = searchspace.transform(configurations)
+    layout = dag._configuration_space
+    configurations = layout.sample(sampling_seed=seed, n_rows=n_points)
+    comp_rep = layout.transform(configurations)
     return torch.as_tensor(comp_rep.to_numpy(copy=True)).to(reference).unsqueeze(-2)
-
-
-def _make_reference_acquisition(
-    model: MultiStepModel,
-    score: Any,
-) -> BoAcquisitionFunction:
-    """Wrap a differentiable scalar reference score for BoTorch optimizers."""
-    from botorch.acquisition.acquisition import (
-        AcquisitionFunction as BoAcquisitionFunction,
-    )
-    from botorch.utils.transforms import t_batch_mode_transform
-
-    @define(eq=False, repr=False, slots=False, init=False)
-    class _ReferenceAcquisition(BoAcquisitionFunction):
-        """Evaluate one model-based scalar score per q=1 candidate."""
-
-        @override
-        @t_batch_mode_transform(expected_q=1)
-        def forward(self, X: Tensor) -> Tensor:
-            return score(X)
-
-    return _ReferenceAcquisition(model=model)
-
-
-def _maximize_global_reference(
-    model: MultiStepModel,
-    score: Any,
-) -> float:
-    """Maximize a fixed global reference score with stock BoTorch optimizers."""
-    import torch
-    from botorch.optim import optimize_acqf_discrete, optimize_acqf_mixed
-
-    from ..base import _N_RAW_SAMPLES, _N_RESTARTS, _OPTIMIZER_SEED
-
-    searchspace = model.dag.full_searchspace
-    reference = next(model.parameters())
-    acquisition = _make_reference_acquisition(model, score)
-    if searchspace.continuous.is_empty:
-        if searchspace.discrete.is_empty:
-            choices = reference.new_zeros((1, len(searchspace.comp_rep_columns)))
-        else:
-            discrete_frame = searchspace.discrete.exp_rep
-            choices_frame = searchspace.discrete.transform(discrete_frame)
-            choices = torch.as_tensor(choices_frame.to_numpy(copy=True)).to(reference)
-        candidate, score_value = optimize_acqf_discrete(
-            acq_function=acquisition, q=1, choices=choices
-        )
-    else:
-        bounds = torch.as_tensor(searchspace.comp_rep_bounds.to_numpy(copy=True)).to(
-            reference
-        )
-        column_index = {
-            name: index for index, name in enumerate(searchspace.comp_rep_columns)
-        }
-        if searchspace.discrete.is_empty:
-            fixed_features_list = [{}]
-        else:
-            discrete_frame = searchspace.discrete.exp_rep
-            discrete_comp = searchspace.discrete.transform(discrete_frame)
-            fixed_features_list = [
-                {column_index[column]: float(value) for column, value in row.items()}
-                for row in discrete_comp.to_dict(orient="records")
-            ]
-        with torch.random.fork_rng():
-            torch.manual_seed(_OPTIMIZER_SEED)
-            _candidate, score_value = optimize_acqf_mixed(
-                acq_function=acquisition,
-                bounds=bounds,
-                q=1,
-                fixed_features_list=fixed_features_list,
-                num_restarts=_N_RESTARTS,
-                raw_samples=_N_RAW_SAMPLES,
-                options={"seed": _OPTIMIZER_SEED},
-            )
-    if not torch.isfinite(score_value).all():
-        raise IncompatibilityError(
-            "Global reference optimization returned a nonfinite value."
-        )
-    return float(score_value.max().detach().cpu())
 
 
 def _compute_model_reference(
@@ -535,8 +431,22 @@ def _compute_model_reference(
     *,
     call_seed: int,
 ) -> float:
-    """Compute one global reference from the real model before pending fantasies."""
+    """Compute one global reference from the real model before pending fantasies.
+
+    Args:
+        acquisition: The model-reference acquisition and its sampling settings.
+        model: The fitted real DAG model.
+        call_seed: The local seed for this recommendation.
+
+    Returns:
+        The finite scalar model reference in utility units.
+
+    Raises:
+        IncompatibilityError: If the reference or its optimization is invalid.
+    """
     import torch
+
+    from ..base import _N_RAW_SAMPLES, _N_RESTARTS, _OPTIMIZER_SEED
 
     if acquisition.reference == "mean":
         reference = next(model.parameters())
@@ -565,7 +475,7 @@ def _compute_model_reference(
             return (
                 _draw_final_utility_samples(
                     model,
-                    inputs,
+                    inputs.unsqueeze(-2),
                     n_samples=acquisition.n_network_samples,
                     sampling_seed=seed,
                 )
@@ -573,18 +483,28 @@ def _compute_model_reference(
                 .squeeze(-1)
             )
 
-        value = _maximize_global_reference(model, mean_score)
-        return value
+        value, _ = maximize_configuration_value(
+            model,
+            value=mean_score,
+            num_restarts=_N_RESTARTS,
+            raw_samples=_N_RAW_SAMPLES,
+            seed=_OPTIMIZER_SEED,
+            part="model-reference",
+        )
     else:
         draw_path = _make_network_thompson_draw(
             acquisition,
             model,
             call_seed=call_seed,
         )
-        value = _maximize_global_reference(
-            model, lambda inputs: draw_path(inputs).squeeze(-1)
+        value, _ = maximize_configuration_value(
+            model,
+            value=lambda inputs: draw_path(inputs.unsqueeze(-2)).squeeze(-1),
+            num_restarts=_N_RESTARTS,
+            raw_samples=_N_RAW_SAMPLES,
+            seed=_OPTIMIZER_SEED,
+            part="model-reference",
         )
-        return value
 
     if not torch.isfinite(value):
         raise IncompatibilityError("The global model reference is not finite.")

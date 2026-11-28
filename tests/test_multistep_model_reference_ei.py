@@ -76,6 +76,48 @@ def test_ordinary_botorch_conversion_is_rejected():
         MREI().to_botorch(None, None, None, None)
 
 
+def test_mean_reference_samples_the_layout_without_a_product(monkeypatch):
+    import torch
+
+    from baybe.multistep import MultiStepDAG, MultiStepNode
+    from baybe.multistep.acquisition.mrei.acquisition import (
+        _uniform_global_configurations,
+    )
+    from baybe.parameters.numerical import (
+        NumericalContinuousParameter,
+        NumericalDiscreteParameter,
+    )
+    from baybe.targets.numerical import NumericalTarget
+
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(
+            NumericalDiscreteParameter("x", (0.0, 1.0)),
+            NumericalContinuousParameter("y", (0.0, 1.0)),
+        ),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,), objective=NumericalTarget("utility").to_objective()
+    )
+    monkeypatch.setattr(
+        MultiStepDAG,
+        "full_searchspace",
+        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+    )
+    reference = torch.zeros(1, dtype=torch.double)
+    rng_state = torch.random.get_rng_state()
+
+    points = _uniform_global_configurations(dag, 8, reference, seed=3)
+    repeated = _uniform_global_configurations(dag, 8, reference, seed=3)
+
+    assert points.shape == (8, 1, len(dag._configuration_space.comp_rep_columns))
+    assert points.dtype == reference.dtype and points.device == reference.device
+    assert torch.isfinite(points).all()
+    torch.testing.assert_close(points, repeated, rtol=0, atol=0)
+    assert torch.equal(rng_state, torch.random.get_rng_state())
+
+
 def test_sample_ei_averages_positive_part_per_sample():
     import torch
 

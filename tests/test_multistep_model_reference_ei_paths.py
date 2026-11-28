@@ -58,6 +58,34 @@ def fixture_single_node_dag():
     )
 
 
+@pytest.mark.parametrize("reference", ["mean", "max_mean", "thompson_max"])
+def test_model_references_do_not_construct_the_product(
+    monkeypatch, single_node_model, reference
+):
+    import math
+
+    from baybe.multistep.acquisition.mrei.acquisition import _compute_model_reference
+
+    monkeypatch.setattr(
+        MultiStepDAG,
+        "full_searchspace",
+        property(lambda self: (_ for _ in ()).throw(AssertionError("product"))),
+    )
+    acquisition = MREI(
+        reference=reference,
+        n_network_samples=4,
+        n_reference_points=8,
+        n_path_features=32,
+    )
+
+    value = _compute_model_reference(acquisition, single_node_model, call_seed=3)
+
+    assert math.isfinite(value)
+    assert value == pytest.approx(
+        _compute_model_reference(acquisition, single_node_model, call_seed=3)
+    )
+
+
 @pytest.fixture(name="make_single_node_campaign")
 def fixture_make_single_node_campaign(single_node_dag):
     """Create a switched, one-node campaign with a selectable MREI policy."""
@@ -251,7 +279,7 @@ def test_path_support_rejects_unsupported_likelihood_batch_and_kernel(
         MREI(reference="thompson_max").validate_model(_make_path_model(node_model))
 
 
-def test_discrete_support_limit_is_checked_before_full_searchspace_access():
+def test_context_accepts_large_discrete_spaces_without_full_searchspace():
     parameter = NumericalDiscreteParameter(
         "x", tuple(float(value) for value in range(4097))
     )
@@ -266,13 +294,12 @@ def test_discrete_support_limit_is_checked_before_full_searchspace_access():
 
         @property
         def full_searchspace(self):
-            pytest.fail("support limit must be checked before searchspace access")
+            pytest.fail("context validation must not access the product")
 
-    with pytest.raises(IncompatibilityError, match="4097 combinations"):
-        MREI().validate_context(DagWithoutFullSearchspace(), object(), 1)
+    MREI().validate_context(DagWithoutFullSearchspace(), object(), 1)
 
 
-def test_product_free_dag_rejects_mrei_before_product_materialization(monkeypatch):
+def test_product_free_dag_accepts_mrei_without_product_materialization(monkeypatch):
     from baybe.searchspace.core import SearchSpace
 
     dag = MultiStepDAG(
@@ -292,8 +319,7 @@ def test_product_free_dag_rejects_mrei_before_product_materialization(monkeypatc
 
     monkeypatch.setattr(SearchSpace, "from_product", forbid_product)
 
-    with pytest.raises(IncompatibilityError, match="product-free"):
-        MREI().validate_context(dag, object(), 1)
+    MREI().validate_context(dag, object(), 1)
 
 
 @pytest.mark.parametrize(
@@ -444,7 +470,7 @@ def test_stock_recommendation_rejects_product_free_dag_before_materialization(
         )
 
 
-def test_context_rejects_batches_and_constrained_node_spaces():
+def test_context_rejects_batches_without_inspecting_node_spaces():
     objective = NumericalTarget("utility").to_objective()
     dag = SimpleNamespace(
         product_free=False,
@@ -455,8 +481,7 @@ def test_context_rejects_batches_and_constrained_node_spaces():
 
     with pytest.raises(IncompatibilityError, match="batch_size=1"):
         MREI().validate_context(dag, object(), 2)
-    with pytest.raises(IncompatibilityError, match="constrained node search spaces"):
-        MREI().validate_context(dag, object(), 1)
+    MREI().validate_context(dag, object(), 1)
 
 
 def test_direct_policy_rejects_unsupported_path_model_before_references(monkeypatch):
@@ -908,12 +933,8 @@ def test_actual_discrete_optimizer_maximizes_ts_value_seven_not_mean_three(
 ):
     import torch
     from botorch.models import SingleTaskGP
-    from botorch.optim import optimize_acqf_discrete
 
-    from baybe.multistep.acquisition.mrei.acquisition import (
-        _compute_model_reference,
-        _make_reference_acquisition,
-    )
+    from baybe.multistep.acquisition.mrei.acquisition import _compute_model_reference
 
     parameter = NumericalDiscreteParameter("x", (0.0, 0.5, 1.0))
     node = MultiStepNode(name="root", output="utility", inputs=(parameter,))
@@ -948,29 +969,10 @@ def test_actual_discrete_optimizer_maximizes_ts_value_seven_not_mean_three(
     )
     acquisition = MREI(reference="thompson_max", n_network_samples=2)
     reference = _compute_model_reference(acquisition, model, call_seed=5)
-    choices_frame = dag.full_searchspace.discrete.exp_rep
-    choices = torch.as_tensor(
-        dag.full_searchspace.discrete.transform(choices_frame).to_numpy().copy(),
-        dtype=torch.double,
-    )
-    reference_acquisition = _make_reference_acquisition(
-        model,
-        lambda inputs: fixed_thompson_path(acquisition, model, call_seed=5)(
-            inputs
-        ).squeeze(-1),
-    )
-    candidate, _ = optimize_acqf_discrete(
-        acq_function=reference_acquisition, q=1, choices=choices
-    )
-    repeated_candidate, _ = optimize_acqf_discrete(
-        acq_function=reference_acquisition, q=1, choices=choices
-    )
-
     assert reference == pytest.approx(7.0)
-    torch.testing.assert_close(
-        candidate, torch.tensor([[0.5]], dtype=torch.double), atol=1e-7, rtol=0
+    assert _compute_model_reference(acquisition, model, call_seed=5) == pytest.approx(
+        7.0
     )
-    torch.testing.assert_close(repeated_candidate, candidate, atol=1e-7, rtol=0)
 
 
 def test_real_mean_and_ei_network_draws_use_separate_fresh_streams(
@@ -1035,21 +1037,33 @@ def test_reference_branch_uses_global_final_utility_reference(
 ):
     import torch
 
+    from baybe.multistep.acquisition.mrei.acquisition import _derive_acquisition_seed
+
     model = single_node_model
-
-    def fake_draws(inputs, n_paths, *, sampling_seed=None):
-        """Return controlled utility-reference and independent EI draws."""
-        if inputs.shape[-3] == 3:
-            utilities = inputs.new_tensor([1.0, 4.0, 2.0]).reshape(1, 3, 1, 1)
-            return utilities.expand(n_paths, -1, -1, -1)
-        return inputs.new_tensor([9.0, 12.0]).reshape(2, 1, 1, 1)
-
-    monkeypatch.setattr(model, "draw_network_samples", fake_draws)
     acquisition = MREI(
         reference=reference,
         n_network_samples=2,
         n_reference_points=3,
     )
+    purpose = (
+        "mean-reference-network-samples"
+        if reference == "mean"
+        else "max-mean-reference-network-samples"
+    )
+    reference_seed = _derive_acquisition_seed(acquisition, 0, purpose)
+
+    def fake_draws(inputs, n_paths, *, sampling_seed=None):
+        """Return controlled utility-reference and independent EI draws."""
+        if sampling_seed == reference_seed:
+            if reference == "mean":
+                utilities = inputs.new_tensor([1.0, 4.0, 2.0]).reshape(3, 1, 1)
+            else:
+                x = inputs[..., :1]
+                utilities = 1.0 + 11.0 * x - 10.0 * x.square()
+            return utilities.unsqueeze(0).expand(n_paths, *utilities.shape)
+        return inputs.new_tensor([9.0, 12.0]).reshape(2, 1, 1, 1)
+
+    monkeypatch.setattr(model, "draw_network_samples", fake_draws)
     (branch,) = acquisition.make_botorch_branches(model, (), call_seed=0)
 
     value = branch(torch.tensor([[[0.0]]], dtype=torch.double))
@@ -1171,13 +1185,15 @@ def test_thompson_reference_maximizes_the_sampled_path_value(monkeypatch):
         assert call_seed == 5
         return lambda inputs: inputs[..., 0]
 
-    def maximize(_model, score):
-        candidates = torch.tensor([[[5.0]], [[7.0]], [[6.0]]], dtype=torch.double)
-        assert score(candidates).tolist() == pytest.approx([5.0, 7.0, 6.0])
-        return 7.0
+    def maximize(_model, *, value, num_restarts, raw_samples, seed, part):
+        candidates = torch.tensor([[5.0], [7.0], [6.0]], dtype=torch.double)
+        assert value(candidates).tolist() == pytest.approx([5.0, 7.0, 6.0])
+        assert num_restarts > 0 and raw_samples > 0 and seed >= 0
+        assert part == "model-reference"
+        return torch.tensor(7.0), candidates[1].reshape(1, 1, 1)
 
     monkeypatch.setattr(model_reference_ei, "_make_network_thompson_draw", fake_path)
-    monkeypatch.setattr(model_reference_ei, "_maximize_global_reference", maximize)
+    monkeypatch.setattr(model_reference_ei, "maximize_configuration_value", maximize)
 
     value = model_reference_ei._compute_model_reference(
         MREI(reference="thompson_max"), object(), call_seed=5
