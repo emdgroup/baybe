@@ -23,7 +23,7 @@ def _model_reference_ei_strategy() -> st.SearchStrategy[
     """Generate valid MREI configurations for serialization roundtrips."""
     return st.builds(
         ModelReferenceExpectedImprovement,
-        reference=st.sampled_from(("max_mean", "mean", "thompson_max")),
+        reference=st.sampled_from(("max_mean", "mean", "thompson_max", "observed_max")),
         n_network_samples=st.integers(min_value=1, max_value=32),
         n_reference_points=st.integers(min_value=1, max_value=32),
         n_path_features=st.integers(min_value=1, max_value=32),
@@ -31,8 +31,10 @@ def _model_reference_ei_strategy() -> st.SearchStrategy[
     )
 
 
-@pytest.mark.parametrize("reference", ["max_mean", "mean", "thompson_max"])
-def test_reference_accepts_only_three_modes(reference):
+@pytest.mark.parametrize(
+    "reference", ["max_mean", "mean", "thompson_max", "observed_max"]
+)
+def test_reference_accepts_supported_modes(reference):
     assert ModelReferenceExpectedImprovement(reference=reference).reference == reference
 
 
@@ -117,6 +119,126 @@ def test_mean_reference_samples_the_layout_without_a_product(monkeypatch):
     assert torch.isfinite(points).all()
     torch.testing.assert_close(points, repeated, rtol=0, atol=0)
     assert torch.equal(rng_state, torch.random.get_rng_state())
+
+
+def _single_node_dag():
+    from baybe.multistep import MultiStepDAG, MultiStepNode
+    from baybe.parameters.numerical import NumericalDiscreteParameter
+    from baybe.targets.numerical import NumericalTarget
+
+    node = MultiStepNode(
+        name="root",
+        output="utility",
+        inputs=(NumericalDiscreteParameter("x", (0.0, 1.0)),),
+    )
+    return MultiStepDAG(
+        nodes=(node,), objective=NumericalTarget("utility").to_objective()
+    )
+
+
+def test_reference_accepts_observed_max():
+    assert MREI(reference="observed_max").reference == "observed_max"
+
+
+def test_observed_max_takes_the_best_real_utility():
+    import pandas as pd
+    import torch
+
+    from baybe.multistep.acquisition.mrei.acquisition import _observed_max_reference
+
+    dag = _single_node_dag()
+    data = SimpleNamespace(
+        complete_measurement_frame=lambda dag, *, execution_mode: pd.DataFrame(
+            {"x": [0.0, 1.0, 0.0], "utility": [0.25, 1.5, -2.0]}
+        )
+    )
+    reference = torch.zeros(1, dtype=torch.double)
+
+    assert _observed_max_reference(dag, data, reference) == 1.5
+
+
+def test_observed_max_uses_the_transformed_utility_for_minimising_targets():
+    import pandas as pd
+    import torch
+
+    from baybe.multistep import MultiStepDAG, MultiStepNode
+    from baybe.multistep.acquisition.mrei.acquisition import _observed_max_reference
+    from baybe.objectives.single import SingleTargetObjective
+    from baybe.parameters.numerical import NumericalDiscreteParameter
+    from baybe.targets.numerical import NumericalTarget
+
+    node = MultiStepNode(
+        name="root",
+        output="loss",
+        inputs=(NumericalDiscreteParameter("x", (0.0, 1.0)),),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=SingleTargetObjective(
+            target=NumericalTarget(name="loss", minimize=True)
+        ),
+    )
+    data = SimpleNamespace(
+        complete_measurement_frame=lambda dag, *, execution_mode: pd.DataFrame(
+            {"x": [0.0, 1.0], "loss": [0.25, 1.5]}
+        )
+    )
+    reference = torch.zeros(1, dtype=torch.double)
+
+    # Minimising: raw 0.25 is the better utility, so f* must be its utility value,
+    # not the raw maximum 1.5.
+    value = _observed_max_reference(dag, data, reference)
+
+    assert value != 1.5
+    assert value == pytest.approx(-0.25)
+
+
+def test_observed_max_raises_without_complete_measurements():
+    import pandas as pd
+    import torch
+
+    from baybe.multistep.acquisition.mrei.acquisition import _observed_max_reference
+
+    dag = _single_node_dag()
+    data = SimpleNamespace(
+        complete_measurement_frame=lambda dag, *, execution_mode: pd.DataFrame(
+            {"x": [], "utility": []}
+        )
+    )
+
+    with pytest.raises(IncompatibilityError, match="complete"):
+        _observed_max_reference(dag, data, torch.zeros(1, dtype=torch.double))
+
+
+def test_observed_max_does_not_draw_network_samples(monkeypatch):
+    import pandas as pd
+    import torch
+
+    from baybe.multistep.acquisition.mrei import acquisition as module
+
+    dag = _single_node_dag()
+    data = SimpleNamespace(
+        complete_measurement_frame=lambda dag, *, execution_mode: pd.DataFrame(
+            {"x": [0.5], "utility": [3.0]}
+        )
+    )
+    monkeypatch.setattr(
+        module,
+        "_draw_final_utility_samples",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("network draw")),
+    )
+    reference = torch.zeros(1, dtype=torch.double)
+
+    assert module._observed_max_reference(dag, data, reference) == 3.0
+
+
+def test_observed_max_requires_data_when_building_branches():
+    dag = _single_node_dag()
+
+    with pytest.raises(IncompatibilityError, match="observed_max"):
+        MREI(reference="observed_max").make_botorch_branches(
+            SimpleNamespace(dag=dag), (), call_seed=1
+        )
 
 
 def test_sample_ei_averages_positive_part_per_sample():

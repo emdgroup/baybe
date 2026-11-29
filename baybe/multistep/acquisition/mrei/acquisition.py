@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from ...model import MultiStepModel
 
 
-_Reference = Literal["max_mean", "mean", "thompson_max"]
+_Reference = Literal["max_mean", "mean", "thompson_max", "observed_max"]
 _INTEGER_VALIDATOR = and_(instance_of(int), not_(instance_of(bool)))
 
 
@@ -45,6 +45,14 @@ def _draw_model_reference_seed() -> int:
     import torch
 
     return int(torch.randint(0, 2**32, (), dtype=torch.int64).item())
+
+
+def _move_objective_to(objective: Any, reference: Tensor) -> None:
+    """Move one possibly nested objective to a reference tensor's device and dtype."""
+    if callable(getattr(objective, "to", None)):
+        objective.to(device=reference.device, dtype=reference.dtype)
+    for child in getattr(objective, "objectives", ()):
+        _move_objective_to(child, reference)
 
 
 def _transform_final_samples(dag: MultiStepDAG, samples: Tensor) -> Tensor:
@@ -81,15 +89,8 @@ def _transform_final_samples(dag: MultiStepDAG, samples: Tensor) -> Tensor:
         ),
     )
     transformation = dag.objective._full_transformation
+    _move_objective_to(transformation, samples)
 
-    def move_objective(objective: Any) -> None:
-        """Move wrapped BoTorch objectives, including unregistered children."""
-        if callable(getattr(objective, "to", None)):
-            objective.to(device=samples.device, dtype=samples.dtype)
-        for child in getattr(objective, "objectives", ()):
-            move_objective(child)
-
-    move_objective(transformation)
     utilities = transformation(objective_samples, None).to(samples)
     if utilities.shape != samples.shape[:-1] or not torch.isfinite(utilities).all():
         raise IncompatibilityError(
@@ -176,9 +177,10 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
     @reference.validator
     def _validate_reference(self, _attribute: Attribute, value: str) -> None:
         """Validate the supported model-reference definitions."""
-        if value not in ("max_mean", "mean", "thompson_max"):
+        if value not in ("max_mean", "mean", "thompson_max", "observed_max"):
             raise ValueError(
-                "'reference' must be 'max_mean', 'mean', or 'thompson_max'."
+                "'reference' must be 'max_mean', 'mean', 'thompson_max', or "
+                "'observed_max'."
             )
 
     @classproperty
@@ -191,7 +193,7 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
 
         Args:
             dag: The multi-step DAG.
-            data: The real node-measurement store (not used by this reference policy).
+            data: The real node-measurement store, read only by ``observed_max``.
             batch_size: Requested recommendation count.
 
         Raises:
@@ -244,6 +246,7 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
         pending: tuple[_PendingAction, ...],
         *,
         call_seed: int | None = None,
+        data: Any = None,
     ) -> tuple[BoAcquisitionFunction, ...]:
         """Build pending-conditioned sample-EI branches using one real reference.
 
@@ -252,6 +255,7 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
             pending: Actions already reserved in the campaign.
             call_seed: The local seed for this numeric recommendation. If omitted,
                 one seed is drawn from Torch's current random generator.
+            data: The real node-measurement store; required by ``observed_max``.
 
         Returns:
             One BoTorch sample-EI function per pending fantasy branch.
@@ -278,7 +282,9 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
         if self.reference == "thompson_max":
             _validate_path_models(model)
 
-        reference_value = _compute_model_reference(self, model, call_seed=call_seed)
+        reference_value = _compute_model_reference(
+            self, model, call_seed=call_seed, data=data
+        )
         from ...model import _derive_seed
         from ..base import _PENDING_FANTASIES
 
@@ -425,11 +431,55 @@ def _uniform_global_configurations(
     return torch.as_tensor(comp_rep.to_numpy(copy=True)).to(reference).unsqueeze(-2)
 
 
+def _observed_max_reference(dag: Any, data: Any, reference: Tensor) -> float:
+    """Return the best objective-transformed utility among complete real rows.
+
+    The reference is read from real measurements only. It draws no network
+    samples and runs no optimizer, so it stays independent of the EI sample
+    stream and of the model's random draws.
+
+    Args:
+        dag: The DAG defining the objective and its target.
+        data: The real node-measurement store.
+        reference: A tensor defining the output dtype and device.
+
+    Returns:
+        The maximum transformed utility over all complete coherent real rows.
+
+    Raises:
+        IncompatibilityError: If the objective is not single-target, no complete
+            row exists, or the transformed utilities are not finite.
+    """
+    import torch
+
+    frame = data.complete_measurement_frame(dag, execution_mode="process")
+    target_names = [target.name for target in dag.objective.targets]
+    if len(target_names) != 1:
+        raise IncompatibilityError(
+            "The observed_max reference requires exactly one objective target."
+        )
+    if frame.empty:
+        raise IncompatibilityError(
+            "The observed_max reference requires at least one complete real "
+            "measurement row; no reference value can be invented."
+        )
+    raw = torch.as_tensor(frame[[target_names[0]]].to_numpy(copy=True)).to(reference)
+    transformation = dag.objective._full_transformation
+    _move_objective_to(transformation, reference)
+    utilities = transformation(raw.unsqueeze(-1), None).squeeze(-1)
+    if not torch.isfinite(utilities).all():
+        raise IncompatibilityError(
+            "The observed_max reference produced non-finite utilities."
+        )
+    return float(utilities.max())
+
+
 def _compute_model_reference(
     acquisition: ModelReferenceExpectedImprovement,
     model: MultiStepModel,
     *,
     call_seed: int,
+    data: Any = None,
 ) -> float:
     """Compute one global reference from the real model before pending fantasies.
 
@@ -437,6 +487,7 @@ def _compute_model_reference(
         acquisition: The model-reference acquisition and its sampling settings.
         model: The fitted real DAG model.
         call_seed: The local seed for this recommendation.
+        data: The real node-measurement store; required by ``observed_max``.
 
     Returns:
         The finite scalar model reference in utility units.
@@ -491,6 +542,12 @@ def _compute_model_reference(
             seed=_OPTIMIZER_SEED,
             part="model-reference",
         )
+    elif acquisition.reference == "observed_max":
+        if data is None:
+            raise IncompatibilityError(
+                "The observed_max reference requires the real measurement store."
+            )
+        return _observed_max_reference(model.dag, data, next(model.parameters()))
     else:
         draw_path = _make_network_thompson_draw(
             acquisition,

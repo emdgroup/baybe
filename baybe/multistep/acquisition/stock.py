@@ -421,7 +421,7 @@ def recommend_stock(
 
             call_seed = _draw_model_reference_seed()
         branches = acquisition_function.make_botorch_branches(
-            model, pending, call_seed=call_seed
+            model, pending, call_seed=call_seed, data=data
         )
     else:
         measurements = data.complete_measurement_frame(

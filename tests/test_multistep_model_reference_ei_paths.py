@@ -1879,7 +1879,7 @@ def test_stock_path_builds_one_shared_reference_branch_set(
     optimized_cost_modes = []
     branches = (object(), object())
 
-    def make_branches(_self, _model, pending, *, call_seed):
+    def make_branches(_self, _model, pending, *, call_seed, data=None):
         built.append((pending, call_seed))
         return branches
 
