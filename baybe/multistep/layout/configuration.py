@@ -1000,7 +1000,7 @@ _MIXED_OPTIMIZER_SETTINGS: dict[str, Any] = {
     "maxiter_continuous": 8,
     "tol": 1e-8,
     "batch_limit": 1,
-    "init_batch_limit": 1,
+    "init_batch_limit": 64,
     "num_spray_points": 0,
     "max_discrete_values": 10**6,
 }
