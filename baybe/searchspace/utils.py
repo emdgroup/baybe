@@ -57,7 +57,7 @@ def optimize_parameter_order(
     parameters: Sequence[DiscreteParameter],
     constraints: Sequence[DiscreteConstraint],
 ) -> list[DiscreteParameter]:
-    """Determine a heuristic parameter ordering for incremental space construction.
+    """Determine a heuristic parameter ordering for Cartesian-product construction.
 
     Parameters involved in constraints are placed first, ordered so that the
     parameters completing the most constraints come earliest. Parameters not
@@ -204,9 +204,9 @@ def _make_filtered_cartesian_product(
             one of the parameters.
     """
     if initial_df is not None:
-        initial_columns = set(nw.from_native(initial_df).columns)
+        initial_column_names = set(nw.from_native(initial_df).columns)
         parameter_names = {parameter.name for parameter in parameters}
-        if overlap := initial_columns.intersection(parameter_names):
+        if overlap := initial_column_names.intersection(parameter_names):
             raise ValueError(
                 "The column names of the initial dataframe must be disjoint from the "
                 f"parameter names, but these names overlap: {sorted(overlap)}."
@@ -214,9 +214,7 @@ def _make_filtered_cartesian_product(
 
     backend = _infer_backend(initial_df)
     constraints = [f for f in filters if isinstance(f, DiscreteFilteringConstraint)]
-    ordered_parameters = (
-        optimize_parameter_order(parameters, constraints) if incremental else parameters
-    )
+    ordered_parameters = optimize_parameter_order(parameters, constraints)
     frames = [
         nw.from_dict({parameter.name: parameter.active_values}, backend=backend).lazy()
         for parameter in ordered_parameters
@@ -230,36 +228,37 @@ def _make_filtered_cartesian_product(
     if not incremental:
         for frame in frames[1:]:
             product = product.join(frame, how="cross")
-        return _filter_dataframe(product, *filters)
+        product = _filter_dataframe(product, *filters)
 
-    commutative_filters, non_commutative_filters = _partition_filters(filters)
-    pending_commutative = list(commutative_filters)
-    pending_non_commutative = list(non_commutative_filters)
-    for next_frame in [None, *frames[1:]]:
-        if next_frame is not None:
-            product = product.join(next_frame, how="cross")
+    else:
+        commutative_filters, non_commutative_filters = _partition_filters(filters)
+        pending_commutative = list(commutative_filters)
+        pending_non_commutative = list(non_commutative_filters)
+        for next_frame in [None, *frames[1:]]:
+            if next_frame is not None:
+                product = product.join(next_frame, how="cross")
 
+            if pending_commutative:
+                product, pending_commutative = _apply_evaluable_filters(
+                    product, pending_commutative
+                )
+            if not pending_commutative and pending_non_commutative:
+                product, pending_non_commutative = _apply_evaluable_filters(
+                    product, pending_non_commutative, sequential=True
+                )
+
+        # Any filter still pending here cannot become applicable later. Force it to run
+        # so the backend reports the actual problem instead of silently dropping it.
         if pending_commutative:
-            product, pending_commutative = _apply_evaluable_filters(
-                product, pending_commutative
-            )
-        if not pending_commutative and pending_non_commutative:
+            product = _filter_dataframe(product, *pending_commutative)
+
+        if pending_non_commutative:
             product, pending_non_commutative = _apply_evaluable_filters(
                 product, pending_non_commutative, sequential=True
             )
+        assert not pending_non_commutative
 
-    # Any filter still pending here cannot become applicable later. Force it to run
-    # so the backend reports the actual problem instead of silently dropping it.
-    if pending_commutative:
-        product = _filter_dataframe(product, *pending_commutative)
-
-    if pending_non_commutative:
-        product, pending_non_commutative = _apply_evaluable_filters(
-            product, pending_non_commutative, sequential=True
-        )
-    assert not pending_non_commutative
-
-    # Restore the original column order (incremental construction may reorder them)
+    # Restore the original column order after parameter reordering
     if parameters:
         initial_columns = (
             nw.from_native(initial_df).columns if initial_df is not None else []
