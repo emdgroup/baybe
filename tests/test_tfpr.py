@@ -748,13 +748,38 @@ def test_recommend_rejects_subset_generating_constraints(
 def test_recommend_rejects_pending_experiments(
     searchspace: SearchSpace, measurements: pd.DataFrame
 ) -> None:
-    """TFPR cannot use pending experiments and raises instead of ignoring them."""
+    """TFPR cannot use pending experiments and raises before fitting."""
     pending = measurements[["p"]]
+    surrogate = FakePosteriorStatsSurrogate()
 
     with pytest.raises(IncompatibleArgumentError, match="Pending experiments"):
-        _recommender(FakePosteriorStatsSurrogate()).recommend(
+        _recommender(surrogate).recommend(
             1, searchspace, _objective(), measurements, pending
         )
+
+    assert surrogate.measurements is None
+
+
+def test_campaign_excludes_pending_experiments_for_tfpr(
+    searchspace: SearchSpace, measurements: pd.DataFrame
+) -> None:
+    """Via a campaign, pending experiments are excluded instead of passed to TFPR."""
+    surrogate = FakePosteriorStatsSurrogate()
+    campaign = Campaign(
+        searchspace,
+        _objective(),
+        recommender=_recommender(surrogate),
+        allow_recommending_already_measured=False,
+    )
+    campaign.add_measurements(measurements)
+
+    recommendation = campaign.recommend(
+        batch_size=1, pending_experiments=pd.DataFrame({"p": [1]})
+    )
+
+    assert surrogate.candidates is not None
+    assert surrogate.candidates["p"].tolist() == [0, 2]
+    assert recommendation["p"].item() in {0, 2}
 
 
 @pytest.mark.parametrize(

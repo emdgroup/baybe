@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import gc
 from abc import ABC
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import pandas as pd
 from attrs import define, field
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
 @define
 class BayesianRecommender(SurrogateRecommender, ABC):
     """An abstract class for Bayesian Recommenders."""
+
+    supports_pending_experiments: ClassVar[bool] = True
+    # See base class.
 
     acquisition_function: AcquisitionFunction | None = field(
         default=None, converter=optional(convert_acqf)

@@ -22,7 +22,7 @@ from attrs.validators import optional as optional_v
 from cattrs.gen import make_dict_structure_fn, make_dict_unstructure_fn
 from typing_extensions import override
 
-from baybe.exceptions import IncompatibilityError, IncompatibleArgumentError
+from baybe.exceptions import IncompatibilityError
 from baybe.objectives.base import Objective
 from baybe.objectives.pareto import ParetoObjective
 from baybe.recommenders.pure.surrogate import SurrogateRecommender
@@ -322,14 +322,6 @@ class TFPRRecommender(SurrogateRecommender):
             raise IncompatibilityError(
                 f"Recommenders of type '{self.__class__.__name__}' require a discrete "
                 f"search space."
-            )
-        if pending_experiments is not None:
-            raise IncompatibleArgumentError(
-                f"Pending experiments were passed to '{self.__class__.__name__}"
-                f".{self.recommend.__name__}' but recommenders of this type cannot "
-                f"use this information. If you want to exclude the pending "
-                f"experiments from the candidate set, adjust the search space "
-                f"accordingly."
             )
         # Validate the private settings against the targets before fitting
         self._make_target_arrays([t.name for t in objective.targets])

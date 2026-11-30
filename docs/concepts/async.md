@@ -55,9 +55,17 @@ By contrast,
 [Non-predictive recommenders](baybe.recommenders.pure.nonpredictive.base.NonPredictiveRecommender) like 
 [`SKLearnClusteringRecommender`](baybe.recommenders.pure.nonpredictive.clustering.SKLearnClusteringRecommender)s,
 [`RandomRecommender`](baybe.recommenders.pure.nonpredictive.sampling.RandomRecommender) or
-[`FPSRecommender`](baybe.recommenders.pure.nonpredictive.sampling.FPSRecommender)
-do not consider `pending_experiments` at all and raise an
-{class}`~baybe.exceptions.UnusedObjectWarning` when such points are passed.
+[`FPSRecommender`](baybe.recommenders.pure.nonpredictive.sampling.FPSRecommender),
+as well as the
+[`TFPRRecommender`](baybe.recommenders.pure.tfpr.TFPRRecommender),
+cannot use `pending_experiments` and raise an
+{class}`~baybe.exceptions.IncompatibleArgumentError` when such points are passed to
+them directly. When called via a [`Campaign`](baybe.campaign.Campaign), these
+recommenders do not receive the pending experiments, which are instead excluded from the
+candidate set according to the campaign's
+{attr}`~baybe.campaign.Campaign.allow_recommending_pending_experiments` flag.
+Whether a recommender can use pending experiments is indicated by its
+`supports_pending_experiments` class variable.
 ```
 
 Akin to `measurements` or `recommendations`, `pending_experiments` is a dataframe in

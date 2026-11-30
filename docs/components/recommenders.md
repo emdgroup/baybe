@@ -107,7 +107,9 @@ recommender = TwoPhaseMetaRecommender(
 * Only {class}`~baybe.objectives.pareto.ParetoObjective`s whose targets have no
   transformations are supported.
 * The search space must be discrete and must not contain subset-generating constraints.
-* Pending experiments are not supported.
+* Pending experiments cannot be passed to the recommender directly. When used via a
+  {class}`~baybe.campaign.Campaign`, they are excluded from the candidate set instead
+  (see [asynchronous workflows](PENDING_EXPERIMENTS)).
 * Pairwise comparisons are limited by
   {attr}`~baybe.recommenders.pure.tfpr.TFPRRecommender.top_fraction` but their cost
   remains quadratic in the retained per-target sets, so extremely large candidate sets

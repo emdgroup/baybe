@@ -59,6 +59,9 @@ class LLMRecommender(PureRecommender, SerialMixin):
     supports_discrete_subset_generating_constraints: ClassVar[bool] = True
     # See base class.
 
+    supports_pending_experiments: ClassVar[bool] = True
+    # See base class.
+
     model: str = field(validator=(instance_of(str), min_len(1)))
     """The LiteLLM model identifier to use for recommendations."""
 

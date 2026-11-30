@@ -46,6 +46,10 @@ class PureRecommender(ABC, RecommenderProtocol):
     """Class variable indicating whether the recommender supports discrete
     subset-generating constraints."""
 
+    supports_pending_experiments: ClassVar[bool] = False
+    """Class variable indicating whether the recommender can make use of pending
+    experiments."""
+
     _deprecated_allow_repeated_recommendations: bool = field(
         alias="allow_repeated_recommendations",
         default=None,  # pyrefly: ignore[bad-assignment]

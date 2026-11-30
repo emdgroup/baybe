@@ -9,6 +9,7 @@ import pandas as pd
 from attrs import define, field
 from typing_extensions import override
 
+from baybe.exceptions import IncompatibleArgumentError
 from baybe.objectives.base import Objective
 from baybe.recommenders.pure.base import PureRecommender
 from baybe.searchspace import SearchSpace
@@ -88,6 +89,14 @@ class SurrogateRecommender(PureRecommender, ABC):
 
         # Fail before the potentially expensive surrogate fit
         self._validate_discrete_subset_support(searchspace)
+        if pending_experiments is not None and not self.supports_pending_experiments:
+            raise IncompatibleArgumentError(
+                f"Pending experiments were passed to '{self.__class__.__name__}"
+                f".{self.recommend.__name__}' but recommenders of this type cannot "
+                f"use this information. If you want to exclude the pending "
+                f"experiments from the candidate set, adjust the search space "
+                f"accordingly."
+            )
 
         # Experimental input validation
         if (measurements is None) or measurements.empty:
