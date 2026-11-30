@@ -299,11 +299,6 @@ class TFPRRecommender(SurrogateRecommender):
                 f"Recommenders of type '{self.__class__.__name__}' require a discrete "
                 f"search space."
             )
-        if searchspace.discrete.n_subsets > 0:
-            raise IncompatibilityError(
-                f"Recommenders of type '{self.__class__.__name__}' do not support "
-                f"discrete subset-generating constraints."
-            )
         if pending_experiments is not None:
             raise IncompatibleArgumentError(
                 f"Pending experiments were passed to '{self.__class__.__name__}"

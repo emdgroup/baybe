@@ -270,19 +270,7 @@ class PureRecommender(ABC, RecommenderProtocol):
         """
         is_hybrid_space = searchspace.type is SearchSpaceType.HYBRID
 
-        # Check discrete subset-generating constraint support
-        if (
-            searchspace.discrete.n_subsets > 0
-            and not self.supports_discrete_subset_generating_constraints
-        ):
-            constraint_types = {
-                type(c).__name__ for c in searchspace.discrete.constraints_batch
-            }
-            raise IncompatibilityError(
-                f"'{self.__class__.__name__}' does not support discrete "
-                f"subset-generating constraints. The search space contains: "
-                f"{constraint_types}."
-            )
+        self._validate_discrete_subset_support(searchspace)
 
         # Get discrete candidates
         candidates_exp, _ = searchspace.discrete.get_candidates()
@@ -308,6 +296,29 @@ class PureRecommender(ABC, RecommenderProtocol):
 
         # Return recommendations
         return rec
+
+    def _validate_discrete_subset_support(self, searchspace: SearchSpace, /) -> None:
+        """Validate that the recommender can handle the discrete subsets.
+
+        Args:
+            searchspace: The search space from which to generate recommendations.
+
+        Raises:
+            IncompatibilityError: If the search space contains discrete
+                subset-generating constraints but the recommender does not support them.
+        """
+        if (
+            searchspace.discrete.n_subsets > 0
+            and not self.supports_discrete_subset_generating_constraints
+        ):
+            constraint_types = {
+                type(c).__name__ for c in searchspace.discrete.constraints_batch
+            }
+            raise IncompatibilityError(
+                f"'{self.__class__.__name__}' does not support discrete "
+                f"subset-generating constraints. The search space contains: "
+                f"{constraint_types}."
+            )
 
 
 @converter.register_unstructure_hook_factory(lambda x: issubclass(x, PureRecommender))

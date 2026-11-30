@@ -86,6 +86,9 @@ class SurrogateRecommender(PureRecommender, ABC):
 
         validate_object_names(searchspace.parameters + objective.targets)
 
+        # Fail before the potentially expensive surrogate fit
+        self._validate_discrete_subset_support(searchspace)
+
         # Experimental input validation
         if (measurements is None) or measurements.empty:
             raise NotImplementedError(

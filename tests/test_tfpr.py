@@ -704,7 +704,7 @@ def test_recommend_rejects_continuous_searchspace() -> None:
 def test_recommend_rejects_subset_generating_constraints(
     measurements: pd.DataFrame,
 ) -> None:
-    """TFPR does not support subset-generating constraints."""
+    """Subset-generating constraints are rejected before fitting."""
     searchspace = SearchSpace.from_product(
         [
             NumericalDiscreteParameter("p", [0, 1, 2, 3]),
@@ -713,11 +713,12 @@ def test_recommend_rejects_subset_generating_constraints(
         [DiscreteBatchConstraint(parameters=["q"])],
     )
     measurements = measurements.assign(q=0)
+    surrogate = FakePosteriorStatsSurrogate()
 
     with pytest.raises(IncompatibilityError, match="subset-generating"):
-        _recommender(FakePosteriorStatsSurrogate()).recommend(
-            1, searchspace, _objective(), measurements
-        )
+        _recommender(surrogate).recommend(1, searchspace, _objective(), measurements)
+
+    assert surrogate.measurements is None
 
 
 def test_recommend_rejects_pending_experiments(
