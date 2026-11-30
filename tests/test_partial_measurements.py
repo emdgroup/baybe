@@ -69,11 +69,15 @@ def test_partial_measurements(ongoing_campaign):
     """  # noqa: D205
     m = ongoing_campaign.measurements
     ts = ongoing_campaign.targets
+    n_measurements = len(m)
 
     # Mark some measurements as unmeasured / failed
-    m.iloc[0, m.columns.get_loc(ts[0].name)] = np.nan
-    m.iloc[-1, m.columns.get_loc(ts[-1].name)] = np.nan
-    ongoing_campaign.replace_batch(m)
+    batch = ongoing_campaign.replace_batch(m, dry_run=True)
+    batch.iloc[0, batch.columns.get_loc(ts[0].name)] = np.nan
+    batch.iloc[-1, batch.columns.get_loc(ts[-1].name)] = np.nan
+    ongoing_campaign.replace_batch(batch)
+
+    assert len(ongoing_campaign.measurements) == n_measurements
 
     # Trigger refit
     ongoing_campaign.recommend(2)
