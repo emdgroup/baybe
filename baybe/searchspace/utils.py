@@ -159,8 +159,8 @@ def _apply_evaluable_filters(
             evaluable = filter_._can_evaluate(available)
             if not evaluable and not missing:
                 raise RuntimeError(
-                    f"{filter_.__class__.__name__} cannot be evaluated even though "
-                    "all required columns are available."
+                    f"{filter_.__class__.__name__} at index position {index} cannot "
+                    f"be evaluated even though all required columns are available."
                 )
         else:
             missing = set()
