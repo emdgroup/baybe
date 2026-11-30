@@ -36,6 +36,15 @@ class SurrogateRecommender(PureRecommender, ABC):
     )
     """The surrogate model."""
 
+    # TODO: Bayesian recommenders currently require the objective only for validating
+    #   the recommendation context. Once multi-target support is complete, we might
+    #   want to refactor the validation mechanism, e.g. by
+    #   * storing only the minimal low-level information required
+    #   * switching to a strategy where we catch the BoTorch exceptions
+    #   * ...
+    _objective: Objective | None = field(default=None, init=False, eq=False)
+    """The encountered objective to be optimized."""
+
     @abstractmethod
     def _prepare_recommendation(
         self,
@@ -98,6 +107,7 @@ class SurrogateRecommender(PureRecommender, ABC):
                 numerical_measurements_must_be_within_tolerance=False,
             )
 
+        self._objective = objective
         self._prepare_recommendation(
             searchspace, objective, measurements, pending_experiments
         )

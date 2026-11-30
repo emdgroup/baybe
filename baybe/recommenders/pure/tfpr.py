@@ -218,9 +218,6 @@ class TFPRRecommender(SurrogateRecommender):
     each target of the objective. ``None`` considers only exactly equal values tied.
     """
 
-    _objective: ParetoObjective | None = field(default=None, init=False, eq=False)
-    """The encountered objective to be optimized."""
-
     @_weights.validator
     def _validate_weights(self, _, weights) -> None:  # noqa: DOC101, DOC103
         if weights is not None and not any(w > 0 for w in weights.values()):
@@ -327,7 +324,6 @@ class TFPRRecommender(SurrogateRecommender):
                 f"does not."
             )
 
-        self._objective = objective
         self.get_surrogate(searchspace, objective, measurements)
 
     @override
@@ -353,7 +349,7 @@ class TFPRRecommender(SurrogateRecommender):
             The dataframe indices of the recommended points in the provided
             experimental representation.
         """
-        assert self._objective is not None
+        assert isinstance(self._objective, ParetoObjective)  # ensured by preparation
         targets = self._objective.targets
         names = [t.name for t in targets]
         weights = self._get_target_settings("_weights", names, 1.0)

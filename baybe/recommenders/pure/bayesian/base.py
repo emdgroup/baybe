@@ -44,15 +44,6 @@ class BayesianRecommender(SurrogateRecommender, ABC):
     )
     """Symmetries triggering data augmentation during model fitting."""
 
-    # TODO: The objective is currently only required for validating the recommendation
-    #   context. Once multi-target support is complete, we might want to refactor
-    #   the validation mechanism, e.g. by
-    #   * storing only the minimal low-level information required
-    #   * switching to a strategy where we catch the BoTorch exceptions
-    #   * ...
-    _objective: Objective | None = field(default=None, init=False, eq=False)
-    """The encountered objective to be optimized."""
-
     _botorch_acqf = field(default=None, init=False, eq=False)
     """The induced BoTorch acquisition function."""
 
@@ -82,6 +73,8 @@ class BayesianRecommender(SurrogateRecommender, ABC):
         pending_experiments: pd.DataFrame | None = None,
     ) -> None:
         """Create the acquisition function for the current training data."""  # noqa: E501
+        # NOTE: The objective is also set here (in addition to `recommend`) since this
+        #   method is also called directly, bypassing `recommend`.
         self._objective = objective
         acqf = self._get_acquisition_function(objective)
 
