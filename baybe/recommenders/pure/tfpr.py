@@ -319,7 +319,7 @@ class TFPRRecommender(SurrogateRecommender):
                 f"does not."
             )
 
-        self.get_surrogate(searchspace, objective, measurements)
+        self._surrogate_model.fit(searchspace, objective, measurements)
 
     @override
     def _recommend_discrete(
