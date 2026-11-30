@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import gc
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any, ClassVar
 
 import cattrs
@@ -29,7 +29,7 @@ from baybe.recommenders.pure.surrogate import SurrogateRecommender
 from baybe.searchspace import SearchSpace, SearchSpaceType, SubspaceDiscrete
 from baybe.serialization import converter
 from baybe.transformations import IdentityTransformation
-from baybe.utils.conversion import to_string
+from baybe.utils.conversion import to_float_dict, to_string
 from baybe.utils.validation import finite_float
 
 _EPSILON = 0.05
@@ -45,11 +45,6 @@ def _auto_top_fraction(n_candidates: int, /) -> float:
     return 0.2 + (1.0 - 0.2) * (
         1 - 1 / (1 + math.exp(-0.0001 * (n_candidates - 27500)))
     )
-
-
-def _make_float_mapping(value: Mapping[str, float], /) -> dict[str, float]:
-    """Copy a mapping while converting its values to floating-point numbers."""
-    return {key: float(val) for key, val in dict(value).items()}
 
 
 def _tie_mask(value: float, others: np.ndarray, tolerance: float, /) -> np.ndarray:
@@ -189,7 +184,7 @@ class TFPRRecommender(SurrogateRecommender):
         default=None,
         init=False,
         alias="_weights",
-        converter=optional_c(_make_float_mapping),
+        converter=optional_c(to_float_dict),
         validator=optional_v(
             deep_mapping(
                 key_validator=instance_of(str),
@@ -208,7 +203,7 @@ class TFPRRecommender(SurrogateRecommender):
         default=None,
         init=False,
         alias="_tolerances",
-        converter=optional_c(_make_float_mapping),
+        converter=optional_c(to_float_dict),
         validator=optional_v(
             deep_mapping(
                 key_validator=instance_of(str),
