@@ -5,26 +5,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Removed
-- `eval_during_creation` / `eval_during_modeling` constraint class variables
-- `filter_df` utility (replaced with new `Filter` concept)
-- `fuzzy_row_match` utility
-- `SearchSpaceMatchWarning` exception class
-- `SubspaceDiscrete.subset_masks` and `SubspaceDiscrete.sample_subset_masks`
-  (use `SubspaceDiscrete.iter_subsets` instead)
-- `DiscreteBatchConstraint.subset_masks`
-- `SearchSpace.subsets` and `SearchSpace.sample_subsets` (combined subset iteration
-  is temporarily private pending a public API that yields search spaces)
-- `parameter_cartesian_prod_pandas` and `parameter_cartesian_prod_polars`
-  (product construction is now narwhals-based)
-- `DiscreteFilteringConstraint.get_valid`, `get_invalid`, and `get_invalid_polars`
-  (use the constraint as a dataframe filter instead)
-- `DiscreteFilteringConstraint.has_polars_implementation`
-- `Condition.to_polars` (conditions now evaluate through the backend-agnostic interface)
-- `build_constrained_product` and `parameter_cartesian_prod_pandas_constrained`
-- `DiscreteDependenciesConstraint.permutation_invariant` attribute, which was only
-  intended for internal use
-
 ### Breaking Changes
 - `SubspaceDiscrete.from_product` no longer accepts `constraints=None`; omit the
   argument or pass an empty sequence instead
@@ -48,34 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   permutation groups instead of column groups
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`
-- Condition objects are now immutable
+- `Condition` objects are now immutable
 - `SubSelectionCondition` rejects selection entries of different types as well as
   NaN entries
-
-### Fixed
-- Dependency and permutation constraints now reject null or NaN values
-- `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
-  which previously produced order-dependent filtering results: each affected parameter
-  may appear in only one group and must differ from the causing `parameters`
-- `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
-  values of invariant points are degenerate
-- Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
-  number of required models instead of the number of transform outputs
-- `SigmoidTransformation` no longer produces NaN gradients for inputs far from its
-  center, which caused `OptimizationGradientError` during recommendation
-- `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
-  constraint filtering
-- Conditions now treat null and NaN values as non-matching on all backends; NaN cannot
-  be included in a `SubSelectionCondition` selection
-- `ThresholdCondition` now rejects Boolean data instead of treating it as numerical
-- `SubSelectionCondition` now supports Boolean selection entries for both pandas and
-  Polars backends; previously, they were coerced to floats, which broke Polars filtering
-- `SubSelectionCondition` now raises a descriptive error when applied to data of an
-  incompatible dtype, instead of behaving differently depending on the dataframe backend
-- Pending experiments containing extra columns or duplicate column names are now
-  rejected before recommendation
-- Subset sampling without replacement no longer relies on a duplicate-rejection mechanism
-  that could raise `InfeasibilityError` for larger numbers of requested configurations
 
 ### Added
 - `Settings.use_single_precision_dataframes` to control float precision of dataframes
@@ -137,7 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DataFrameBackendError` exception class
 
 ### Changed
-- Discrete filters are now applied by commutativity instead of being reorder by type:
+- Discrete filters are now applied by commutativity instead of being reordered by type:
   commutative (row-wise) filters are applied first and non-commutative filters second,
   each in their provided order
 - `SubspaceDiscrete` has been refactored from the ground up: it now holds a `candidates`
@@ -169,8 +124,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SubspaceDiscrete.from_simplex` no longer requires non-negative parameter values
 - Bumped polars to `>=0.20.8`
 - Bumped cattrs to `>=26.1.0`
-- `BotorchAcquisitionFunctionBuilder` now imports `IntoDataFrameT` from narwhals
-  directly instead of via a `TYPE_CHECKING`-guarded shadow `TypeVar`
 - The factory fields of `GaussianProcessSurrogate` (`kernel_factory`,
   `mean_factory`, `likelihood_factory`, `fit_criterion_factory`) now default to
   `None`, meaning "auto-select based on context at fit time". Accessing a field
@@ -190,10 +143,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flexible subset handling
 
 ### Fixed
+- Dependency and permutation constraints now reject null or NaN values
+- `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
+  which previously produced order-dependent filtering results: each affected parameter
+  may appear in only one group and must differ from the causing `parameters`
+- `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
+  values of invariant points are degenerate
+- Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
+  number of required models instead of the number of transform outputs
+- `SigmoidTransformation` no longer produces NaN gradients for inputs far from its
+  center, which caused `OptimizationGradientError` during recommendation
+- `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
+  constraint filtering
+- Conditions now treat null and NaN values as non-matching on all backends; NaN cannot
+  be included in a `SubSelectionCondition` selection
+- `ThresholdCondition` now rejects Boolean data instead of treating it as numerical
+- `SubSelectionCondition` now supports Boolean selection entries for both pandas and
+  Polars backends; previously, they were coerced to floats, which broke Polars filtering
+- `SubSelectionCondition` now raises a descriptive error when applied to data of an
+  incompatible dtype, instead of behaving differently depending on the dataframe backend
+- Pending experiments containing extra columns or duplicate column names are now
+  rejected before recommendation
+- Subset sampling without replacement no longer relies on a duplicate-rejection mechanism
+  that could raise `InfeasibilityError` for larger numbers of requested configurations
 - Deserialization with constructor selection now correctly respects converter settings
 - Missing validators and converters were added to several parameter fields
 - `validate_parameter_input` no longer uses row-by-row iteration, fixing a significant
   performance problem for large candidate sets
+
+### Removed
+- `eval_during_creation` / `eval_during_modeling` constraint class variables
+- `filter_df` utility (replaced with new `Filter` concept)
+- `fuzzy_row_match` utility
+- `SearchSpaceMatchWarning` exception class
+- `SubspaceDiscrete.subset_masks` and `SubspaceDiscrete.sample_subset_masks`
+  (use `SubspaceDiscrete.iter_subsets` instead)
+- `DiscreteBatchConstraint.subset_masks`
+- `SearchSpace.subsets` and `SearchSpace.sample_subsets` (combined subset iteration
+  is temporarily private pending a public API that yields search spaces)
+- `parameter_cartesian_prod_pandas` and `parameter_cartesian_prod_polars`
+  (product construction is now narwhals-based)
+- `DiscreteFilteringConstraint.get_valid`, `get_invalid`, and `get_invalid_polars`
+  (use the constraint as a dataframe filter instead)
+- `DiscreteFilteringConstraint.has_polars_implementation`
+- `Condition.to_polars` (conditions now evaluate through the backend-agnostic interface)
+- `build_constrained_product` and `parameter_cartesian_prod_pandas_constrained`
+- `DiscreteDependenciesConstraint.permutation_invariant` attribute, which was only
+  intended for internal use
 
 ### Deprecations
 - `Campaign.toggle_discrete_candidates` calls passing filter criteria via the
@@ -317,12 +313,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Broken cache validation for certain `Campaign.recommend` cases
 - `ContinuousCardinalityConstraint` now works in hybrid search spaces
-- Typo in `_FixedNumericalContinuousParameter` where `is_numeric` was used
-  instead of `is_numerical`
 - `SHAPInsight` breaking with `numpy>=2.4` due to no longer accepted implicit array to 
   scalar conversion
 - Using `np.isclose` for assessing equality of `Interval` bounds instead of hard
   equality check
+- Typo in `_FixedNumericalContinuousParameter` where `is_numeric` was used
+  instead of `is_numerical`
 
 ### Removed
 - `parallel_runs` argument from `simulate_scenarios`, since parallelization
