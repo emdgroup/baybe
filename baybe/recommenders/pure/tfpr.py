@@ -240,36 +240,46 @@ class TFPRRecommender(SurrogateRecommender):
             lines.append(to_string("Tolerances", self._tolerances, single_line=True))
         return to_string(self.__class__.__name__, *lines)
 
-    def _get_target_settings(
-        self, attribute_name: str, target_names: Sequence[str], default: float, /
-    ) -> np.ndarray:
-        """Arrange a per-target setting in the order of the given target names.
+    def _make_target_arrays(
+        self, target_names: Sequence[str], /
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Arrange the target weights and tolerances in the order of the given targets.
+
+        Unspecified weights default to uniform weights and unspecified tolerances to
+        zero.
 
         Args:
-            attribute_name: The name of the attribute holding the setting.
             target_names: The names of the targets.
-            default: The value used for all targets if the setting is not specified.
 
         Raises:
-            IncompatibilityError: If the specified setting does not match the targets.
+            IncompatibilityError: If specified weights or tolerances do not contain
+                exactly one value for each target.
 
         Returns:
-            The setting values, ordered like the target names.
+            The weights and tolerances, ordered like the target names.
         """
-        settings: dict[str, float] | None = getattr(self, attribute_name)
-        if settings is None:
-            return np.full(len(target_names), default)
+        flds = fields(TFPRRecommender)
+        arrays: list[np.ndarray] = []
+        for settings, alias, default in (
+            (self._weights, flds._weights.alias, 1.0),
+            (self._tolerances, flds._tolerances.alias, 0.0),
+        ):
+            if settings is None:
+                arrays.append(np.full(len(target_names), default))
+                continue
 
-        missing = set(target_names) - set(settings)
-        unknown = set(settings) - set(target_names)
-        if missing or unknown:
-            alias = getattr(fields(type(self)), attribute_name).alias
-            raise IncompatibilityError(
-                f"The '{alias}' of the '{self.__class__.__name__}' must contain "
-                f"exactly one value for each target of the objective. Missing "
-                f"targets: {sorted(missing)}. Unknown targets: {sorted(unknown)}."
-            )
-        return np.array([settings[name] for name in target_names], dtype=float)
+            missing = set(target_names) - set(settings)
+            unknown = set(settings) - set(target_names)
+            if missing or unknown:
+                raise IncompatibilityError(
+                    f"The '{alias}' of the '{self.__class__.__name__}' must contain "
+                    f"exactly one value for each target of the objective. Missing "
+                    f"targets: {sorted(missing)}. Unknown targets: {sorted(unknown)}."
+                )
+            arrays.append(np.array([settings[n] for n in target_names], dtype=float))
+
+        weights, tolerances = arrays
+        return weights, tolerances
 
     @override
     def _prepare_recommendation(
@@ -308,9 +318,7 @@ class TFPRRecommender(SurrogateRecommender):
                 f"accordingly."
             )
         # Validate the private settings against the targets before fitting
-        target_names = [t.name for t in objective.targets]
-        self._get_target_settings("_weights", target_names, 1.0)
-        self._get_target_settings("_tolerances", target_names, 0.0)
+        self._make_target_arrays([t.name for t in objective.targets])
         if not hasattr(self._surrogate_model, "posterior_stats"):
             raise IncompatibilityError(
                 f"Recommenders of type '{self.__class__.__name__}' require a "
@@ -347,8 +355,7 @@ class TFPRRecommender(SurrogateRecommender):
         assert isinstance(self._objective, ParetoObjective)  # ensured by preparation
         targets = self._objective.targets
         names = [t.name for t in targets]
-        weights = self._get_target_settings("_weights", names, 1.0)
-        tolerances = self._get_target_settings("_tolerances", names, 0.0)
+        weights, tolerances = self._make_target_arrays(names)
 
         posterior_stats = getattr(self._surrogate_model, "posterior_stats")
         stats = posterior_stats(candidates_exp, stats=("mean", "std"))
