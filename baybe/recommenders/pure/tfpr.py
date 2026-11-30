@@ -157,7 +157,12 @@ class TFPRRecommender(SurrogateRecommender):
     optimism_lambda: float = field(
         default=0.0, converter=float, validator=[finite_float, ge(0)], kw_only=True
     )
-    """Multiplier for the posterior standard deviation added in favorable direction."""
+    """Multiplier for the posterior standard deviation added in favorable direction.
+
+    The resulting optimistic values correspond to those of an
+    :class:`~baybe.acquisition.acqfs.UpperConfidenceBound` with
+    ``beta = optimism_lambda ** 2``.
+    """
 
     top_fraction: float | None = field(
         default=None,
@@ -309,8 +314,8 @@ class TFPRRecommender(SurrogateRecommender):
             if not isinstance(t.transformation, IdentityTransformation)
         ]:
             raise IncompatibilityError(
-                f"Recommenders of type '{self.__class__.__name__}' currently support "
-                f"only targets without transformations. Transformed targets: "
+                f"Recommenders of type '{self.__class__.__name__}' support only "
+                f"targets without transformations. Transformed targets: "
                 f"{transformed}."
             )
         if searchspace.type is not SearchSpaceType.DISCRETE:

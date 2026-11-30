@@ -81,9 +81,12 @@ TFPR compares target values through pairwise dominance rather than combining
 differently scaled values into a single weighted sum. The ranking is configured via:
 * {attr}`~baybe.recommenders.pure.tfpr.TFPRRecommender.optimism_lambda`: A multiple of
   the posterior standard deviation that is added in each target's favorable direction.
+  This corresponds to an {class}`~baybe.acquisition.acqfs.UpperConfidenceBound` with
+  `beta` equal to the squared multiplier.
 * {attr}`~baybe.recommenders.pure.tfpr.TFPRRecommender.top_fraction`: The fraction of
-  per-target top candidates considered in the ranking. When omitted, an automatic rule
-  based on the number of candidates is used.
+  per-target top candidates considered in the ranking. When omitted, it is determined
+  from the number of candidates: up to 5000 candidates, all are compared, and beyond
+  that the top 5000 candidates per target or the top 20 %, whichever is more.
 * {attr}`~baybe.recommenders.pure.tfpr.TFPRRecommender.dominance_threshold`: The share
   of the targets a candidate must secure in a pairwise comparison to dominate the other
   candidate, where won targets count fully and tied targets count half. The default of
@@ -101,12 +104,14 @@ recommender = TwoPhaseMetaRecommender(
 
 ```{admonition} Limitations
 :class: important
-* Only Pareto objectives whose targets have no transformations are currently supported.
+* Only {class}`~baybe.objectives.pareto.ParetoObjective`s whose targets have no
+  transformations are supported.
 * The search space must be discrete and must not contain subset-generating constraints.
 * Pending experiments are not supported.
-* Pairwise comparisons are limited by `top_fraction` but their cost remains quadratic
-  in the retained per-target sets, so extremely large candidate sets can require a
-  smaller explicit fraction.
+* Pairwise comparisons are limited by
+  {attr}`~baybe.recommenders.pure.tfpr.TFPRRecommender.top_fraction` but their cost
+  remains quadratic in the retained per-target sets, so extremely large candidate sets
+  can require a smaller explicit fraction.
 ```
 
 ### Clustering Recommenders
