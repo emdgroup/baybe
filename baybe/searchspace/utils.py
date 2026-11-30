@@ -198,7 +198,20 @@ def _make_filtered_cartesian_product(
 
     Returns:
         The filtered Narwhals lazy frame.
+
+    Raises:
+        ValueError: If the initial dataframe contains a column with the same name as
+            one of the parameters.
     """
+    if initial_df is not None:
+        initial_columns = set(nw.from_native(initial_df).columns)
+        parameter_names = {parameter.name for parameter in parameters}
+        if overlap := initial_columns.intersection(parameter_names):
+            raise ValueError(
+                "The column names of the initial dataframe must be disjoint from the "
+                f"parameter names, but these names overlap: {sorted(overlap)}."
+            )
+
     backend = _infer_backend(initial_df)
     constraints = [f for f in filters if isinstance(f, DiscreteFilteringConstraint)]
     commutative_filters = [f for f in filters if _is_commutative_filter(f)]
