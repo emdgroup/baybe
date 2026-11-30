@@ -6,12 +6,12 @@ import gc
 import warnings
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from enum import Enum
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Self, assert_never
 
 import narwhals.stable.v2 as nw
 import pandas as pd
 from attrs import define, field, fields
-from typing_extensions import Self, assert_never, override
+from typing_extensions import override
 
 from baybe.constraints import validate_constraints
 from baybe.constraints.base import Constraint

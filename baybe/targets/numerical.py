@@ -7,14 +7,14 @@ import inspect
 import warnings
 from collections.abc import Sequence
 from operator import add, mul, sub
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self, assert_never
 
 import cattrs
 import narwhals.stable.v2 as nw
 import pandas as pd
 from attrs import define, evolve, field, fields
 from attrs.validators import instance_of
-from typing_extensions import Self, assert_never, override
+from typing_extensions import override
 
 from baybe.exceptions import IncompatibilityError
 from baybe.serialization import SerialMixin, converter

@@ -5,11 +5,11 @@ from __future__ import annotations
 import contextlib
 import random
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 import numpy as np
 from attrs import cmp_using, define, field
-from typing_extensions import Self, deprecated
+from typing_extensions import deprecated
 
 if TYPE_CHECKING:
     from torch import Tensor

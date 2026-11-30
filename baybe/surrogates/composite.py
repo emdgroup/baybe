@@ -5,11 +5,11 @@ from __future__ import annotations
 import gc
 from collections.abc import Sequence
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Protocol, Self, TypeVar
 
 import narwhals.stable.v2 as nw
 from attrs import define, field
-from typing_extensions import Self, override
+from typing_extensions import override
 
 from baybe.exceptions import IncompatibleSurrogateError
 from baybe.objectives.base import Objective

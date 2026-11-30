@@ -6,7 +6,7 @@ import gc
 import warnings
 from collections.abc import Collection, Iterator, Sequence
 from math import prod
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 import narwhals.stable.v2 as nw
 import numpy as np
@@ -14,7 +14,7 @@ import pandas as pd
 from attrs import define, evolve, field, fields
 from attrs.validators import deep_iterable, instance_of
 from cattrs import IterableValidationError
-from typing_extensions import Self, override
+from typing_extensions import override
 
 from baybe.constraints import validate_constraints
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint

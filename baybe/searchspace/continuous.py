@@ -8,7 +8,7 @@ import random
 import warnings
 from collections.abc import Collection, Iterator, Sequence
 from itertools import chain
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 import cattrs.gen
 import narwhals.stable.v2 as nw
@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from attrs import define, evolve, field, fields
 from attrs.validators import deep_iterable, instance_of
-from typing_extensions import Self, override
+from typing_extensions import override
 
 from baybe.constraints import (
     ContinuousCardinalityConstraint,
