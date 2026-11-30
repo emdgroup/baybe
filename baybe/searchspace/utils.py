@@ -15,7 +15,7 @@ from baybe.utils.dataframe import (
     _apply_filter,
     _filter_dataframe,
     _infer_backend,
-    _is_commutative_filter,
+    _partition_filters,
 )
 
 if TYPE_CHECKING:
@@ -214,8 +214,6 @@ def _make_filtered_cartesian_product(
 
     backend = _infer_backend(initial_df)
     constraints = [f for f in filters if isinstance(f, DiscreteFilteringConstraint)]
-    commutative_filters = [f for f in filters if _is_commutative_filter(f)]
-    non_commutative_filters = [f for f in filters if not _is_commutative_filter(f)]
     ordered_parameters = (
         optimize_parameter_order(parameters, constraints) if incremental else parameters
     )
@@ -234,6 +232,7 @@ def _make_filtered_cartesian_product(
             product = product.join(frame, how="cross")
         return _filter_dataframe(product, *filters)
 
+    commutative_filters, non_commutative_filters = _partition_filters(filters)
     pending_commutative = list(commutative_filters)
     pending_non_commutative = list(non_commutative_filters)
     for next_frame in [None, *frames[1:]]:

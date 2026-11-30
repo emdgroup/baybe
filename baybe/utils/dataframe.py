@@ -109,13 +109,16 @@ def _is_commutative_filter(filter_: Filter, /) -> bool:
     return True
 
 
-def _order_filters(filters: Sequence[Filter], /) -> list[Filter]:
-    """Order filters by commutativity, preserving their given order."""
-    commutative = [filter_ for filter_ in filters if _is_commutative_filter(filter_)]
-    non_commutative = [
-        filter_ for filter_ in filters if not _is_commutative_filter(filter_)
-    ]
-    return [*commutative, *non_commutative]
+def _partition_filters(
+    filters: Sequence[Filter], /
+) -> tuple[list[Filter], list[Filter]]:
+    """Partition filters by commutativity, preserving their given order."""
+    commutative: list[Filter] = []
+    non_commutative: list[Filter] = []
+    for filter_ in filters:
+        target = commutative if _is_commutative_filter(filter_) else non_commutative
+        target.append(filter_)
+    return commutative, non_commutative
 
 
 def _validate_filter_types(*filters: Filter) -> None:
@@ -724,7 +727,8 @@ def _filter_dataframe(
     Returns:
         The filtered lazyframe.
     """
-    matched = functools.reduce(_apply_filter, _order_filters(filters), lf)
+    commutative, non_commutative = _partition_filters(filters)
+    matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
     if not complement:
         return matched
     return lf.join(matched, on=lf.columns, how="anti")
