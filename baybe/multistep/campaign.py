@@ -237,6 +237,38 @@ class MultiStepCampaign(SerialMixin):
         parent references match.
     """
 
+    propagate_failures: bool = field(
+        default=False, validator=instance_of(bool), kw_only=True
+    )
+    """Whether failed paths provide synthetic labels to descendant classifiers.
+
+    One uniformly sampled continuation is used per failure and descendant. The
+    labels describe path failure, not observed local failure; synthetic inputs never
+    enter the stored measurements or output-model training.
+    """
+
+    propagation_imputation_mode: InfeasibleMeasurementMode | None = field(
+        default=None,
+        converter=lambda value: (
+            None if value is None else InfeasibleMeasurementMode(value)
+        ),
+        validator=in_(
+            (
+                None,
+                InfeasibleMeasurementMode.DUMMY,
+                InfeasibleMeasurementMode.PREDICTED_MEAN,
+            )
+        ),
+        kw_only=True,
+    )
+    """How to fill missing intermediate outputs in synthetic classifier inputs.
+
+    ``DUMMY`` uses each owning node's ``infeasible_dummy_value``. ``PREDICTED_MEAN``
+    uses a temporary model trained on that node's successful observations. ``None``
+    requires every needed intermediate output to be observed. This setting does not
+    change the node's output-regression failure mode.
+    """
+
     feasibility_threshold: float = field(
         default=1e-6,
         validator=[instance_of(float), ge(0.0), le(1.0)],
@@ -267,6 +299,8 @@ class MultiStepCampaign(SerialMixin):
         data: MultiStepData | None = None,
         execution_mode: ExecutionMode = "process",
         allow_repeats: bool = True,
+        propagate_failures: bool = False,
+        propagation_imputation_mode: InfeasibleMeasurementMode | None = None,
         feasibility_threshold: float = 1e-6,
         cost_mode: CostMode = "remaining",
         recommender: TwoPhaseMetaRecommender | None = None,
@@ -281,6 +315,11 @@ class MultiStepCampaign(SerialMixin):
                 (``"process"``) or combine known parent outputs across experiments
                 (``"functional"``).
             allow_repeats: Whether repeated real executions are stored and trained.
+            propagate_failures: Whether to train descendant classifiers on one
+                synthetic failed continuation per real failed observation.
+            propagation_imputation_mode: How to impute missing intermediate output
+                features for synthetic classifier inputs, independently of output
+                model training. Defaults to requiring real observed values.
             feasibility_threshold: Minimum local feasibility scoring factor for an
                 executable action.
             cost_mode: Whether to score with the next node's cost or the remaining
@@ -297,6 +336,8 @@ class MultiStepCampaign(SerialMixin):
             acquisition_function=acquisition_function,
             execution_mode=execution_mode,
             allow_repeats=allow_repeats,
+            propagate_failures=propagate_failures,
+            propagation_imputation_mode=propagation_imputation_mode,
             feasibility_threshold=feasibility_threshold,
             cost_mode=cost_mode,
             recommender=TwoPhaseMetaRecommender()
@@ -791,7 +832,9 @@ class MultiStepCampaign(SerialMixin):
         configuration = self.dag._configuration_space.sample(
             sampling_seed=sampling_seed
         )
-        return self.register_configuration(configuration.iloc[0].to_dict())
+        return self.register_configuration(
+            cast(dict[str, Any], configuration.iloc[0].to_dict())
+        )
 
     def recommend_configuration(
         self,
@@ -892,7 +935,7 @@ class MultiStepCampaign(SerialMixin):
             num_restarts=num_restarts,
             raw_samples=raw_samples,
         )
-        configuration = candidate.iloc[0].to_dict()
+        configuration = cast(dict[str, Any], candidate.iloc[0].to_dict())
         configuration_space.validate(configuration)
         return self.register_configuration(configuration)
 
@@ -1424,12 +1467,21 @@ class MultiStepCampaign(SerialMixin):
             feasibility_frames,
             include_training_view_auxiliaries=True,
         )
+        if self.propagate_failures:
+            from .data.propagation import _make_propagated_feasibility_inputs
+
+            propagated_inputs = _make_propagated_feasibility_inputs(
+                self.dag, self.data, imputation_mode=self.propagation_imputation_mode
+            )
+        else:
+            propagated_inputs = None
         model._fit_node_data_with_priors(
             {
                 node.name: self.data.node_training_data(self.dag, node.name)
                 for node in self.dag.nodes
             },
             feasibility_frames=feasibility_frames,
+            propagated_feasibility_inputs=propagated_inputs,
         )
 
 

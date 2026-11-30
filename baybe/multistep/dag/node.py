@@ -195,7 +195,11 @@ class MultiStepNode:
         converter=_normalize_dummy,
         kw_only=True,
     )
-    """The replacement output value(s) for failed observations in ``DUMMY`` mode."""
+    """The replacement output value(s) for failed observations in ``DUMMY`` mode.
+
+    Also used for synthetic classifier inputs when failure propagation selects
+    ``DUMMY``, independently of this node's output-regression failure mode.
+    """
 
     @infeasible_dummy_value.validator
     def _validate_infeasible_dummy_value(self, _attribute, value):  # noqa: DOC101, DOC103

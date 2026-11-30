@@ -542,15 +542,31 @@ class _MultiStepModelBase(_ModelBase):
         )
 
     def _fit_cross_fitted_classifier(
-        self, node: MultiStepNode, raw_frame: pd.DataFrame
+        self,
+        node: MultiStepNode,
+        raw_frame: pd.DataFrame,
+        *,
+        propagated_inputs: pd.DataFrame | None = None,
+        output_model: Model | None = None,
     ) -> tuple[_MultiStepGPClassifier, dict[str, str]]:
         """Fit a joint-success classifier on leakage-free regression features."""
         input_names = self.dag.context.input_names(node)
         known = raw_frame[FEASIBILITY_LABEL].notna().to_numpy()
+        if propagated_inputs is None:
+            propagated_inputs = pd.DataFrame(columns=list(input_names))
+        real_inputs = raw_frame[list(input_names)]
+        if real_inputs.empty:
+            all_inputs = propagated_inputs[list(input_names)].copy()
+        elif propagated_inputs.empty:
+            all_inputs = real_inputs.copy()
+        else:
+            all_inputs = pd.concat(
+                [real_inputs, propagated_inputs[list(input_names)]], ignore_index=True
+            )
         feature_searchspace, feature_names = _make_feasibility_searchspace(
-            self.dag, node, raw_frame[list(input_names)]
+            self.dag, node, all_inputs
         )
-        if not known.any():
+        if not known.any() and propagated_inputs.empty:
             classifier = _MultiStepGPClassifier()
             target = BinaryTarget(
                 FEASIBILITY_LABEL, success_value=True, failure_value=False
@@ -643,6 +659,37 @@ class _MultiStepModelBase(_ModelBase):
             classifier_frame[feature_name] = values
         labels = raw_frame.iloc[known_positions][FEASIBILITY_LABEL].map(bool)
         classifier_frame[FEASIBILITY_LABEL] = labels.to_numpy(dtype=bool)
+
+        if not propagated_inputs.empty:
+            synthetic_frame = propagated_inputs[list(input_names)].copy()
+            if feature_names:
+                if output_model is None:
+                    raise IncompatibilityError(
+                        f"Node '{node.name}' needs an output model to calculate "
+                        "propagated feasibility features."
+                    )
+                import torch
+
+                from baybe.utils.dataframe import to_tensor
+
+                local_context = _make_local_fit_context(
+                    self.dag.context, node, all_inputs
+                )
+                inputs_comp = to_tensor(local_context.transform(synthetic_frame))
+                with torch.no_grad():
+                    probabilities = _output_probability_features(
+                        node, output_model, inputs_comp.unsqueeze(-2)
+                    )
+                for output_name, feature_name in feature_names.items():
+                    synthetic_frame[feature_name] = (
+                        probabilities[output_name].reshape(-1).detach().cpu().numpy()
+                    )
+            synthetic_frame[FEASIBILITY_LABEL] = False
+            classifier_frame = (
+                synthetic_frame
+                if classifier_frame.empty
+                else pd.concat([classifier_frame, synthetic_frame], ignore_index=True)
+            )
 
         target = BinaryTarget(
             FEASIBILITY_LABEL, success_value=True, failure_value=False
@@ -760,6 +807,7 @@ class _MultiStepModelBase(_ModelBase):
         fed_from_node_data: bool,
         initialize_priors: bool = False,
         feasibility_frames: Mapping[str, pd.DataFrame] | None = None,
+        propagated_feasibility_inputs: Mapping[str, pd.DataFrame] | None = None,
     ) -> None:
         """Fit the node models and publish the resulting context atomically.
 
@@ -773,6 +821,8 @@ class _MultiStepModelBase(_ModelBase):
             initialize_priors: Whether zero/one-row GP outputs should receive an
                 unfit prior or a conditioned prior.
             feasibility_frames: Explicit raw-label frames for configured nodes.
+            propagated_feasibility_inputs: Synthetic local inputs representing
+                failed ancestor paths, separate from all real training frames.
 
         Raises:
             IncompatibilityError: If a frame is missing columns, or raw feasibility
@@ -789,6 +839,15 @@ class _MultiStepModelBase(_ModelBase):
         configured = {
             node.name for node in self.dag.nodes if node.feasibility_conditions
         }
+        propagated_feasibility_inputs = (
+            {}
+            if propagated_feasibility_inputs is None
+            else propagated_feasibility_inputs
+        )
+        if set(propagated_feasibility_inputs) - configured:
+            raise IncompatibilityError(
+                "Propagated feasibility inputs require configured node classifiers."
+            )
         feasibility_frames = {} if feasibility_frames is None else feasibility_frames
         if set(feasibility_frames) != configured:
             raise IncompatibilityError(
@@ -841,6 +900,20 @@ class _MultiStepModelBase(_ModelBase):
                 node,
                 frame[list(input_names)],
                 numerical_measurements_must_be_within_tolerance=not fed_from_node_data,
+                context=self.dag.context,
+            )
+        for node_name, frame in propagated_feasibility_inputs.items():
+            node = self.dag.node_by_name[node_name]
+            input_names = self.dag.context.input_names(node)
+            if not frame.columns.is_unique or set(frame.columns) != set(input_names):
+                raise IncompatibilityError(
+                    f"Propagated inputs for node '{node_name}' must contain exactly "
+                    f"the local input columns {list(input_names)}."
+                )
+            _validate_node_inputs(
+                node,
+                frame[list(input_names)],
+                numerical_measurements_must_be_within_tolerance=False,
                 context=self.dag.context,
             )
         for node_name, frame in feasibility_frames.items():
@@ -999,7 +1072,12 @@ class _MultiStepModelBase(_ModelBase):
 
         for node_name, frame in feasibility_frames.items():
             node = self.dag.node_by_name[node_name]
-            classifier, feature_names = self._fit_cross_fitted_classifier(node, frame)
+            classifier, feature_names = self._fit_cross_fitted_classifier(
+                node,
+                frame,
+                propagated_inputs=propagated_feasibility_inputs.get(node_name),
+                output_model=new_models.get(node_name),
+            )
             new_feasibility[node_name] = classifier
             new_feasibility_feature_names[node_name] = feature_names
 
@@ -1015,6 +1093,8 @@ class _MultiStepModelBase(_ModelBase):
         self,
         node_frames: Mapping[str, pd.DataFrame],
         feasibility_frames: Mapping[str, pd.DataFrame],
+        *,
+        propagated_feasibility_inputs: Mapping[str, pd.DataFrame] | None = None,
     ) -> None:
         """Fit available outputs and initialize missing output and classifier models.
 
@@ -1023,6 +1103,8 @@ class _MultiStepModelBase(_ModelBase):
             feasibility_frames: Raw-label frames for exactly the configured nodes.
                 One shared classifier per configured node is cross-fitted from the
                 raw joint labels and numeric-output posterior features.
+            propagated_feasibility_inputs: Synthetic descendant inputs for failed
+                ancestor paths, used only by feasibility classifiers.
         """
         self._fit_node_frames(
             node_frames,
@@ -1030,6 +1112,7 @@ class _MultiStepModelBase(_ModelBase):
             fed_from_node_data=True,
             initialize_priors=True,
             feasibility_frames=feasibility_frames,
+            propagated_feasibility_inputs=propagated_feasibility_inputs,
         )
 
     def fit_node_data(  # noqa: DOC502
@@ -1362,7 +1445,7 @@ class _MultiStepModelBase(_ModelBase):
             sampling_seed=sampling_seed,
         )[0]
 
-    def draw_terminal_path(
+    def draw_terminal_path(  # noqa: DOC502
         self,
         X: Tensor,
         *,

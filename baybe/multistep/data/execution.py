@@ -73,7 +73,9 @@ def evaluate_configuration(
                 "The evaluator response must have unique measurement columns."
             )
 
-        expected = action.iloc[0].to_dict()
+        expected = {
+            str(column): value for column, value in action.iloc[0].to_dict().items()
+        }
         node = campaign.dag.node_by_name[str(expected[NODE])]
         from baybe.multistep.campaign import _values_match as _parameter_values_match
 
