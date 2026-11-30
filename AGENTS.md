@@ -2,7 +2,7 @@
 
 ## 1. Project Overview
 **BayBE** (Bayesian Back End) is a Python library for Bayesian optimization and
-experimental design. It targets Python 3.10+.
+experimental design. It targets Python 3.11+.
 
 ### Tech Stack
 | Role | Library |
@@ -304,7 +304,7 @@ Three tiers:
 | `flake8`+`pydoclint` | `pydoclint.toml` | Docstring consistency (DOC rules only) |
 | `mypy` | `mypy.ini` | Type checking. `explicit-override`, `unused-ignore` enabled. |
 | `pyrefly` | `pyproject.toml` `[tool.pyrefly]` | Secondary type checker. Run via `pyrefly check`. |
-| `pyupgrade` | `.pre-commit-config.yaml` | Python 3.10+ syntax |
+| `pyupgrade` | `.pre-commit-config.yaml` | Python 3.11+ syntax |
 | `ruff` | `ruff.toml` | Lint (D, E4, E7, E9, E501, F, I, W, PL) + format. Line length 88. |
 | `zizmor` | `.pre-commit-config.yaml` | GitHub Actions security audit |
 
@@ -315,7 +315,7 @@ Tox runs tests in parallel via `pytest-xdist`; for larger local selections use
 Coverage: 70% overall, 45% per-file minimum.
 CI runs on push/PR to `main`/`dev/**`: changelog check, lint, typecheck, audit,
 coretest, fulltest. Docs and benchmarks on releases.
-For each development, ensure `tox -e typecheck-py310` runs without problems.
+For each development, ensure `tox -e typecheck-py311` runs without problems.
 The entire test suite is too expensive to run all the time, but you should select
 relevant tests from `tests/` or newly created tests to validate your developments.
 For a full list of available tox environments and developer commands, see

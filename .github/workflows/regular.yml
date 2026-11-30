@@ -50,8 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'},
-                      {semantic: '3.11', tox: 'py311'},
+        py-version: [ {semantic: '3.11', tox: 'py311'},
                       {semantic: '3.12', tox: 'py312'},
                       {semantic: '3.13', tox: 'py313'}, 
                       {semantic: '3.14', tox: 'py314'},
@@ -76,8 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'},
-                      {semantic: '3.11', tox: 'py311'},
+        py-version: [ {semantic: '3.11', tox: 'py311'},
                       {semantic: '3.12', tox: 'py312'},
                       {semantic: '3.13', tox: 'py313'}, 
                       {semantic: '3.14', tox: 'py314'} ]
@@ -101,8 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'},
-                      {semantic: '3.11', tox: 'py311'},
+        py-version: [ {semantic: '3.11', tox: 'py311'},
                       {semantic: '3.12', tox: 'py312'},
                       {semantic: '3.13', tox: 'py313'},
                       {semantic: '3.14', tox: 'py314'},
@@ -127,8 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'},
-                      {semantic: '3.11', tox: 'py311'},
+        py-version: [ {semantic: '3.11', tox: 'py311'},
                       {semantic: '3.12', tox: 'py312'},
                       {semantic: '3.13', tox: 'py313'},
                       {semantic: '3.14', tox: 'py314'},
@@ -153,8 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'},
-                      {semantic: '3.11', tox: 'py311'},
+        py-version: [ {semantic: '3.11', tox: 'py311'},
                       {semantic: '3.12', tox: 'py312'},
                       {semantic: '3.13', tox: 'py313'},
                       {semantic: '3.14', tox: 'py314'} ]
@@ -191,8 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'},
-                      {semantic: '3.11', tox: 'py311'},
+        py-version: [ {semantic: '3.11', tox: 'py311'},
                       {semantic: '3.12', tox: 'py312'},
                       {semantic: '3.13', tox: 'py313'},
                       {semantic: '3.14', tox: 'py314'},

@@ -148,7 +148,7 @@ jobs:
     needs: [typecheck]
     strategy:
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'}, {semantic: '3.15', tox: 'py315'} ]
+        py-version: [ {semantic: '3.11', tox: 'py311'}, {semantic: '3.15', tox: 'py315'} ]
     name: Core Tests ${{ matrix.py-version.semantic }}
     runs-on: ubuntu-latest
     steps:
@@ -173,7 +173,7 @@ jobs:
     strategy:
       fail-fast: false  # Remove once we have solved the regular "LinAlgErrors"
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'}, {semantic: '3.14', tox: 'py314'} ]
+        py-version: [ {semantic: '3.11', tox: 'py311'}, {semantic: '3.14', tox: 'py314'} ]
     name: Full Tests ${{ matrix.py-version.semantic }}
     runs-on: ubuntu-latest
     steps:
@@ -210,7 +210,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     strategy:
       matrix:
-        py-version: [ {semantic: '3.10', tox: 'py310'} ]
+        py-version: [ {semantic: '3.11', tox: 'py311'} ]
     name: GPU Tests ${{ matrix.py-version.semantic }}
     runs-on: XS-GPU
     steps:

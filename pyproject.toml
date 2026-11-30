@@ -6,14 +6,13 @@ authors = [
 ]
 readme = "README.md"
 license = { text = "Apache-2.0" }
-requires-python =">=3.10,<3.16"
+requires-python = ">=3.11,<3.16"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -76,16 +75,9 @@ chem = [
     "scikit-fingerprints>=1.13.1",
 ]
 
-# NOTE: There is an error in the metadata of onnxruntime version 1.24.1 to 1.24.3.
-# The metadata claims that these versions are compatible with Python 3.10.
-# However, Python 3.10 is not actually supported by versions >=1.24.
-# As this causes issues with dependency resolving, we explicitly set the upper bound
-# for onnxruntime to <1.24 for Python 3.10.
-# See https://github.com/microsoft/onnxruntime/pull/27354 for more details.
 onnx = [
     "onnx>=1.16.0", # see AUDIT NOTE, required by skl2onnx
-    "onnxruntime>=1.15.1,<1.24; python_version < '3.11'",
-    "onnxruntime>=1.15.1; python_version >= '3.11'",   
+    "onnxruntime>=1.15.1",
     "skl2onnx>=1.19.1",
 ]
 
