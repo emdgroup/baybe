@@ -15,22 +15,8 @@ from tests.serialization.utils import assert_roundtrip_consistency
 def test_tfpr_recommender_roundtrip(data: st.DataObject):
     """A serialization roundtrip yields an equivalent object."""
     recommender = data.draw(tfpr_recommenders())
-    dct = converter.unstructure(recommender)
-    assert converter.structure(dct, TFPRRecommender) == recommender
-
-
-@pytest.mark.parametrize(
-    ("weights", "tolerances"),
-    [
-        param(None, None, id="defaults"),
-        param({"t1": 2.5, "t2": 0.0}, {"t1": 0.1, "t2": 0.0}, id="custom"),
-    ],
-)
-def test_private_ranking_settings_survive_nested_roundtrip(weights, tolerances):
-    """The private ranking settings survive a roundtrip inside a meta recommender."""
-    recommender = TFPRRecommender()
-    recommender._weights = weights
-    recommender._tolerances = tolerances
+    # NOTE: Pure recommenders do not provide a JSON interface on their own, so the
+    #   roundtrip is performed via a meta recommender
     assert_roundtrip_consistency(TwoPhaseMetaRecommender(recommender=recommender))
 
 
