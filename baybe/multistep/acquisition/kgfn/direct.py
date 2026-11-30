@@ -11,8 +11,8 @@ from __future__ import annotations
 import hashlib
 import math
 import warnings
-from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, Mapping, NoReturn, cast
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, cast
 
 import numpy as np
 import pandas as pd
@@ -204,7 +204,7 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
         self,
         model: MultiStepModel,
         pending: tuple[_PendingAction, ...] = (),
-    ) -> Callable[[Any, MultiStepNode, Tensor], Tensor]:
+    ) -> NoReturn:
         """Reject nested per-action gain construction.
 
         Args:
@@ -536,8 +536,11 @@ def _make_action_acquisition(
 
     class _ActionAcquisition(BoAcquisitionFunction):
         @override
-        @t_batch_mode_transform(expected_q=1)
-        def forward(self, X):
+        @cast(
+            "Callable[[Callable[..., Tensor]], Callable[..., Tensor]]",
+            t_batch_mode_transform(expected_q=1),
+        )
+        def forward(self, X: Tensor) -> Tensor:
             import torch
 
             score, admissible = evaluate_points(X[..., 0, :])
@@ -657,14 +660,15 @@ def _optimize_action(
 
     if space.dimension == 0:
         candidate = reference.new_empty((1, 0))
-        score, admissible = evaluate_points(candidate)
+        score_tensor, admissible = evaluate_points(candidate)
         if not bool(admissible[0]):
             raise _ExcludedSingletonAction(
                 f"The only action of node '{node.name}' in experiment "
                 f"'{plan.experiment_id}' is excluded by pending state or "
                 "feasibility."
             )
-        best_value = float(score[0].detach())
+        score = float(score_tensor[0].detach())
+        best_value = score
     else:
         from botorch.exceptions.errors import (
             CandidateGenerationError,

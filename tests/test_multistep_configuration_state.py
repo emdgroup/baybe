@@ -122,9 +122,7 @@ def test_configured_context_rejects_foreign_parent_binding_after_json_restore(ca
     serialized["measurements"][3]["parent_refs"]["root"]["index"] = 0
     campaign.data = MultiStepData.from_json(json.dumps(serialized))
 
-    with pytest.raises(
-        IncompatibilityError, match="parent reference.*context binding"
-    ):
+    with pytest.raises(IncompatibilityError, match="parent reference.*context binding"):
         campaign.get_next_configuration_action(experiment_ids[1])
 
 

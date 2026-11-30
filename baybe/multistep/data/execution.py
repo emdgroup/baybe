@@ -16,11 +16,13 @@ if TYPE_CHECKING:
 
 def _values_match(expected: object, actual: object) -> bool:
     """Compare scalar frame values while treating paired missing values equally."""
-    expected_missing = pd.isna(expected)
-    actual_missing = pd.isna(actual)
+    from baybe.multistep.campaign import _is_missing
+
+    expected_missing = _is_missing(expected)
+    actual_missing = _is_missing(actual)
     if expected_missing or actual_missing:
-        return bool(expected_missing and actual_missing)
-    return bool(expected == actual)
+        return expected_missing and actual_missing
+    return expected == actual
 
 
 def evaluate_configuration(

@@ -538,7 +538,7 @@ class _MultiStepModelBase(_ModelBase):
             target,
             measurements,
             label,
-            cast(SurrogateProtocol, template),
+            template,
         )
 
     def _fit_cross_fitted_classifier(
@@ -940,7 +940,7 @@ class _MultiStepModelBase(_ModelBase):
                     )
                 for value in values.loc[present]:
                     _validate_finite_input(output_name, value, node_name)
-                n_present = int(present.sum())
+                n_present = present.sum()
                 if n_present < 2:
                     too_few_outputs.append((output_name, n_present))
                 per_output_frames[output_name] = frame.loc[
@@ -981,16 +981,13 @@ class _MultiStepModelBase(_ModelBase):
                 # Copy retained contexts as well as templates: even a late fit
                 # failure must not mutate published state. Surrogate.fit retains
                 # its cache. Sibling outputs share one complete input search space.
-                fitted_surrogates[output_name] = cast(
-                    SurrogateProtocol,
-                    self._fit_local_model(
-                        node,
-                        output_frames[node_name][output_name],
-                        target,
-                        retained_surrogates.get(output_name, node.surrogate_model),
-                        output_name,
-                        fit_searchspace=fit_searchspaces[node_name],
-                    ),
+                fitted_surrogates[output_name] = self._fit_local_model(
+                    node,
+                    output_frames[node_name][output_name],
+                    target,
+                    retained_surrogates.get(output_name, node.surrogate_model),
+                    output_name,
+                    fit_searchspace=fit_searchspaces[node_name],
                 )
 
             new_surrogates[node_name] = fitted_surrogates
@@ -1384,12 +1381,6 @@ class _MultiStepModelBase(_ModelBase):
 
         Returns:
             Terminal utility values with shape ``(*batch..., q)``.
-
-        Raises:
-            ValueError: If ``sampling_seed`` is invalid.
-            ModelNotTrainedError: If the DAG is not fully fitted.
-            IncompatibilityError: If the input width is incompatible or a node
-                model cannot draw a supported posterior path.
         """
         self._validate_posterior_arguments(X, None, False, {})
         seed = self.sampling_seed if sampling_seed is None else sampling_seed
@@ -1583,7 +1574,6 @@ class _MultiStepModelBase(_ModelBase):
                 local inputs do not match its computational input shape.
         """
         import torch
-        from botorch.models.model import Model
         from botorch.models.utils.assorted import fantasize as fantasize_flag
         from botorch.posteriors.torch import TorchPosterior
         from botorch.sampling.get_sampler import get_sampler
@@ -1624,7 +1614,7 @@ class _MultiStepModelBase(_ModelBase):
                     "fantasy conditioning."
                 ) from ex
         node_models = dict(self._node_models)
-        node_models[node.name] = cast(Model, conditioned)
+        node_models[node.name] = conditioned
         fantasy_model = self.__class__(
             dag=self.dag,
             num_network_samples=self.num_network_samples,
@@ -1733,8 +1723,6 @@ class _MultiStepModelBase(_ModelBase):
         if not observations:
             return self
 
-        from botorch.models.model import Model
-
         node_models = dict(self._node_models)
         for name, (inputs, outputs) in observations.items():
             if name not in self.dag.node_by_name:
@@ -1777,7 +1765,7 @@ class _MultiStepModelBase(_ModelBase):
                     f"The fitted model of node '{name}' does not support "
                     "conditioning on hypothetical observations."
                 ) from ex
-            node_models[name] = cast(Model, conditioned)
+            node_models[name] = conditioned
 
         conditioned_model = self.__class__(
             dag=self.dag,

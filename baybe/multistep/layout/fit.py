@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import warnings
 from collections.abc import Collection
-from typing import TypeAlias, cast
+from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 import pandas as pd
 from attrs import define, field
@@ -30,13 +30,19 @@ from baybe.exceptions import (
 from baybe.objectives.base import Objective
 from baybe.parameters.categorical import TaskParameter
 from baybe.searchspace.core import SearchSpace
-from baybe.surrogates.base import _IDENTITY_TRANSFORM
+from baybe.surrogates.base import _IDENTITY_TRANSFORM, SurrogateProtocol
 from baybe.surrogates.gaussian_process.components.kernel import ICMKernelFactory
-from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
+from baybe.surrogates.gaussian_process.core import (
+    GaussianProcessSurrogate,
+    _ModelContext,
+)
 from baybe.utils.boolean import strtobool
 from baybe.utils.dataframe import handle_missing_values, to_tensor
 
 from .configuration import _ConfigurationSpace, _DiscreteParameterView
+
+if TYPE_CHECKING:
+    from torch import Tensor
 
 _FitInputContext: TypeAlias = SearchSpace | _ConfigurationSpace
 """The fit context of a surrogate: a real search space or a product-free layout."""
@@ -70,7 +76,7 @@ class _LayoutSearchSpaceView:
         """
         return type(self)(self.layout._drop_parameters(names))
 
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> Any:
         """Delegate every other attribute to the underlying layout."""
         return getattr(self.layout, name)
 
@@ -154,7 +160,7 @@ def _make_model_context(
     context: _FitInputContext,
     objective: Objective,
     measurements: pd.DataFrame,
-) -> object:
+) -> _ModelContext | _LayoutModelContext:
     """Create the GP component context for a real or product-free fit context.
 
     Args:
@@ -168,9 +174,7 @@ def _make_model_context(
     if isinstance(context, _ConfigurationSpace):
         return _LayoutModelContext.from_layout(context, objective, measurements)
 
-    from baybe.surrogates.gaussian_process.core import _ModelContext
-
-    return _ModelContext(cast(SearchSpace, context), objective, measurements)
+    return _ModelContext(context, objective, measurements)
 
 
 def _validate_layout_surrogate(surrogate: object, context: _FitInputContext, /) -> None:
@@ -215,8 +219,8 @@ def _fit_gaussian_process_on_layout(
     layout: _ConfigurationSpace,
     objective: Objective,
     measurements: pd.DataFrame,
-    train_x,
-    train_y,
+    train_x: Tensor,
+    train_y: Tensor,
 ) -> None:
     """Fit a Gaussian process surrogate on a product-free layout.
 
@@ -270,13 +274,14 @@ def _fit_gaussian_process_on_layout(
             f"environment variable to a truthy value."
         )
 
-    kernel, mean, likelihood, criterion = surrogate._resolve_components(context)
+    model_context = cast(_ModelContext, context)
+    kernel, mean, likelihood, criterion = surrogate._resolve_components(model_context)
 
     import botorch
 
     ### Input/output scaling
     # NOTE: For GPs, we let BoTorch handle scaling (see [Scaling Workaround] above)
-    input_transform = surrogate._make_input_transform(context)
+    input_transform = surrogate._make_input_transform(model_context)
     outcome_transform = surrogate._make_outcome_transform(train_y)
 
     ### Model construction and fitting
@@ -294,7 +299,7 @@ def _fit_gaussian_process_on_layout(
 
 
 def _fit_layout_surrogate(
-    surrogate: object,
+    surrogate: SurrogateProtocol,
     layout: _ConfigurationSpace,
     objective: Objective,
     measurements: pd.DataFrame,
@@ -320,6 +325,12 @@ def _fit_layout_surrogate(
         ValueError: If the layout contains task parameters but the selected surrogate
             model type does not support transfer learning.
     """
+    if not isinstance(surrogate, GaussianProcessSurrogate):
+        raise IncompatibleSurrogateError(
+            f"Surrogate '{type(surrogate).__name__}' is not supported on the "
+            "product-free input layout. Use a GaussianProcessSurrogate or the real "
+            "search-space fit path."
+        )
     if objective._is_multi_model and not surrogate.supports_multi_output:
         raise IncompatibleSurrogateError(
             f"You attempted to train a single-output surrogate in a "
@@ -362,14 +373,16 @@ def _fit_layout_surrogate(
 
     # The layout is retained as the surrogate's context, so the regular posterior
     # path and the fit cache see exactly what was trained.
-    surrogate._searchspace = layout
+    surrogate._searchspace = cast(SearchSpace, layout)
     surrogate._objective = objective
     surrogate._measurements = measurements
     surrogate._measurements_hash = hash(measurements)
 
     try:
         # Create context-specific transformations
-        surrogate._input_scaler = surrogate._make_input_scaler(layout)
+        surrogate._input_scaler = surrogate._make_input_scaler(
+            cast(SearchSpace, layout)
+        )
         surrogate._output_scaler = surrogate._make_output_scaler(
             objective, measurements
         )
@@ -389,7 +402,7 @@ def _fit_layout_surrogate(
 
         if type(surrogate) is GaussianProcessSurrogate:
             _fit_gaussian_process_on_layout(
-                cast(GaussianProcessSurrogate, surrogate),
+                surrogate,
                 layout,
                 objective,
                 measurements,

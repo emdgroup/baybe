@@ -41,6 +41,8 @@ from baybe.exceptions import (
     IncompatibilityError,
     IncompatibleAcquisitionFunctionError,
 )
+from baybe.parameters.base import DiscreteParameter
+from baybe.parameters.numerical import NumericalContinuousParameter
 from baybe.recommenders.meta.sequential import TwoPhaseMetaRecommender
 from baybe.recommenders.pure.bayesian.botorch.core import BotorchRecommender
 from baybe.recommenders.pure.experimental_feasibility import InfeasibleMeasurementMode
@@ -1046,7 +1048,7 @@ class MultiStepCampaign(SerialMixin):
                 "Multi-step two-phase selection requires a RandomRecommender initial "
                 "stage and a BotorchRecommender acquisition stage."
             )
-        bayesian = cast(BotorchRecommender, self.recommender.recommender)
+        bayesian = self.recommender.recommender
         if bayesian != BotorchRecommender(
             acquisition_function=bayesian.acquisition_function
         ):
@@ -1089,7 +1091,7 @@ class MultiStepCampaign(SerialMixin):
         call_seed = None
         if direct_policy is None:
             if graph_aware:
-                policy = cast(GraphAwareAcquisitionProtocol, acquisition_function)
+                policy = acquisition_function
                 policy.validate_context(self.dag, self.data, batch_size)
             else:
                 assert isinstance(acquisition_function, AcquisitionFunction)
@@ -1262,17 +1264,23 @@ class MultiStepCampaign(SerialMixin):
                     ]
                     sampled: dict[str, Any] = {}
                     for parameter in layout.parameters:
-                        if parameter.is_continuous:
+                        if isinstance(parameter, NumericalContinuousParameter):
                             sampled[parameter.name] = float(
                                 generator.uniform(
                                     parameter.bounds.lower, parameter.bounds.upper
                                 )
                             )
-                        else:
+                        elif isinstance(parameter, DiscreteParameter):
                             values = parameter.active_values
                             sampled[parameter.name] = values[
                                 int(generator.integers(len(values)))
                             ]
+                        else:
+                            raise IncompatibilityError(
+                                f"Cannot sample random input for parameter "
+                                f"'{parameter.name}' of type "
+                                f"'{type(parameter).__name__}'."
+                            )
                     candidate_inputs = {**sampled, **candidate_plan.inputs}
                     if not contains_action(
                         pending, node=name, inputs=candidate_inputs, dag=self.dag
@@ -1290,10 +1298,20 @@ class MultiStepCampaign(SerialMixin):
                         ]
                         if any(parameter.is_continuous for parameter in free):
                             continue
+                        discrete_free = [
+                            parameter
+                            for parameter in free
+                            if isinstance(parameter, DiscreteParameter)
+                        ]
+                        if len(discrete_free) != len(free):
+                            raise IncompatibilityError(
+                                "The random stage cannot enumerate a free input "
+                                "that is neither continuous nor discrete."
+                            )
                         for values in product(
-                            *(parameter.active_values for parameter in free)
+                            *(parameter.active_values for parameter in discrete_free)
                         ):
-                            sampled = dict(zip((p.name for p in free), values))
+                            sampled = dict(zip((p.name for p in discrete_free), values))
                             candidate_inputs = {**sampled, **candidate_plan.inputs}
                             if not contains_action(
                                 pending,

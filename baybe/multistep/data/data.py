@@ -13,6 +13,7 @@ from __future__ import annotations
 import gc
 from collections.abc import Iterable, Mapping
 from itertools import product
+from numbers import Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -1965,7 +1966,7 @@ def _is_finite_observation(value: object, /) -> bool:
         ``True`` only for numeric, finite values. Missing, NaN, and infinite values
         are not usable training observations.
     """
-    if value is None:
+    if not isinstance(value, Real):
         return False
     try:
         return bool(np.isfinite(float(value)))

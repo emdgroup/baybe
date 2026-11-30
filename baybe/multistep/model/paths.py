@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from botorch.posteriors.posterior import Posterior
     from botorch.posteriors.posterior import Posterior as _PosteriorBase
     from botorch.sampling.base import MCSampler
+    from gpytorch.models import ExactGP
     from torch import Tensor
 
     from .network import _MultiStepModelBase
@@ -459,11 +460,12 @@ def _validate_path_models(model: MultiStepModel) -> None:
                     f"'{node_name}', output '{output_name}'; found "
                     f"'{type(component).__name__}'."
                 )
-            if component.batch_shape != torch.Size():
+            batch_shape = cast("torch.Size", component.batch_shape)
+            if batch_shape != torch.Size():
                 raise IncompatibilityError(
                     f"Posterior paths require an unbatched scalar ExactGP for node "
                     f"'{node_name}', output '{output_name}'; found batch shape "
-                    f"{tuple(component.batch_shape)}."
+                    f"{tuple(batch_shape)}."
                 )
             likelihood = getattr(component, "likelihood", None)
             if not isinstance(likelihood, _GaussianLikelihoodBase):
@@ -481,7 +483,7 @@ def _validate_path_models(model: MultiStepModel) -> None:
 
 
 def _draw_node_path(
-    component: Model,
+    component: ExactGP,
     *,
     seed: int,
     prior_sampler: Callable[..., Any] | None = None,
@@ -499,9 +501,15 @@ def _draw_node_path(
     """
     import torch
     from botorch.sampling.pathwise.posterior_samplers import draw_matheron_paths
-    from botorch.sampling.pathwise.prior_samplers import draw_kernel_feature_paths
+    from botorch.sampling.pathwise.prior_samplers import (
+        TPathwisePriorSampler,
+        draw_kernel_feature_paths,
+    )
 
-    sampler = draw_kernel_feature_paths if prior_sampler is None else prior_sampler
+    sampler: TPathwisePriorSampler = cast(
+        "TPathwisePriorSampler",
+        draw_kernel_feature_paths if prior_sampler is None else prior_sampler,
+    )
     reference = next(component.parameters(), None)
     device = torch.device("cpu") if reference is None else reference.device
     devices = (
@@ -509,11 +517,11 @@ def _draw_node_path(
         if device.type == "cuda"
         else []
     )
-    targets = getattr(component, "train_targets", None)
+    targets = cast("Tensor | None", getattr(component, "train_targets", None))
     with torch.random.fork_rng(devices=devices):
         torch.manual_seed(seed)
         if targets is not None and targets.numel() == 0:
-            return sampler(component, sample_shape=torch.Size([1]))
+            return sampler(component, torch.Size([1]))
         return draw_matheron_paths(
             component,
             sample_shape=torch.Size([1]),
@@ -568,9 +576,6 @@ def _make_path_snapshot(
 
     Returns:
         A model snapshot that propagates the drawn paths deterministically.
-
-    Raises:
-        IncompatibilityError: If a node model cannot draw a supported posterior path.
     """
     from botorch.models.model_list_gp_regression import ModelListGP
 
@@ -578,10 +583,13 @@ def _make_path_snapshot(
     snapshot = _snapshot_model(model)
     for node_name in model.dag.topological_order:
         node_model = model.get_node_model(node_name)
-        components = (
-            tuple(node_model.models)
-            if isinstance(node_model, ModelListGP)
-            else (node_model,)
+        components = tuple(
+            cast("ExactGP", component)
+            for component in (
+                node_model.models
+                if isinstance(node_model, ModelListGP)
+                else (node_model,)
+            )
         )
         output_names = model.dag.node_by_name[node_name].output_names
         paths = tuple(
@@ -616,11 +624,6 @@ def _make_terminal_path_value(
     Returns:
         A function mapping candidates with shape ``(*batch..., q, d)`` to terminal
         utilities with shape ``(*batch..., q)``.
-
-    Raises:
-        ValueError: If ``seed`` is invalid.
-        ModelNotTrainedError: If the DAG is not fully fitted.
-        IncompatibilityError: If a node model cannot draw a supported posterior path.
     """
     from ..acquisition.kgfn.gain import compute_terminal_means_from_network_samples
 

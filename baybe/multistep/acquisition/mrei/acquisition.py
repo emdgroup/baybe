@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import gc
 import math
+from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, cast
 
 from attrs import Attribute, define, field
 from attrs.validators import and_, ge, gt, instance_of, not_
@@ -149,11 +150,13 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
     supports_signed_gains: ClassVar[bool] = False
     """Whether finite negative gains are permitted."""
 
+    @override
     @classproperty
     def is_analytic(cls) -> bool:
         """Declare that network Monte Carlo, not an analytic formula, is used."""
         return False
 
+    @override
     @classproperty
     def supports_batching(cls) -> bool:
         """Declare that the campaign accepts one recommendation at a time."""
@@ -183,6 +186,7 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
                 "'observed_max'."
             )
 
+    @override
     @classproperty
     def supports_pending_experiments(cls) -> bool:
         """Declare support for the shared multi-step pending-fantasy branches."""
@@ -228,14 +232,11 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
         """Validate persistent GP-path support for a Thompson reference.
 
         Other reference modes rely on native network posterior samples and do not
-        require this Thompson-specific model support.
+        require this Thompson-specific model support. Validation failures from
+        :func:`~baybe.multistep.model._validate_path_models` propagate unchanged.
 
         Args:
             model: The fitted DAG network model.
-
-        Raises:
-            IncompatibilityError: If a model, likelihood, kernel, or batch shape is
-                unsupported for Matheron paths.
         """
         if self.reference == "thompson_max":
             _validate_path_models(model)
@@ -313,7 +314,10 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
                 """Evaluate network-sample EI against one shared real reference."""
 
                 @override
-                @t_batch_mode_transform(expected_q=1)
+                @cast(
+                    "Callable[[Callable[..., Tensor]], Callable[..., Tensor]]",
+                    t_batch_mode_transform(expected_q=1),
+                )
                 def forward(self, X: Tensor) -> Tensor:
                     samples = _draw_final_utility_samples(
                         branch_model,

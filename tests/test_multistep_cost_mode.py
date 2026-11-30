@@ -1181,7 +1181,7 @@ def test_random_stage_exhausts_discrete_space_without_spurious_failure() -> None
     actions = campaign._recommend_random(200, base_seed=0, purpose="direct-random")
 
     assert len(actions) == 200
-    assert set(actions["x"]) == set(float(i) for i in range(200))
+    assert set(actions["x"]) == {float(i) for i in range(200)}
 
 
 @pytest.mark.parametrize(

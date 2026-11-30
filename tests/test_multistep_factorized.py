@@ -12,7 +12,7 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 from baybe.exceptions import IncompatibilityError
-from baybe.multistep import MultiStepDAG, MultiStepNode
+from baybe.multistep import MultiStepContext, MultiStepDAG, MultiStepNode
 from baybe.multistep.layout import _ConfigurationSpace, _fit_layout_surrogate
 from baybe.objectives.single import SingleTargetObjective
 from baybe.parameters.categorical import CategoricalParameter
@@ -97,7 +97,9 @@ def _forbid_product_builders(monkeypatch) -> list[tuple]:
     return calls
 
 
-def _legacy_fit_context(context, node, frame):
+def _legacy_fit_context(
+    context: MultiStepContext, node: MultiStepNode, frame: pd.DataFrame
+):
     """Build a small real search space as an independent legacy fit oracle.
 
     Args:

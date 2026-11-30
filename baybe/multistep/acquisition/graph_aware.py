@@ -12,6 +12,7 @@ import pandas as pd
 from attrs import evolve
 
 from baybe.exceptions import IncompatibilityError, InfeasibilityError
+from baybe.parameters.base import DiscreteParameter
 from baybe.parameters.numerical import NumericalContinuousParameter
 
 from ..dag import MultiStepDAG
@@ -64,7 +65,11 @@ def _make_node_actions(
     for plan in plans:
         name = plan.node
         node = dag.node_by_name[name]
-        discrete = [parameter for parameter in node.inputs if parameter.is_discrete]
+        discrete = [
+            parameter
+            for parameter in node.inputs
+            if isinstance(parameter, DiscreteParameter)
+        ]
         for values in product(*(parameter.active_values for parameter in discrete)):
             own = dict(zip((parameter.name for parameter in discrete), values))
             fixed_inputs = {**own, **plan.inputs}
@@ -243,6 +248,11 @@ def _optimize_node_actions(
             acq_function=acquisition, q=1, choices=choices
         )
 
+    if candidate is None or score is None:
+        raise IncompatibilityError(
+            f"The optimizer did not return a candidate and score for node "
+            f"'{node.name}'."
+        )
     if torch.isnan(score).any() or torch.isposinf(score).any():
         raise IncompatibilityError(
             f"The optimizer returned an invalid score for node '{node.name}'."

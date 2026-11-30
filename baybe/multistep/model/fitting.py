@@ -20,13 +20,17 @@ from typing_extensions import override
 
 from baybe.exceptions import IncompatibilityError, ModelNotTrainedError
 from baybe.kernels.base import Kernel
+from baybe.parameters.base import DiscreteParameter
 from baybe.recommenders.pure.experimental_feasibility import (
     InfeasibleMeasurementMode,
     _GaussianProcessClassifier,
 )
 from baybe.searchspace.core import SearchSpace
 from baybe.surrogates.base import SurrogateProtocol
-from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
+from baybe.surrogates.gaussian_process.core import (
+    GaussianProcessSurrogate,
+    _ModelContext,
+)
 from baybe.surrogates.gaussian_process.presets.baybe import (
     KERNEL_FACTORY as BAYBE_DEFAULT_KERNEL_FACTORY,
 )
@@ -73,7 +77,9 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
 
     _is_prior: bool = field(default=False, init=False)
 
-    def initialize_prior(self, context: _FitInputContext, objective: Objective) -> None:
+    def initialize_prior(
+        self, context: _ConfigurationSpace, objective: Objective
+    ) -> None:
         """Construct the unconditioned classifier without adding observations."""
         import torch
         from botorch.exceptions import InputDataWarning, UserInputWarning
@@ -91,9 +97,10 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
             columns=[*context.parameter_names, FEASIBILITY_LABEL]
         )
         model_context = _make_model_context(context, objective, measurements)
-        kernel = BAYBE_DEFAULT_KERNEL_FACTORY(context, objective, measurements)
+        searchspace = cast(SearchSpace, context)
+        kernel = BAYBE_DEFAULT_KERNEL_FACTORY(searchspace, objective, measurements)
         if isinstance(kernel, Kernel):
-            kernel = kernel.to_gpytorch(context)
+            kernel = kernel.to_gpytorch(searchspace)
         # Inducing locations define the approximation only; no labels are supplied
         # and prior predictions below bypass the variational distribution entirely.
         inducing = torch.zeros((1, n_features), dtype=torch.double)
@@ -106,12 +113,14 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
                 likelihood=BernoulliLikelihood(),
                 covar_module=kernel,
                 mean_module=ZeroMean(),
-                input_transform=self._make_input_transform(model_context),
+                input_transform=self._make_input_transform(
+                    cast(_ModelContext, model_context)
+                ),
             )
-        self._searchspace = context
+        self._searchspace = searchspace
         self._objective = objective
         self._measurements = measurements
-        self._input_scaler = self._make_input_scaler(context)
+        self._input_scaler = self._make_input_scaler(searchspace)
         self._output_scaler = self._make_output_scaler(objective, measurements)
         self._model = model
         self._is_prior = True
@@ -136,6 +145,10 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
     def _fit(self, train_x: Tensor, train_y: Tensor) -> None:
         """Fit variational class probabilities and kernel hyperparameters.
 
+        Args:
+            train_x: Training inputs in computational representation.
+            train_y: Training labels.
+
         Raises:
             IncompatibilityError: If the classifier input has no features.
         """
@@ -159,12 +172,16 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
         assert self._measurements is not None
 
         fit_context = self._searchspace
-        context = _make_model_context(fit_context, self._objective, self._measurements)
+        context = cast(
+            _ModelContext,
+            _make_model_context(fit_context, self._objective, self._measurements),
+        )
+        searchspace = fit_context
         kernel = BAYBE_DEFAULT_KERNEL_FACTORY(
-            context.searchspace, context.objective, context.measurements
+            searchspace, context.objective, context.measurements
         )
         if isinstance(kernel, Kernel):
-            kernel = kernel.to_gpytorch(context.searchspace)
+            kernel = kernel.to_gpytorch(searchspace)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", InputDataWarning)
             warnings.simplefilter("ignore", UserInputWarning)
@@ -190,6 +207,13 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
     @override
     def posterior_probabilities(self, candidates_comp: Tensor, /) -> Tensor:
         """Return integrated class probabilities from the fitted GP.
+
+        Args:
+            candidates_comp: Candidate configurations in computational
+                representation.
+
+        Returns:
+            The positive-class probability for each candidate.
 
         Raises:
             ModelNotTrainedError: If the classifier has not been fitted successfully.
@@ -273,7 +297,7 @@ def _make_feasibility_searchspace(
             NumericalContinuousParameter(candidate, bounds=(0.0, 1.0))
         )
     parameters = [*base.parameters, *probability_parameters]
-    context: _FitInputContext = _ConfigurationSpace.from_parameters(parameters)
+    context = _ConfigurationSpace.from_parameters(parameters)
     return context, feature_names
 
 
@@ -339,6 +363,9 @@ def _interval_probability(
             output's position in the node bundle. The product-free out-of-fold path
             fits one independent single-output posterior per output and passes ``0``
             so that the posterior is not indexed with the bundle position.
+
+    Returns:
+        The posterior probability mass inside the joint feasibility interval.
     """
     conditions = tuple(
         condition
@@ -364,12 +391,12 @@ def _interval_probability(
         torch.finfo(standard_deviation.dtype).eps
     )
     lower_bounds = [
-        cast(float, condition.threshold)
+        condition.threshold
         for condition in conditions
         if condition.operator == ">=" and condition.threshold is not None
     ]
     upper_bounds = [
-        cast(float, condition.threshold)
+        condition.threshold
         for condition in conditions
         if condition.operator == "<=" and condition.threshold is not None
     ]
@@ -422,7 +449,7 @@ def _make_regression_training_frames(
     """Apply one node's failure mode to raw rows without changing their labels."""
     input_names = dag.context.input_names(node)
     mode = node.infeasible_measurement_mode
-    records = raw_frame.to_dict(orient="records")
+    records = cast(list[dict[str, Any]], raw_frame.to_dict(orient="records"))
 
     def is_failure(record: Mapping[str, Any]) -> bool:
         """Recognize a known failure without treating unknown labels as failures."""
@@ -609,7 +636,7 @@ def _validate_network_fit_context(
         discrete_parameters = [
             parameter
             for parameter in expected_parameters.values()
-            if parameter.is_discrete
+            if isinstance(parameter, DiscreteParameter)
         ]
         discrete_names = [parameter.name for parameter in discrete_parameters]
         # The number of possible discrete combinations is known arithmetically
@@ -843,10 +870,10 @@ def _make_local_surrogate(
     if isinstance(fit_context, _ConfigurationSpace):
         _ensure_layout_local_surrogate(node, surrogate, label)
     if len(measurements) >= 2:
-        if fit_context is not None and isinstance(fit_context, _ConfigurationSpace):
+        if isinstance(fit_context, _ConfigurationSpace):
             _fit_layout_surrogate(surrogate, fit_context, objective, measurements)
         else:
-            surrogate.fit(cast(SearchSpace, fit_context), objective, measurements)
+            surrogate.fit(fit_context, objective, measurements)
         return surrogate
 
     if not isinstance(surrogate, GaussianProcessSurrogate):
@@ -868,7 +895,11 @@ def _make_local_surrogate(
         from baybe.utils.dataframe import to_tensor
 
         prior_measurements = measurements.iloc[:0].copy()
-        context = _make_model_context(fit_context, objective, prior_measurements)
+        context = cast(
+            _ModelContext,
+            _make_model_context(fit_context, objective, prior_measurements),
+        )
+        searchspace = cast(SearchSpace, fit_context)
         kernel, mean, likelihood, _ = surrogate._resolve_components(context)
         train_x, train_y = to_tensor(
             pd.DataFrame(columns=fit_context.comp_rep_columns),
@@ -890,11 +921,11 @@ def _make_local_surrogate(
             covar_module=kernel,
             likelihood=likelihood,
         )
-        surrogate._searchspace = fit_context
+        surrogate._searchspace = searchspace
         surrogate._objective = objective
         surrogate._measurements = prior_measurements
         surrogate._measurements_hash = hash_measurements(prior_measurements)
-        surrogate._input_scaler = surrogate._make_input_scaler(fit_context)
+        surrogate._input_scaler = surrogate._make_input_scaler(searchspace)
         surrogate._output_scaler = surrogate._make_output_scaler(
             objective, prior_measurements
         )

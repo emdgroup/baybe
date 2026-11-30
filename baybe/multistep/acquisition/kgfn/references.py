@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from baybe.exceptions import IncompatibilityError
+from baybe.parameters.base import DiscreteParameter
 from baybe.parameters.numerical import NumericalContinuousParameter
 
 from ...layout.configuration import (
@@ -146,7 +147,9 @@ def _local_points(
         parameter.name: index for index, parameter in enumerate(continuous)
     }
     bounds = space.bounds
-    max_range = float((bounds.loc["max"] - bounds.loc["min"]).max())
+    max_range = float(
+        np.max(np.asarray(bounds.loc["max"] - bounds.loc["min"], dtype=float))
+    )
     if not np.isfinite(max_range) or max_range <= 0:
         raise IncompatibilityError(
             "The DAG parameter ranges must have a positive finite width."
@@ -177,12 +180,17 @@ def _local_points(
         for parameter in space.parameters:
             if isinstance(parameter, NumericalContinuousParameter):
                 lower, upper = parameter.bounds.to_tuple()
-                base = float(observed.loc[0, parameter.name])
+                base = float(np.asarray(observed.loc[0, parameter.name], dtype=float))
                 offset = steps[local_index, continuous_index[parameter.name]]
                 row[parameter.name] = float(np.clip(base + offset, lower, upper))
-            else:
+            elif isinstance(parameter, DiscreteParameter):
                 levels = parameter.active_values
                 row[parameter.name] = levels[int(rng.integers(len(levels)))]
+            else:
+                raise IncompatibilityError(
+                    f"Cannot sample local search points for parameter "
+                    f"'{parameter.name}' of type '{type(parameter).__name__}'."
+                )
         rows.append(row)
 
     comp_rep = space.transform(pd.DataFrame(rows, columns=space.parameter_names))

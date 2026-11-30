@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 from attrs import define, field
 from attrs.validators import deep_iterable, instance_of
+from typing_extensions import override
 
 from baybe.acquisition.acqfs import (
     qExpectedImprovement as BayBEqExpectedImprovement,
@@ -51,8 +52,8 @@ if TYPE_CHECKING:
 def _ordered_parameters(parameters: Sequence[Parameter]) -> tuple[Parameter, ...]:
     """Return parameters in search-space order: discrete first, then continuous."""
     return (
-        *sort_parameters(p for p in parameters if p.is_discrete),
-        *sort_parameters(p for p in parameters if p.is_continuous),
+        *sort_parameters([p for p in parameters if p.is_discrete]),
+        *sort_parameters([p for p in parameters if p.is_continuous]),
     )
 
 
@@ -112,6 +113,9 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
 def _validate_active_levels(parameter: Parameter) -> None:
     """Check that every declared active level has a complete encoding row.
 
+    Args:
+        parameter: The parameter whose active levels are validated.
+
     Raises:
         IncompatibilityError: If the parameter declares no active levels or an
             active level is missing from the parameter's computational
@@ -138,6 +142,9 @@ def _validate_active_levels(parameter: Parameter) -> None:
 
 def _validate_parameter_definitions(parameters: Sequence[Parameter]) -> None:
     """Validate names, levels, encodings, and generated columns parameter-wise.
+
+    Args:
+        parameters: The parameter definitions to validate.
 
     Raises:
         IncompatibilityError: If names or generated comp-rep columns are not
@@ -224,8 +231,14 @@ class _ConfigurationSpace:
     def __attrs_post_init__(self) -> None:
         """Derive immutable layout metadata from the owned parameters."""
         comp_parameters = _ordered_parameters(self.parameters)
-        discrete = tuple(p for p in comp_parameters if p.is_discrete)
-        continuous = tuple(p for p in comp_parameters if p.is_continuous)
+        discrete = tuple(p for p in comp_parameters if isinstance(p, DiscreteParameter))
+        continuous = tuple(
+            p
+            for p in comp_parameters
+            if isinstance(
+                p, (NumericalContinuousParameter, _FixedNumericalContinuousParameter)
+            )
+        )
         object.__setattr__(self, "_comp_parameters", comp_parameters)
         object.__setattr__(
             self, "parameter_names", tuple(p.name for p in self.parameters)
@@ -302,21 +315,26 @@ class _ConfigurationSpace:
         return cls(parameters=_ordered_parameters(parameters))
 
     @property
-    def _continuous_parameters(self) -> tuple[NumericalContinuousParameter, ...]:
+    def _continuous_parameters(
+        self,
+    ) -> tuple[NumericalContinuousParameter | _FixedNumericalContinuousParameter, ...]:
         """The continuous parameters in computational representation order."""
         return tuple(
-            cast(NumericalContinuousParameter, parameter)
+            parameter
             for parameter in self._comp_parameters
-            if parameter.is_continuous
+            if isinstance(
+                parameter,
+                (NumericalContinuousParameter, _FixedNumericalContinuousParameter),
+            )
         )
 
     @property
     def _discrete_parameters(self) -> tuple[DiscreteParameter, ...]:
         """The discrete parameters in computational representation order."""
         return tuple(
-            cast(DiscreteParameter, parameter)
+            parameter
             for parameter in self._comp_parameters
-            if parameter.is_discrete
+            if isinstance(parameter, DiscreteParameter)
         )
 
     @property
@@ -510,7 +528,7 @@ class _ConfigurationSpace:
         rng = np.random.default_rng(sampling_seed)
         values: dict[str, Any] = {}
         for parameter in self.parameters:
-            if parameter.is_discrete:
+            if isinstance(parameter, DiscreteParameter):
                 allowed = parameter.active_values
                 values[parameter.name] = [
                     allowed[int(index)]
@@ -795,39 +813,43 @@ def _validate_optimizer_api(*, has_discrete_parameters: bool) -> None:
     """Verify the installed continuous or mixed optimizer signature."""
     try:
         from botorch.optim import optimize_acqf
-
-        if has_discrete_parameters:
-            from botorch.optim import optimize_acqf_mixed_alternating
     except ImportError as ex:
         raise IncompatibleAcquisitionFunctionError(
             "The installed BoTorch version lacks an API required for complete-"
             "configuration optimization."
         ) from ex
     required = {"acq_function", "bounds", "q", "num_restarts", "raw_samples", "options"}
-    if has_discrete_parameters:
-        _require_parameters(
-            optimize_acqf_mixed_alternating,
-            {
-                "acq_function",
-                "bounds",
-                "cat_dims",
-                "discrete_dims",
-                "options",
-                "q",
-                "raw_samples",
-                "num_restarts",
-                "sequential",
-                "fixed_features",
-            },
-            label="optimize_acqf_mixed_alternating",
-        )
-        _require_documented_options(
-            optimize_acqf_mixed_alternating,
-            _MIXED_OPTIMIZER_OPTIONS,
-            label="optimize_acqf_mixed_alternating",
-        )
-    else:
+    if not has_discrete_parameters:
         _require_parameters(optimize_acqf, required, label="optimize_acqf")
+        return
+    try:
+        from botorch.optim import optimize_acqf_mixed_alternating
+    except ImportError as ex:
+        raise IncompatibleAcquisitionFunctionError(
+            "The installed BoTorch version lacks an API required for complete-"
+            "configuration optimization."
+        ) from ex
+    _require_parameters(
+        optimize_acqf_mixed_alternating,
+        {
+            "acq_function",
+            "bounds",
+            "cat_dims",
+            "discrete_dims",
+            "options",
+            "q",
+            "raw_samples",
+            "num_restarts",
+            "sequential",
+            "fixed_features",
+        },
+        label="optimize_acqf_mixed_alternating",
+    )
+    _require_documented_options(
+        optimize_acqf_mixed_alternating,
+        _MIXED_OPTIMIZER_OPTIONS,
+        label="optimize_acqf_mixed_alternating",
+    )
 
 
 def make_configuration_acquisition(
@@ -911,6 +933,12 @@ def make_configuration_acquisition(
     ).unsqueeze(-2)
     model_adapter = _make_acquisition_model_adapter(model)
     posterior = model_adapter.posterior(reference_candidates)
+    from botorch.posteriors import TorchPosterior
+
+    if not isinstance(posterior, TorchPosterior):
+        raise IncompatibilityError(
+            "Complete-configuration acquisition requires a Torch posterior."
+        )
     objective = dag.objective.to_botorch()
     reference_utilities = objective(posterior.mean, reference_candidates)
     if (
@@ -962,7 +990,11 @@ def make_comp_rep_acquisition(
     from botorch.utils.transforms import t_batch_mode_transform
 
     class _CompRepAcquisition(BoAcquisitionFunction):
-        @t_batch_mode_transform(expected_q=1)
+        @override
+        @cast(
+            "Callable[[Callable[..., Tensor]], Callable[..., Tensor]]",
+            t_batch_mode_transform(expected_q=1),
+        )
         def forward(self, X: Tensor) -> Tensor:
             result = value(X[..., 0, :])
             if result.shape != X.shape[:-2]:
@@ -1061,7 +1093,7 @@ class _ConfigurationCodeSpace:
             if parameter.name not in self.pinned:
                 continue
             value = self.pinned[parameter.name]
-            if parameter.is_discrete:
+            if isinstance(parameter, DiscreteParameter):
                 if value not in parameter.active_values:
                     raise IncompatibilityError(
                         f"Fixed value for '{parameter.name}' must be an active level."
@@ -1138,10 +1170,8 @@ class _ConfigurationCodeSpace:
             fixed: Experimental parameter values to hold fixed.
 
         Returns:
-            The corresponding code space.
-
-        Raises:
-            IncompatibilityError: If a fixed name or value is invalid.
+            The corresponding code space. Validation errors raised during
+            construction propagate unchanged.
         """
         return cls(layout=layout, pinned={} if fixed is None else fixed)
 
@@ -1183,7 +1213,7 @@ class _ConfigurationCodeSpace:
         position = 0
         pieces: list[Tensor] = []
         for parameter in self.layout._comp_parameters:
-            if not parameter.is_discrete:
+            if not isinstance(parameter, DiscreteParameter):
                 if parameter.name in self.pinned:
                     pieces.append(
                         codes.new_full(
@@ -1287,7 +1317,11 @@ def _make_code_space_acquisition(
     class _CodeSpaceAcquisition(BoAcquisitionFunction):
         """Decode code-space candidates before evaluating the acquisition."""
 
-        @t_batch_mode_transform(expected_q=1)
+        @override
+        @cast(
+            "Callable[[Callable[..., Tensor]], Callable[..., Tensor]]",
+            t_batch_mode_transform(expected_q=1),
+        )
         def forward(self, X: Tensor) -> Tensor:
             return acquisition(code_space.decode(X[..., 0, :]).unsqueeze(-2))
 
@@ -1323,14 +1357,10 @@ def optimize_configuration_comp_rep(
 
     Returns:
         One comp-rep row with shape ``(1, d)`` and its acquisition value.
+        Validation and optimizer errors propagate unchanged.
 
     Raises:
-        IncompatibleAcquisitionFunctionError: If a required optimization API is
-            unsupported.
-        TypeError: If one of the seed/count arguments is not a genuine integer.
-        ValueError: If seed/count relationships are invalid.
-        IncompatibilityError: If a fixed name or value is invalid, the candidate is
-            invalid, or free columns lie outside their bounds.
+        IncompatibilityError: If the optimizer returns no candidate.
     """
     import torch
 
@@ -1383,6 +1413,10 @@ def optimize_configuration_comp_rep(
                 options=dict(_MIXED_OPTIMIZER_SETTINGS),
                 fixed_features=None,
             )
+            if candidate is None or value is None:
+                raise IncompatibilityError(
+                    "Configuration optimization did not return a candidate."
+                )
             candidate = _validated_candidate(candidate, code_space.dimension)
             code_space.validate_codes(candidate)
             point = code_space.decode(candidate)
@@ -1399,6 +1433,10 @@ def optimize_configuration_comp_rep(
                 raw_samples=raw_samples,
                 options={"maxiter": 200, "batch_limit": 1},
             )
+            if candidate is None or value is None:
+                raise IncompatibilityError(
+                    "Configuration optimization did not return a candidate."
+                )
             point = code_space.decode(
                 _validated_candidate(candidate, code_space.dimension)
             )
@@ -1537,7 +1575,7 @@ def configuration_from_comp_rep(
             row[parameter.name] = float(
                 min(
                     parameter.active_values,
-                    key=lambda value: abs(value - requested),
+                    key=lambda value: abs(float(value) - requested),
                 )
             )
         elif isinstance(parameter, CategoricalParameter):
@@ -1584,13 +1622,7 @@ def optimize_configuration(
 
     Returns:
         One experimental-representation row in DAG parameter declaration order.
-
-    Raises:
-        IncompatibilityError: If the optimizer returns invalid candidate values.
-        IncompatibleAcquisitionFunctionError: If a required optimization API is
-            unsupported.
-        TypeError: If one of the seed/count arguments is not a genuine integer.
-        ValueError: If seed/count relationships are invalid.
+        Validation and optimizer errors propagate unchanged.
     """
     _validate_optimizer_arguments(
         sampling_seed=sampling_seed,

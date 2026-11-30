@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal
 from attrs import define
 
 from baybe.exceptions import IncompatibilityError
+from baybe.objectives.botorch import ChainedMCObjective
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -112,8 +113,9 @@ def compute_terminal_means_from_network_samples(
     # objective's end-to-end target transformations and scalarization instead.
     objective_function = dag.objective._full_transformation
     objective_function.to(device=samples.device, dtype=samples.dtype)
-    for component in getattr(objective_function, "objectives", ()):
-        component.to(device=samples.device, dtype=samples.dtype)
+    if isinstance(objective_function, ChainedMCObjective):
+        for component in objective_function.objectives:
+            component.to(device=samples.device, dtype=samples.dtype)
     utilities = objective_function(objective_samples, None)
     if utilities.shape != samples.shape[:-1] or not torch.isfinite(utilities).all():
         raise IncompatibilityError(
