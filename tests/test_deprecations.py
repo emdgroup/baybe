@@ -1172,18 +1172,10 @@ def test_deprecated_constraints_arguments_deserialization():
     assert actual == expected
 
 
-@pytest.mark.parametrize(
-    ("arg", "error"), [("empty_encoding", False), ("comp_rep", True)]
-)
-def test_deprecated_subspace_discrete_arguments(arg, error):
-    """Providing deprecated arguments to `SubspaceDiscrete` raises an error / a warning."""  # noqa
-    context = (
-        pytest.raises(DeprecationError, match=f"Providing '{arg}'")
-        if error
-        else pytest.warns(DeprecationWarning, match=f"Providing '{arg}'")
-    )
-    with context:
-        SubspaceDiscrete(candidates=EmptyCandidates(), **{arg: 0})
+def test_deprecated_subspace_discrete_argument():
+    """Providing the deprecated ``comp_rep`` argument raises an error."""
+    with pytest.raises(DeprecationError, match="Providing 'comp_rep'"):
+        SubspaceDiscrete(candidates=EmptyCandidates(), comp_rep=0)
 
 
 def test_deprecated_parameters_exp_rep_conversion():
@@ -1229,33 +1221,22 @@ def test_deprecated_parameters_exp_rep_positional(use_kw_exp_rep):
     assert actual == expected
 
 
-def test_deprecated_empty_encoding_from_product():
-    """Passing `empty_encoding` to `SubspaceDiscrete.from_product` raises a warning."""  # noqa
-    with pytest.warns(DeprecationWarning, match="Providing 'empty_encoding'"):
-        SubspaceDiscrete.from_product(
-            parameters=[NumericalDiscreteParameter("p", [0, 1])],
-            empty_encoding=True,
-        )
-
-
-def test_deprecated_empty_encoding_from_dataframe():
-    """Passing `empty_encoding` to `SubspaceDiscrete.from_dataframe` raises a warning."""  # noqa
-    with pytest.warns(DeprecationWarning, match="Providing 'empty_encoding'"):
-        SubspaceDiscrete.from_dataframe(
-            parameters=[NumericalDiscreteParameter("p", [0, 1])],
-            df=pd.DataFrame({"p": [0, 1]}),
-            empty_encoding=True,
-        )
-
-
-def test_deprecated_discrete_subspace_deserialization():
-    """Deserialization from legacy JSON with deprecated keys raises the right signal."""
+def test_discrete_subspace_deserialization_with_legacy_keys():
+    """Deserialization drops ``empty_encoding`` from legacy representations."""
     p = NumericalDiscreteParameter("p", [0, 1])
     expected = SubspaceDiscrete.from_product(parameters=[p])
     base_dict = expected.to_dict()
 
-    with pytest.warns(DeprecationWarning, match="empty_encoding"):
-        actual = SubspaceDiscrete.from_dict(base_dict | {"empty_encoding": False})
+    actual = SubspaceDiscrete.from_dict(base_dict | {"empty_encoding": False})
+    assert actual == expected
+
+    constructor_dict = {
+        "constructor": "from_product",
+        "parameters": [p.to_dict()],
+        "constraints": [],
+        "empty_encoding": False,
+    }
+    actual = SubspaceDiscrete.from_dict(constructor_dict)
     assert actual == expected
 
     with pytest.raises(DeprecationError, match="comp_rep"):

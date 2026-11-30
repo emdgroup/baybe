@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `SearchSpace`
 - `SubspaceDiscrete.get_candidates` now returns only the experimental representation
   instead of a tuple of experimental and computational representations
+- `SearchSpace`/`SubspaceDiscrete` generation methods no longer accept `empty_encoding`
 - Optional/secondary fields of discrete parameter classes are now keyword-only
 - `df_apply_permutation_augmentation` has a different interface and now expects
   permutation groups instead of column groups
@@ -201,7 +202,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SubspaceDiscrete(parameters, exp_rep)` constructor call style
   (use `SubspaceDiscrete.from_dataframe(parameters, exp_rep)` or
   `SubspaceDiscrete(candidates=TableCandidates(parameters, exp_rep))` instead)
-- `SubspaceDiscrete` ignores any `empty_encoding` when provided
 - `SubspaceDiscrete` no longer accepts a `comp_rep` argument
 - `SearchSpace.constraints` and `SubspaceDiscrete.constraints`.
   For discrete spaces, the concept of space-filtering constraints is only meaningful

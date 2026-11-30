@@ -123,7 +123,6 @@ class SubspaceDiscrete(SerialMixin):
         *,
         parameters: Sequence[DiscreteParameter] | UnspecifiedType = UNSPECIFIED,
         exp_rep: pd.DataFrame | UnspecifiedType = UNSPECIFIED,
-        empty_encoding: bool | UnspecifiedType = UNSPECIFIED,
         constraints: Sequence[DiscreteConstraint] | UnspecifiedType = UNSPECIFIED,
         comp_rep: Any | UnspecifiedType = UNSPECIFIED,
     ) -> None:
@@ -163,10 +162,6 @@ class SubspaceDiscrete(SerialMixin):
             candidates = TableCandidates(
                 parameters, normalize_input_dtypes(exp_rep, parameters)
             )
-
-        # --- empty_encoding ---
-        if empty_encoding is not UNSPECIFIED:
-            _deprecate_argument("empty_encoding", error=False, stacklevel=3)
 
         # --- comp_rep ---
         if comp_rep is not UNSPECIFIED:
@@ -259,7 +254,6 @@ class SubspaceDiscrete(SerialMixin):
         cls,
         parameters: Sequence[DiscreteParameter],
         constraints: Sequence[DiscreteConstraint] = (),
-        empty_encoding: bool | None = None,
     ) -> Self:
         """See :class:`baybe.searchspace.core.SearchSpace`."""
         validate_parameters(parameters, allow_empty=True)
@@ -282,13 +276,9 @@ class SubspaceDiscrete(SerialMixin):
             validate_constraints(filtering_constraints, parameters)
             candidates = EmptyCandidates()
 
-        extra: dict[str, Any] = (
-            {"empty_encoding": empty_encoding} if empty_encoding is not None else {}
-        )
         return cls(
             candidates=candidates,
             batch_constraints=batch_constraints,
-            **extra,
         )
 
     @classmethod
@@ -297,7 +287,6 @@ class SubspaceDiscrete(SerialMixin):
         df: pd.DataFrame,
         parameters: Sequence[DiscreteParameter] | None = None,
         batch_constraints: Collection[DiscreteBatchConstraint] = (),
-        empty_encoding: bool | None = None,
     ) -> Self:
         """Create a discrete subspace with a specified set of configurations.
 
@@ -316,7 +305,6 @@ class SubspaceDiscrete(SerialMixin):
                 :func:`baybe.parameters.utils.get_parameters_from_dataframe`.
             batch_constraints: Optional batch constraints to be applied at
                 recommendation time.
-            empty_encoding: Ignore! For backwards compatibility only.
 
         Returns:
             The created discrete subspace.
@@ -352,13 +340,9 @@ class SubspaceDiscrete(SerialMixin):
         # Ensure dtype consistency
         df = normalize_input_dtypes(df, parameters)
 
-        extra: dict[str, Any] = (
-            {"empty_encoding": empty_encoding} if empty_encoding is not None else {}
-        )
         return cls(
             candidates=TableCandidates(parameters, df),
             batch_constraints=batch_constraints,
-            **extra,
         )
 
     @classmethod
@@ -1031,10 +1015,8 @@ def _structure_subspace_discrete(specs: dict, cls: type) -> SubspaceDiscrete:
             unstructure_as=CandidatesProtocol,
         )
 
-    # Drop legacy ``empty_encoding`` key
-    if "empty_encoding" in specs:
-        _deprecate_argument("empty_encoding", error=False, stacklevel=2)
-        specs.pop("empty_encoding")
+    # Discard ``empty_encoding`` from legacy serialized representations.
+    specs.pop("empty_encoding", None)
 
     # Reject legacy ``comp_rep`` key
     if "comp_rep" in specs:
