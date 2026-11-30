@@ -234,6 +234,7 @@ def _make_filtered_cartesian_product(
         commutative_filters, non_commutative_filters = _partition_filters(filters)
         pending_commutative = list(commutative_filters)
         pending_non_commutative = list(non_commutative_filters)
+
         for next_frame in [None, *frames[1:]]:
             if next_frame is not None:
                 product = product.join(next_frame, how="cross")
@@ -247,16 +248,11 @@ def _make_filtered_cartesian_product(
                     product, pending_non_commutative, sequential=True
                 )
 
-        # Any filter still pending here cannot become applicable later. Force it to run
-        # so the backend reports the actual problem instead of silently dropping it.
-        if pending_commutative:
-            product = _filter_dataframe(product, *pending_commutative)
-
-        if pending_non_commutative:
-            product, pending_non_commutative = _apply_evaluable_filters(
-                product, pending_non_commutative, sequential=True
-            )
-        assert not pending_non_commutative
+        # The full schema is now available, so remaining filters cannot become
+        # evaluable later. Apply them once to raise the usual error for invalid filters.
+        pending_filters = [*pending_commutative, *pending_non_commutative]
+        if pending_filters:
+            product = _filter_dataframe(product, *pending_filters)
 
     # Restore the original column order after parameter reordering
     if parameters:
