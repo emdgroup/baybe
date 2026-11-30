@@ -36,15 +36,15 @@ _EPSILON = 0.05
 """Small stabilizer used by the original TFPR fitness formula."""
 
 
-def _auto_top_fraction(n_candidates: int, /) -> float:
-    """Return the original TFPR size-dependent top-fraction rule."""
-    if n_candidates <= 5000:
-        return 1.0
-    if n_candidates > 20000:
-        return 0.2
-    return 0.2 + (1.0 - 0.2) * (
-        1 - 1 / (1 + math.exp(-0.0001 * (n_candidates - 27500)))
-    )
+def _auto_top_k(n_candidates: int, /) -> int:
+    """Return the automatic number of per-target top candidates to be compared.
+
+    Up to 5000 candidates, all candidates are compared. For larger candidate sets,
+    the top 5000 candidates per target are compared, or the top 20 % once these are
+    more. The number of compared candidates thus never decreases with the size of the
+    candidate set.
+    """
+    return max(min(n_candidates, 5000), math.ceil(0.2 * n_candidates))
 
 
 def _tie_mask(value: float, others: np.ndarray, tolerance: float, /) -> np.ndarray:
@@ -78,10 +78,10 @@ def _tfpr_fitness(
     if n_candidates <= 1 or total_weight == 0.0:
         return fitness
 
-    fraction = (
-        _auto_top_fraction(n_candidates) if top_fraction is None else top_fraction
-    )
-    top_k = min(n_candidates, max(2, math.ceil(n_candidates * fraction)))
+    if top_fraction is None:
+        top_k = _auto_top_k(n_candidates)
+    else:
+        top_k = min(n_candidates, max(2, math.ceil(n_candidates * top_fraction)))
     # A candidate dominates another one if it secures more than the threshold share
     # of the total weight and submits to it if it secures less than the complementary
     # share. Both thresholds coincide at the original TFPR value of 0.5.
@@ -167,7 +167,9 @@ class TFPRRecommender(SurrogateRecommender):
     )
     """Fraction of per-target top candidates considered in the ranking.
 
-    ``None`` activates an automatic rule based on the number of candidates.
+    ``None`` determines the fraction at recommendation time from the number of
+    candidates: all candidates are compared up to 5000 candidates, beyond that the top
+    5000 candidates per target or the top 20 %, whichever is more.
     """
 
     dominance_threshold: float = field(

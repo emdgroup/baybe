@@ -21,7 +21,7 @@ from baybe.recommenders import (
     TFPRRecommender,
     TwoPhaseMetaRecommender,
 )
-from baybe.recommenders.pure.tfpr import _EPSILON, _auto_top_fraction, _tfpr_fitness
+from baybe.recommenders.pure.tfpr import _EPSILON, _auto_top_k, _tfpr_fitness
 from baybe.searchspace import SearchSpace
 from baybe.targets import NumericalTarget
 
@@ -125,10 +125,10 @@ def _dense_tfpr_fitness(
     """Compute dense-matrix TFPR fitness for comparison in tests."""
     n_candidates, n_targets = values.shape
     counts = np.zeros((n_candidates, n_candidates), dtype=float)
-    fraction = (
-        _auto_top_fraction(n_candidates) if top_fraction is None else top_fraction
-    )
-    top_k = min(n_candidates, max(2, math.ceil(n_candidates * fraction)))
+    if top_fraction is None:
+        top_k = _auto_top_k(n_candidates)
+    else:
+        top_k = min(n_candidates, max(2, math.ceil(n_candidates * top_fraction)))
 
     for target_index in range(n_targets):
         weight = weights[target_index]
@@ -181,15 +181,24 @@ def fixture_measurements() -> pd.DataFrame:
 @pytest.mark.parametrize(
     ("n_candidates", "expected"),
     [
-        pytest.param(5000, 1.0, id="lower_boundary"),
-        pytest.param(5001, 0.923_713_527_2, id="lower_middle"),
-        pytest.param(20000, 0.743_342_959_3, id="upper_middle"),
-        pytest.param(20001, 0.2, id="upper_boundary"),
+        pytest.param(2, 2, id="tiny"),
+        pytest.param(5000, 5000, id="all_compared"),
+        pytest.param(5001, 5000, id="fixed_count_start"),
+        pytest.param(25000, 5000, id="fixed_count_end"),
+        pytest.param(25001, 5001, id="fixed_fraction_start"),
+        pytest.param(100000, 20000, id="fixed_fraction"),
     ],
 )
-def test_auto_top_fraction(n_candidates: int, expected: float) -> None:
-    """The automatic top fraction follows the original size-dependent rule."""
-    assert _auto_top_fraction(n_candidates) == pytest.approx(expected)
+def test_auto_top_k(n_candidates: int, expected: int) -> None:
+    """The automatic number of compared candidates follows the size-dependent rule."""
+    assert _auto_top_k(n_candidates) == expected
+
+
+def test_auto_top_k_never_decreases() -> None:
+    """Larger candidate sets never compare fewer candidates per target."""
+    n_compared = [_auto_top_k(n) for n in range(2, 40_001)]
+
+    assert np.all(np.diff(n_compared) >= 0)
 
 
 _MAJORITY_VS_STRICT_VALUES = [[3.0, 3.0, 1.0], [2.0, 2.0, 3.0], [1.0, 1.0, 2.0]]
@@ -269,13 +278,11 @@ def test_tfpr_fitness_uses_automatic_top_fraction(
 ) -> None:
     """Omitting the top fraction activates the automatic rule."""
 
-    def auto_top_fraction(n_candidates: int) -> float:
+    def auto_top_k(n_candidates: int) -> int:
         assert n_candidates == 4
-        return 0.5
+        return 2
 
-    monkeypatch.setattr(
-        "baybe.recommenders.pure.tfpr._auto_top_fraction", auto_top_fraction
-    )
+    monkeypatch.setattr("baybe.recommenders.pure.tfpr._auto_top_k", auto_top_k)
 
     actual = _tfpr_fitness(
         np.array([[4.0], [3.0], [2.0], [1.0]]),
