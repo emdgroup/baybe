@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SurrogateRecommender` as common base class of all recommenders relying on a
   surrogate model, including `BayesianRecommender` and `TFPRRecommender`
 - Streamlit dashboard for exploring the settings of the `TFPRRecommender`
+- `supports_pending_experiments` class variable indicating whether a pure recommender
+  can make use of pending experiments
 - `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
   weighted simplex sum constraints
 - `Symmetry` concept for expressing symmetries of the optimization problem, including
@@ -85,6 +87,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed `exclusion_constraints` example to `selection_constraints`
 - `DiscreteProductConstraint` now uses `operator`/`rhs`/`tolerance` instead of
   `condition`
+- `Campaign` passes pending experiments only to pure recommenders whose
+  `supports_pending_experiments` flag is set, instead of withholding them only from
+  non-predictive recommenders. Custom subclasses of `PureRecommender` that use pending
+  experiments need to set the flag
 
 ### Deprecations
 - `DiscreteExcludeConstraint` in favor of
