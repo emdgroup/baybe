@@ -66,6 +66,12 @@ def _tfpr_fitness(
     /,
 ) -> np.ndarray:
     """Compute exact TFPR fitness with vectorized pairwise comparisons."""
+    # Targets without weight cannot affect the ranking and are dropped upfront
+    is_weighted = weights > 0
+    values = values[:, is_weighted]
+    weights = weights[is_weighted]
+    tolerances = tolerances[is_weighted]
+
     n_candidates, n_targets = values.shape
     fitness = np.zeros(n_candidates, dtype=float)
     total_weight = float(weights.sum())
@@ -107,7 +113,7 @@ def _tfpr_fitness(
     for candidate_position, candidate_index in enumerate(active_indices):
         dominance.fill(0.0)
         for target_index, weight in enumerate(weights):
-            if weight == 0 or not top_masks[target_index][candidate_index]:
+            if not top_masks[target_index][candidate_index]:
                 continue
 
             positions = top_positions[target_index]
@@ -196,7 +202,8 @@ class TFPRRecommender(SurrogateRecommender):
     """Target weights controlling how strongly each target counts in comparisons.
 
     Private and subject to change. When set, must contain exactly one weight for each
-    target of the objective. ``None`` gives all targets equal weight.
+    target of the objective. Targets with zero weight are ignored in the ranking.
+    ``None`` gives all targets equal weight.
     """
 
     _tolerances: dict[str, float] | None = field(

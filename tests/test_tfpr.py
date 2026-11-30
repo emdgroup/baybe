@@ -350,6 +350,23 @@ def test_tfpr_fitness_matches_dense_reference_randomized(
     assert_allclose(actual, expected)
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_tfpr_fitness_ignores_unweighted_targets(seed: int) -> None:
+    """Targets without weight yield the same fitness as dropping them entirely."""
+    rng = np.random.default_rng(seed)
+    values = rng.integers(-5, 6, size=(12, 4)).astype(float)
+    weights = np.array([1.0, 0.0, 2.0, 0.0])
+    tolerances = np.array([0.05, 0.2, 0.1, 0.0])
+    weighted = weights > 0
+
+    actual = _tfpr_fitness(values, weights, tolerances, 0.3, 0.5)
+    expected = _tfpr_fitness(
+        values[:, weighted], weights[weighted], tolerances[weighted], 0.3, 0.5
+    )
+
+    assert_allclose(actual, expected)
+
+
 def test_tfpr_fitness_absorbs_weight_rounding_errors() -> None:
     """Secured weights equal to a threshold up to rounding count as reaching it."""
     # The first candidate wins the first two targets and the second candidate the
