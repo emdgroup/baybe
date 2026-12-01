@@ -191,6 +191,7 @@ def test_ts_maximizers_build_one_path_per_maximizer(
         raw_samples=16,
         num_restarts=4,
         sampling_seed=5,
+        n_workers=1,
     )
 
     points = references._ts_maximizers(model, profile)

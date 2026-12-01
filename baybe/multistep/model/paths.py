@@ -412,6 +412,131 @@ def _sample_node_posterior(model: Model, inputs: Tensor, sampling_seed: int) -> 
     return samples
 
 
+def _sample_seeded_posteriors(
+    posterior: Posterior,
+    samplers: tuple[MCSampler, ...],
+    *,
+    inputs_include_paths: bool,
+) -> Tensor:
+    """Combine native per-path base samples into a single posterior draw.
+
+    Args:
+        posterior: The node posterior, optionally including a leading path batch.
+        samplers: One native sampler with the original seed per path.
+        inputs_include_paths: Whether paths occupy the leading posterior batch axis
+            rather than a new sample axis.
+
+    Returns:
+        Joint node samples with a leading path axis.
+
+    Raises:
+        IncompatibilityError: If the posterior uses unsupported native samplers.
+    """
+    import torch
+    from botorch.posteriors.posterior_list import PosteriorList
+    from botorch.sampling.list_sampler import ListSampler
+    from botorch.sampling.normal import NormalMCSampler
+
+    if isinstance(posterior, PosteriorList) and all(
+        isinstance(sampler, ListSampler) for sampler in samplers
+    ):
+        return posterior._reshape_and_cat(
+            tensors=[
+                _sample_seeded_posteriors(
+                    component,
+                    tuple(
+                        cast(
+                            "MCSampler",
+                            cast("ListSampler", sampler).samplers[index],
+                        )
+                        for sampler in samplers
+                    ),
+                    inputs_include_paths=inputs_include_paths,
+                )
+                for index, component in enumerate(posterior.posteriors)
+            ]
+        )
+    if not all(isinstance(sampler, NormalMCSampler) for sampler in samplers):
+        raise IncompatibilityError(
+            "Batched network paths require native normal base-sample samplers, "
+            f"but found posterior '{type(posterior).__name__}'. "
+            "Use 'path_batch_size=1' for other posterior types."
+        )
+
+    base_samples: list[Tensor] = []
+    for sampler in samplers:
+        normal_sampler = cast(NormalMCSampler, sampler)
+        normal_sampler._construct_base_samples(posterior)
+        base = cast("Tensor | None", normal_sampler.base_samples)
+        assert base is not None
+        base_samples.append(base)
+    # Preserve each path's original native sampler seed and its common random
+    # numbers across candidate/fantasy batches. A path-dependent posterior has
+    # the path axis in its batch; a root posterior uses a new sample axis.
+    if inputs_include_paths:
+        combined = torch.cat(base_samples, dim=0)
+        sample_shape = torch.Size()
+    else:
+        combined = torch.stack(base_samples)
+        sample_shape = torch.Size([len(samplers)])
+    return posterior.rsample_from_base_samples(
+        sample_shape=sample_shape,
+        base_samples=combined.expand(sample_shape + posterior.base_sample_shape),
+    )
+
+
+def _sample_node_posterior_batch(
+    model: Model,
+    inputs: Tensor,
+    seeds: Tensor,
+    *,
+    inputs_include_paths: bool,
+) -> Tensor:
+    """Evaluate Gaussian node paths together without changing their randomness.
+
+    Args:
+        model: The fitted node model.
+        inputs: Computational inputs, optionally including a leading path batch.
+        seeds: The original native sampler seed of each path.
+        inputs_include_paths: Whether inputs include a leading path batch.
+
+    Returns:
+        Joint node samples with a leading path axis.
+
+    Raises:
+        IncompatibilityError: If sampling is unsupported or returns an invalid shape.
+    """
+    import torch
+    from botorch.posteriors.torch import TorchPosterior
+    from botorch.sampling.get_sampler import get_sampler
+
+    posterior = model.posterior(inputs, observation_noise=False)
+    try:
+        samplers = tuple(
+            get_sampler(cast(TorchPosterior, posterior), torch.Size(), seed=int(seed))
+            for seed in seeds
+        )
+        samples = _sample_seeded_posteriors(
+            posterior, samplers, inputs_include_paths=inputs_include_paths
+        )
+    except NotImplementedError as ex:
+        raise IncompatibilityError(
+            f"The posterior of node model '{type(model).__name__}' does not "
+            "support native base samples for batched network paths."
+        ) from ex
+    expected_shape = (
+        (*inputs.shape[:-1], model.num_outputs)
+        if inputs_include_paths
+        else (len(seeds), *inputs.shape[:-1], model.num_outputs)
+    )
+    if tuple(samples.shape) != expected_shape:
+        raise IncompatibilityError(
+            f"Sampling the fitted model of type '{type(model).__name__}' produced "
+            f"shape {tuple(samples.shape)}, expected {expected_shape}."
+        )
+    return samples
+
+
 def _validate_path_models(model: MultiStepModel) -> None:
     """Validate the node models that pathwise sampling can represent.
 
@@ -662,6 +787,7 @@ def _draw_network_paths(
     *,
     sampling_seed: int,
     include_feasibility: bool,
+    path_batch_size: int = 1,
 ) -> tuple[Tensor, Tensor]:
     """Forward-sample the DAG with one native sampler over complete network paths.
 
@@ -671,13 +797,15 @@ def _draw_network_paths(
         n_paths: The number of network paths.
         sampling_seed: The base seed for all node draws.
         include_feasibility: Whether to accumulate network success weights.
+        path_batch_size: Maximum number of paths evaluated together.
 
     Returns:
         Output samples with shape ``(n_paths, *batch_shape, q, num_outputs)`` and
         success weights with shape ``(n_paths, *batch_shape, q)``.
 
     Raises:
-        ValueError: If ``n_paths`` or ``sampling_seed`` is invalid.
+        ValueError: If ``n_paths``, ``sampling_seed``, or ``path_batch_size``
+            is invalid.
         ModelNotTrainedError: If a node model is missing.
         IncompatibilityError: If node features or fitted model batch shapes are
             incompatible.
@@ -687,7 +815,23 @@ def _draw_network_paths(
     if not isinstance(n_paths, int) or isinstance(n_paths, bool) or n_paths < 1:
         raise ValueError(f"'n_paths' must be a positive integer, got {n_paths!r}.")
     _validate_sampling_seed(sampling_seed)
+    if (
+        not isinstance(path_batch_size, int)
+        or isinstance(path_batch_size, bool)
+        or path_batch_size < 1
+    ):
+        raise ValueError(
+            f"'path_batch_size' must be a positive integer, got {path_batch_size!r}."
+        )
     posterior = _make_network_posterior(model, X)
+    if path_batch_size > 1:
+        return _propagate_network_samples(
+            posterior.model,
+            X,
+            _make_network_base_samples(posterior, torch.Size([n_paths]), sampling_seed),
+            include_feasibility=include_feasibility,
+            path_batch_size=path_batch_size,
+        )
     return posterior.draw_outcomes(
         torch.Size([n_paths]),
         sampling_seed=sampling_seed,
@@ -701,6 +845,7 @@ def _propagate_network_samples(
     base_samples: Tensor,
     *,
     include_feasibility: bool,
+    path_batch_size: int = 1,
 ) -> tuple[Tensor, Tensor]:
     """Forward-propagate one complete DAG path per supplied base sample.
 
@@ -709,6 +854,7 @@ def _propagate_network_samples(
         X: Global candidate configurations in computational representation.
         base_samples: Local sampler seeds with shape ``(n_paths, n_nodes)``.
         include_feasibility: Whether to accumulate conditional success probabilities.
+        path_batch_size: Maximum number of paths evaluated together.
 
     Returns:
         Final-output draws and success weights with aligned path/batch/q axes.
@@ -757,16 +903,20 @@ def _propagate_network_samples(
         )
     paths: list[Tensor] = []
     weights: list[Tensor] = []
-    for path_seeds in base_samples:
+    for path_seeds in base_samples.split(path_batch_size):
+        n_paths = len(path_seeds)
+        path_inputs = X.unsqueeze(0).expand(n_paths, *X.shape)
         samples: dict[str, Tensor] = {}
-        success_weights = X.new_ones(X.shape[:-1])
+        success_weights = X.new_ones((n_paths, *X.shape[:-1]))
         for node_index, node_name in enumerate(model._node_names):
             node = model.dag.node_by_name[node_name]
             features: dict[str, Tensor] = {}
             parameter_columns, output_columns, columns = layouts[node_name]
             for column, source in parameter_columns.items():
                 try:
-                    features[column] = X[..., full_index[source]].unsqueeze(-1)
+                    features[column] = path_inputs[..., full_index[source]].unsqueeze(
+                        -1
+                    )
                 except KeyError as ex:
                     raise IncompatibilityError(
                         f"The computational-representation column '{source}' of node "
@@ -793,15 +943,26 @@ def _propagate_network_samples(
                     success_weights.shape
                 )
 
-            samples[node_name] = _sample_node_posterior(
-                model._node_models[node_name], node_x, int(path_seeds[node_index])
-            )
+            node_model = model._node_models[node_name]
+            if n_paths == 1:
+                samples[node_name] = _sample_node_posterior(
+                    node_model, node_x[0], int(path_seeds[0, node_index])
+                ).unsqueeze(0)
+            else:
+                # Without sampled history features, all paths share the same
+                # inputs. Evaluate that posterior only once per block.
+                samples[node_name] = _sample_node_posterior_batch(
+                    node_model,
+                    node_x if output_columns else node_x[0],
+                    path_seeds[:, node_index],
+                    inputs_include_paths=bool(output_columns),
+                )
         paths.append(
             torch.cat([samples[name] for name in model.dag.final_nodes], dim=-1)
         )
         weights.append(success_weights)
 
-    return torch.stack(paths), torch.stack(weights)
+    return torch.cat(paths), torch.cat(weights)
 
 
 if TYPE_CHECKING:

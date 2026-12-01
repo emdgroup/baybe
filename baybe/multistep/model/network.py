@@ -1423,6 +1423,7 @@ class _MultiStepModelBase(_ModelBase):
         n_paths: int,
         *,
         sampling_seed: int | None = None,
+        path_batch_size: int = 1,
     ) -> Tensor:
         """Forward-sample complete network paths with deterministic randomness.
 
@@ -1430,12 +1431,16 @@ class _MultiStepModelBase(_ModelBase):
             X: Global candidate configurations in computational representation.
             n_paths: Number of joint network sample paths.
             sampling_seed: Optional seed overriding the model's default seed.
+            path_batch_size: Maximum number of paths evaluated together. Values
+                greater than 1 require Gaussian node posteriors supporting native
+                base samples. The sample count and per-path seeds are unchanged.
 
         Returns:
             Samples with shape ``(n_paths, batch..., q, num_outputs)``.
 
         Raises:
-            ValueError: If ``n_paths`` or ``sampling_seed`` is invalid.
+            ValueError: If ``n_paths``, ``sampling_seed``, or ``path_batch_size``
+                is invalid.
             ModelNotTrainedError: If the DAG is not fully fitted.
             IncompatibilityError: If the input width is incompatible.
         """
@@ -1443,6 +1448,7 @@ class _MultiStepModelBase(_ModelBase):
             X,
             n_paths,
             sampling_seed=sampling_seed,
+            path_batch_size=path_batch_size,
         )[0]
 
     def draw_terminal_path(  # noqa: DOC502
@@ -1518,6 +1524,7 @@ class _MultiStepModelBase(_ModelBase):
         output_indices: list[int] | None = None,
         observation_noise: bool | Tensor = False,
         posterior_kwargs: Mapping[str, Any] | None = None,
+        path_batch_size: int = 1,
     ) -> tuple[Tensor, Tensor]:
         """Forward-sample outputs and optionally accumulate feasibility weights."""
         self._validate_posterior_arguments(
@@ -1530,6 +1537,7 @@ class _MultiStepModelBase(_ModelBase):
             n_paths,
             sampling_seed=seed,
             include_feasibility=include_feasibility,
+            path_batch_size=path_batch_size,
         )
 
     def get_node_model(self, node_name: str) -> Model:

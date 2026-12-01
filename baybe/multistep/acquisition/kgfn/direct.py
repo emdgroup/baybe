@@ -43,6 +43,7 @@ from .gain import (
     _make_gain_context,
     _validate_gain_models,
 )
+from .parallel import _map_independent_searches, _resolve_worker_count
 from .references import _make_paper_search_set
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
         factory=TerminalSearchProfile,
         validator=instance_of(TerminalSearchProfile),
     )
-    """The immutable deterministic search profile."""
+    """The immutable deterministic search profile, including process workers."""
 
     @override
     @classproperty
@@ -762,6 +763,47 @@ def _optimize_action(
     return action, score, diagnostics
 
 
+def _optimize_action_worker(
+    model: MultiStepModel,
+    plan: _ExecutablePlan,
+    gain_context: _GainContext,
+    profile: TerminalSearchProfile,
+    feasibility_threshold: float,
+    cost: float,
+    pending: tuple[_PendingAction, ...],
+    context_index: int,
+) -> tuple[_PendingAction, float, dict[str, Any]] | None:
+    """Evaluate one plan, returning ``None`` only for an excluded singleton.
+
+    Args:
+        model: The fitted network model.
+        plan: The executable action context.
+        gain_context: The shared prepared gain context.
+        profile: The deterministic local search profile.
+        feasibility_threshold: The minimum positive local success probability.
+        cost: The selected action cost.
+        pending: The actions already reserved.
+        context_index: The plan's original position.
+
+    Returns:
+        The recommended action, score, and diagnostics, or ``None`` if the
+        parameterless action is provably excluded.
+    """
+    try:
+        return _optimize_action(
+            model=model,
+            plan=plan,
+            gain_context=gain_context,
+            profile=profile,
+            feasibility_threshold=feasibility_threshold,
+            cost=cost,
+            pending=pending,
+            context_index=context_index,
+        )
+    except _ExcludedSingletonAction:
+        return None
+
+
 def recommend_direct(
     model: MultiStepModel,
     plans: tuple[_ExecutablePlan, ...],
@@ -771,7 +813,13 @@ def recommend_direct(
     feasibility_threshold: float = 1e-6,
     cost_mode: CostMode = "remaining",
 ) -> tuple[_PendingAction, dict[str, Any]]:
-    """Score all executable contexts with local BoTorch actions and select one.
+    """Score executable contexts independently and select the best local action.
+
+    By default, isolated processes evaluate independent plans using the
+    affinity-aware CPU count, capped at the number of plans. Automatic mode stays
+    serial for non-CPU models; set ``n_workers=1`` to force serial execution. Results
+    retain plan order and the serial earliest-context tie rule. Each process holds
+    model and fantasy copies, increasing memory use and adding cold-start cost.
 
     Args:
         model: The fitted network model.
@@ -788,7 +836,8 @@ def recommend_direct(
 
     Raises:
         IncompatibilityError: If no context exists, the policy or model is
-            unsupported, or a local action search fails.
+            unsupported, a non-CPU model is used for process execution, or a local
+            action search fails.
         InfeasibilityError: If all contexts have a provably excluded singleton action.
     """
     policy.validate_model(model)
@@ -798,6 +847,11 @@ def recommend_direct(
         )
 
     profile = policy.search_profile
+    n_workers = _resolve_worker_count(
+        model,
+        configured_workers=profile.n_workers,
+        n_searches=len(plans),
+    )
     references, baseline = _make_paper_search_set(model, profile)
     gain_context = _make_gain_context(
         model,
@@ -807,23 +861,32 @@ def recommend_direct(
         num_network_samples=profile.num_network_samples,
         sampling_seed=profile.sampling_seed,
         baseline=baseline,
+        network_sample_batch_size=profile.network_sample_batch_size,
     )
 
+    arguments = tuple(
+        (
+            model,
+            plan,
+            gain_context,
+            profile,
+            feasibility_threshold,
+            _get_action_cost(model.dag, plan, cost_mode),
+            pending,
+            context_index,
+        )
+        for context_index, plan in enumerate(plans)
+    )
+    results = _map_independent_searches(
+        _optimize_action_worker,
+        arguments,
+        n_workers=n_workers,
+    )
     scored: list[tuple[float, int, _PendingAction, dict[str, Any]]] = []
-    for context_index, plan in enumerate(plans):
-        try:
-            action, score, diagnostics = _optimize_action(
-                model=model,
-                plan=plan,
-                gain_context=gain_context,
-                profile=profile,
-                feasibility_threshold=feasibility_threshold,
-                cost=_get_action_cost(model.dag, plan, cost_mode),
-                pending=pending,
-                context_index=context_index,
-            )
-        except _ExcludedSingletonAction:
+    for context_index, result in enumerate(results):
+        if result is None:
             continue
+        action, score, diagnostics = result
         scored.append((score, context_index, action, diagnostics))
 
     if not scored:

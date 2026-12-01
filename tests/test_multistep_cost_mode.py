@@ -1127,7 +1127,7 @@ def test_direct_random_stage_preserves_seeded_sequence() -> None:
         objective=NumericalTarget("utility").to_objective(),
     )
     policy = DirectPartialKnowledgeGradientFN(
-        search_profile=TerminalSearchProfile(sampling_seed=29)
+        search_profile=TerminalSearchProfile(sampling_seed=29, n_workers=1)
     )
     campaign = MultiStepCampaign.from_dag(dag, acquisition_function=policy)
 

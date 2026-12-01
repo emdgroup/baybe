@@ -58,7 +58,7 @@ def test_gain_context_uses_explicit_references_once(monkeypatch):
     references = torch.arange(3, dtype=torch.double).reshape(-1, 1, 1)
     seen: list[int] = []
 
-    def fake_means(model, points, *, num_network_samples, sampling_seed):
+    def fake_means(model, points, *, num_network_samples, sampling_seed, **kwargs):
         seen.append(points.shape[0])
         return points[..., 0, 0] + model._offset
 
@@ -122,7 +122,7 @@ def test_gain_context_uses_an_explicit_baseline_without_resampling(monkeypatch):
     references = torch.arange(3, dtype=torch.double).reshape(-1, 1, 1)
     seen: list[int] = []
 
-    def fake_means(model, points, *, num_network_samples, sampling_seed):
+    def fake_means(model, points, *, num_network_samples, sampling_seed, **kwargs):
         seen.append(points.shape[0])
         return points[..., 0, 0] + model._offset
 

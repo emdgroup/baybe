@@ -1,4 +1,4 @@
-"""Numerical configuration of the direct pKGFN policy.
+"""Search configuration of the direct pKGFN policy.
 
 ``TerminalSearchProfile`` owns every budget, radius, and seed of the finite
 reference search and the local action search. The policy in
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import gc
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal, TypeAlias
 
 from attrs import Attribute, define, field
 from attrs.validators import and_, ge, gt, instance_of, not_
@@ -23,17 +23,41 @@ _INTEGER_VALIDATOR: Callable[[Any, Attribute, int], None] = and_(
 )
 """The attrs validator shared by the integer profile fields."""
 
+WorkerCount: TypeAlias = int | Literal["auto"]
+"""A positive process count or automatic CPU-based worker selection."""
+
+
+def _validate_n_workers(instance: Any, attribute: Attribute, value: Any) -> None:
+    """Validate the process-worker setting."""  # noqa: DOC101, DOC103
+    if value == "auto":
+        return
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError(f"{attribute.name} must be 'auto' or a positive integer.")
+
 
 @define(frozen=True, slots=False)
 class TerminalSearchProfile(SerialMixin):
-    """Immutable numerical settings of the local direct action search.
+    """Immutable settings of direct KGFN reference and action searches.
 
-    The defaults are the released search profile. They are numerical optimizer
-    settings, not an additional action or success threshold.
+    By default, independent Thompson maximizers and executable action searches use
+    up to the available CPU count in isolated processes. The effective worker count
+    is capped by the number of searches. Automatic execution stays serial for
+    non-CPU models or a single search. Set ``n_workers=1`` to force serial execution;
+    explicit process execution requires CPU models. Each worker holds a model copy,
+    trading memory and cold-start cost for throughput.
     """
 
     num_network_samples: int = field(default=64, validator=[_INTEGER_VALIDATOR, gt(0)])
     """The number of complete network-path samples per terminal evaluation."""
+
+    network_sample_batch_size: int = field(
+        default=16, validator=[_INTEGER_VALIDATOR, gt(0)]
+    )
+    """The maximum number of network paths evaluated together; 1 is serial."""
+
+    n_workers: WorkerCount = field(default="auto", validator=_validate_n_workers)
+    """The process workers for independent searches; ``"auto"`` uses available CPUs,
+    while 1 forces serial execution."""
 
     reference_num_samples: int = field(
         default=512, validator=[_INTEGER_VALIDATOR, gt(0)]

@@ -89,6 +89,7 @@ def _make_policy() -> DirectPartialKnowledgeGradientFN:
             raw_samples=1,
             num_restarts=1,
             tolerance=1e-9,
+            n_workers=1,
         ),
     )
 
@@ -412,6 +413,7 @@ def test_direct_campaign_uses_real_model_and_solver_without_products(
             num_network_samples=2,
             raw_samples=2,
             num_restarts=1,
+            n_workers=1,
         ),
     )
     campaign = MultiStepCampaign.from_dag(
@@ -553,6 +555,7 @@ def test_direct_random_stage_uses_sampling_seed():
                 raw_samples=1,
                 num_restarts=1,
                 tolerance=1e-9,
+                n_workers=1,
             ),
         )
         campaign = MultiStepCampaign.from_dag(

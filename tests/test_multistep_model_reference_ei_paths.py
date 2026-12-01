@@ -445,7 +445,10 @@ def test_direct_policy_rejects_unsupported_path_model_before_references(monkeypa
 
     from baybe.multistep import DirectPartialKnowledgeGradientFN
     from baybe.multistep.acquisition.kgfn import references
-    from baybe.multistep.acquisition.kgfn.direct import recommend_direct
+    from baybe.multistep.acquisition.kgfn.direct import (
+        TerminalSearchProfile,
+        recommend_direct,
+    )
     from baybe.multistep.data import _ExecutablePlan
 
     node = MultiStepNode(
@@ -477,7 +480,13 @@ def test_direct_policy_rejects_unsupported_path_model_before_references(monkeypa
         IncompatibilityError,
         match="Posterior paths support only.*node 'root'.*LinearKernel",
     ):
-        recommend_direct(model, (plan,), policy=DirectPartialKnowledgeGradientFN())
+        recommend_direct(
+            model,
+            (plan,),
+            policy=DirectPartialKnowledgeGradientFN(
+                search_profile=TerminalSearchProfile(n_workers=1)
+            ),
+        )
 
 
 def test_thompson_draw_is_stable_across_reordered_and_chunked_inputs(

@@ -53,9 +53,27 @@ def _profile(**overrides):
         "reference_raw_samples": 4,
         "ts_num_restarts_per_dim": 1,
         "ts_raw_samples_per_dim": 2,
+        "n_workers": 1,
     }
     values.update(overrides)
     return TerminalSearchProfile(**values)
+
+
+@pytest.mark.parametrize("batch_size", [1, 16, 64], ids=["serial", "default", "large"])
+def test_profile_roundtrips_network_sample_batch_size(batch_size: int) -> None:
+    """Serialize the path batch setting as part of the immutable profile."""
+    profile = _profile(network_sample_batch_size=batch_size)
+
+    assert TerminalSearchProfile.from_dict(profile.to_dict()) == profile
+
+
+@pytest.mark.parametrize("batch_size", [0, -1, True, 1.5], ids=str)
+def test_profile_rejects_invalid_network_sample_batch_size(
+    batch_size: int | float,
+) -> None:
+    """Reject non-positive or non-integer path batch settings eagerly."""
+    with pytest.raises((TypeError, ValueError), match="network_sample_batch_size"):
+        _profile(network_sample_batch_size=batch_size)
 
 
 def test_search_set_has_paper_composition(monkeypatch):
@@ -404,13 +422,22 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
     path_seeds = []
     mean_samples = []
     budgets = []
+    batch_sizes = []
 
     def fake_terminal_path(model, *, seed):
         path_seeds.append(seed)
         return lambda points: torch.zeros(points.shape[:-1], dtype=points.dtype)
 
-    def fake_terminal_means(model, points, *, num_network_samples, sampling_seed):
+    def fake_terminal_means(
+        model,
+        points,
+        *,
+        num_network_samples,
+        sampling_seed,
+        network_sample_batch_size,
+    ):
         mean_samples.append(num_network_samples)
+        batch_sizes.append(network_sample_batch_size)
         return torch.zeros(points.shape[:-1], dtype=points.dtype)
 
     def fake_optimizer(model, acquisition, *, sampling_seed, num_restarts, raw_samples):
@@ -431,6 +458,7 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
     assert len(path_seeds) == profile.num_ts
     assert len(set(path_seeds)) == profile.num_ts
     assert mean_samples == []
+    assert batch_sizes == []
     assert (
         budgets
         == [

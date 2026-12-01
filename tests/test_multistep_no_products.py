@@ -105,6 +105,7 @@ def _outputs(n: int) -> list[dict[str, float]]:
                 ts_raw_samples_per_dim=2,
                 num_ts=1,
                 num_local=1,
+                n_workers=1,
             ),
         ),
     ],

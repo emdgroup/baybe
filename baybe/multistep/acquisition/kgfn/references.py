@@ -24,10 +24,9 @@ from ...layout.configuration import (
 )
 from ...model import _make_terminal_path_value
 from .gain import _terminal_means_from_model
+from .parallel import _map_independent_searches, _resolve_worker_count
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from torch import Tensor
 
     from ...model import MultiStepModel
@@ -48,6 +47,11 @@ def _make_paper_search_set(
     """
     import torch
 
+    _resolve_worker_count(
+        model,
+        configured_workers=profile.n_workers,
+        n_searches=profile.num_ts,
+    )
     space = model.dag._configuration_space
     baseline, best_point = _terminal_mean_max(model, profile, part="baseline")
     points = torch.cat(
@@ -86,6 +90,7 @@ def _terminal_mean_max(
             points.unsqueeze(-2),
             num_network_samples=profile.reference_num_samples,
             sampling_seed=seed,
+            network_sample_batch_size=profile.network_sample_batch_size,
         ),
         num_restarts=profile.reference_num_restarts,
         raw_samples=profile.reference_raw_samples,
@@ -103,33 +108,65 @@ def _ts_maximizers(
     Each maximizer optimizes one fresh, coherent posterior path: a deterministic
     function of the candidate configuration, not a per-candidate marginal sample.
     The path is drawn once per maximizer and reused for every optimizer query.
+    Independent paths may run in separate processes as configured by the profile.
     """
     import torch
 
+    n_workers = _resolve_worker_count(
+        model,
+        configured_workers=profile.n_workers,
+        n_searches=profile.num_ts,
+    )
     dimension = len(model.dag._configuration_space.comp_rep_columns)
     num_restarts = max(1, profile.ts_num_restarts_per_dim * dimension)
     raw_samples = max(1, profile.ts_raw_samples_per_dim * dimension)
-    points = []
-    for index in range(profile.num_ts):
-        part = f"ts:{index}"
-        seed = _derive_seed(profile.sampling_seed, part)
-        draw = _make_terminal_path_value(model, seed=seed)
-
-        def value(
-            candidates: Tensor, *, draw: Callable[[Tensor], Tensor] = draw
-        ) -> Tensor:
-            return draw(candidates.unsqueeze(-2)).squeeze(-1)
-
-        _, point = maximize_configuration_value(
-            model,
-            value=value,
-            num_restarts=num_restarts,
-            raw_samples=raw_samples,
-            seed=seed,
-            part=part,
-        )
-        points.append(point)
+    arguments = tuple(
+        (model, profile, index, num_restarts, raw_samples)
+        for index in range(profile.num_ts)
+    )
+    points = _map_independent_searches(
+        _maximize_ts_path,
+        arguments,
+        n_workers=n_workers,
+    )
     return torch.cat(points, dim=0)
+
+
+def _maximize_ts_path(
+    model: MultiStepModel,
+    profile: TerminalSearchProfile,
+    index: int,
+    num_restarts: int,
+    raw_samples: int,
+) -> Tensor:
+    """Maximize one independently seeded Thompson path.
+
+    Args:
+        model: The fitted network model.
+        profile: The deterministic search profile.
+        index: The original Thompson-path index used to derive its seed.
+        num_restarts: Number of optimizer restarts.
+        raw_samples: Number of optimizer initial samples.
+
+    Returns:
+        The maximizing point with shape ``(1, 1, d)``.
+    """
+    part = f"ts:{index}"
+    seed = _derive_seed(profile.sampling_seed, part)
+    draw = _make_terminal_path_value(model, seed=seed)
+
+    def value(candidates: Tensor) -> Tensor:
+        return draw(candidates.unsqueeze(-2)).squeeze(-1)
+
+    _, point = maximize_configuration_value(
+        model,
+        value=value,
+        num_restarts=num_restarts,
+        raw_samples=raw_samples,
+        seed=seed,
+        part=part,
+    )
+    return point
 
 
 def _local_points(

@@ -41,6 +41,7 @@ def _profile(**overrides) -> TerminalSearchProfile:
         "raw_samples": 10,
         "num_restarts": 2,
         "tolerance": 1e-9,
+        "n_workers": 1,
     }
     return TerminalSearchProfile(**{**values, **overrides})
 
@@ -49,6 +50,7 @@ def test_terminal_search_profile_defaults_and_immutability():
     """The released profile defaults are exact and the value is immutable."""
     profile = TerminalSearchProfile()
     assert profile.num_network_samples == 64
+    assert profile.n_workers == "auto"
     assert profile.num_ts == 10
     assert profile.num_local == 10
     assert profile.radius == 0.1
@@ -79,6 +81,15 @@ def test_terminal_search_profile_rejects_short_reference_budget():
         TerminalSearchProfile(reference_num_restarts=20, reference_raw_samples=19)
 
 
+@pytest.mark.parametrize("n_workers", [0, -1, True, False, 1.5, None, "many"], ids=str)
+def test_terminal_search_profile_rejects_invalid_worker_counts(
+    n_workers: int | float | str | None,
+) -> None:
+    """Accept only ``'auto'`` or a positive integer process worker count."""
+    with pytest.raises((TypeError, ValueError), match="n_workers"):
+        TerminalSearchProfile(n_workers=n_workers)
+
+
 def test_terminal_search_profile_roundtrips_the_reference_budgets():
     """Every new budget survives serialization unchanged."""
     profile = TerminalSearchProfile(
@@ -87,7 +98,15 @@ def test_terminal_search_profile_roundtrips_the_reference_budgets():
         reference_raw_samples=8,
         ts_num_restarts_per_dim=3,
         ts_raw_samples_per_dim=7,
+        n_workers=3,
     )
+    assert TerminalSearchProfile.from_dict(profile.to_dict()) == profile
+
+
+def test_terminal_search_profile_roundtrips_auto_worker_setting():
+    """Serialize and restore the automatic worker setting."""
+    profile = TerminalSearchProfile(n_workers="auto")
+
     assert TerminalSearchProfile.from_dict(profile.to_dict()) == profile
 
 
@@ -96,6 +115,7 @@ def test_terminal_search_profile_ignores_removed_fields():
     payload = TerminalSearchProfile().to_dict()
     payload["optimizer_seed"] = 3
     payload["max_block_sweeps"] = 7
+    payload.pop("n_workers")
     assert TerminalSearchProfile.from_dict(payload) == TerminalSearchProfile()
 
 
@@ -433,7 +453,11 @@ def test_recommend_direct_skips_an_excluded_singleton_context(monkeypatch):
     )
 
     action, diagnostics = multistep_direct.recommend_direct(
-        model, plans, policy=DirectPartialKnowledgeGradientFN()
+        model,
+        plans,
+        policy=DirectPartialKnowledgeGradientFN(
+            search_profile=TerminalSearchProfile(n_workers=1)
+        ),
     )
 
     assert action.node == "viable"
@@ -454,7 +478,11 @@ def test_recommend_direct_raises_infeasibility_when_all_singletons_are_excluded(
 
     with pytest.raises(InfeasibilityError, match="All executable contexts"):
         multistep_direct.recommend_direct(
-            model, plans, policy=DirectPartialKnowledgeGradientFN()
+            model,
+            plans,
+            policy=DirectPartialKnowledgeGradientFN(
+                search_profile=TerminalSearchProfile(n_workers=1)
+            ),
         )
 
 
@@ -478,7 +506,11 @@ def test_recommend_direct_preserves_non_singleton_optimizer_failures(monkeypatch
 
     with pytest.raises(IncompatibilityError, match="local action search.*failed"):
         multistep_direct.recommend_direct(
-            model, (plan,), policy=DirectPartialKnowledgeGradientFN()
+            model,
+            (plan,),
+            policy=DirectPartialKnowledgeGradientFN(
+                search_profile=TerminalSearchProfile(n_workers=1)
+            ),
         )
 
 

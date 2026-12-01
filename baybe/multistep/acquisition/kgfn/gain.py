@@ -184,12 +184,14 @@ def _terminal_means_from_model(
     *,
     num_network_samples: int,
     sampling_seed: int,
+    network_sample_batch_size: int = 1,
 ) -> Tensor:
     """Draw network paths and return the mean terminal utility."""
     samples = model.draw_network_samples(
         points,
         num_network_samples,
         sampling_seed=sampling_seed,
+        path_batch_size=network_sample_batch_size,
     )
     return compute_terminal_means_from_network_samples(model.dag, samples)
 
@@ -200,6 +202,7 @@ def _reference_max(
     *,
     num_network_samples: int,
     sampling_seed: int,
+    network_sample_batch_size: int = 1,
 ) -> Tensor:
     """Return the maximum terminal mean over all references."""
     return _terminal_means_from_model(
@@ -207,6 +210,7 @@ def _reference_max(
         reference_points,
         num_network_samples=num_network_samples,
         sampling_seed=sampling_seed,
+        network_sample_batch_size=network_sample_batch_size,
     ).max()
 
 
@@ -219,6 +223,7 @@ def _make_gain_context(
     num_network_samples: int,
     sampling_seed: int,
     baseline: Tensor | None = None,
+    network_sample_batch_size: int = 1,
 ) -> _GainContext:
     """Prepare baselines and pending branches once.
 
@@ -234,6 +239,8 @@ def _make_gain_context(
             direct path passes one global scalar shared by all pending
             branches, following the paper's single current value; per-branch
             tuples are intentionally unsupported.
+        network_sample_batch_size: Maximum number of network paths evaluated
+            together. This changes memory use, not the sampling budget or seeds.
 
     Returns:
         The prepared gain context.
@@ -291,6 +298,7 @@ def _make_gain_context(
                     reference_points,
                     num_network_samples=num_network_samples,
                     sampling_seed=sampling_seed,
+                    network_sample_batch_size=network_sample_batch_size,
                 )
                 for branch in conditioned
             )
@@ -338,6 +346,7 @@ def _make_gain_context(
                     points,
                     num_network_samples=num_network_samples,
                     sampling_seed=sampling_seed,
+                    network_sample_batch_size=network_sample_batch_size,
                 )
             if output_batch != fantasy_batch:
                 means = means.squeeze(-1)
