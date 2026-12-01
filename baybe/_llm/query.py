@@ -148,25 +148,34 @@ def query_model_with_recovery(
 ) -> _T:
     """Query a language model and recover once from an unusable response.
 
-    The query is repeated exactly once if the first response cannot be used. Call
-    errors are never retried.
+    The query is repeated exactly once if the first response cannot be used. An
+    :class:`LLMResponseError` raised by either ``query`` or ``parse`` starts the
+    recovery attempt; all other exceptions propagate unchanged. Call errors are never
+    retried.
+
+    Prompts are plain strings, so the callbacks do not support system prompts or
+    multi-turn conversations.
 
     Args:
         prompt: The initial prompt to send to the language model.
-        query: Callable that sends a prompt to the language model and returns the
-            raw response text.
+        query: Callable that sends a prompt to the language model and returns the raw
+            response text. It may signal an unusable response by raising
+            :class:`LLMResponseError`.
         parse: Callable that turns a raw response into a parsed result and signals an
             unusable response by raising :class:`LLMResponseError`.
         make_recovery_prompt: Callable that builds the corrective prompt from the
-            error and the previous raw response. The response is ``None`` if the
-            query itself raised.
+            error and the previous raw response. The response is ``None`` if the query
+            itself raised. The returned prompt must be self-contained: model calls are
+            stateless, so it needs to repeat the original context in addition to
+            ``error.recovery_instruction``.
 
     Returns:
         The parsed result of the first usable response.
 
     Raises:
         LLMRecoveryFailedError: If both the initial and the recovery response are
-            unusable.
+            unusable. The recovery error is chained as the cause; the initial error is
+            included in the message.
     """
     content: str | None = None
     try:
