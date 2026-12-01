@@ -153,7 +153,7 @@ typecheck = [
 ]
 
 polars = [
-    "polars[pyarrow]>=0.20.8,<2",
+    "polars[pyarrow]>=2,<3",
 ]
 
 simulation = [
