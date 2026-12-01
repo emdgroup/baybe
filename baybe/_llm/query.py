@@ -56,6 +56,7 @@ def validate_litellm_args(  # noqa: DOC101, DOC103
 def query_model(
     prompt: str,
     /,
+    *,
     model: str,
     litellm_args: Mapping[str, Any] | None = None,
 ) -> str:
@@ -70,7 +71,8 @@ def query_model(
         The raw text content of the model response.
 
     Raises:
-        ValueError: If ``litellm_args`` contains a reserved key.
+        ValueError: If ``litellm_args`` contains a reserved key or the arguments
+            passed to LiteLLM are invalid.
         LLMAuthenticationError: If authentication with the provider fails.
         LLMCallError: If the call fails for another reason (e.g. network, rate
             limiting, timeout, unknown model) before a response is produced.
@@ -95,10 +97,17 @@ def query_model(
             f"({type(e).__name__}): {e}. Check the API credentials for model "
             f"'{model}' (e.g. the provider's API key environment variable)."
         ) from e
+    except (TypeError, ValueError) as e:
+        raise ValueError(
+            f"Invalid argument to the language model call "
+            f"({type(e).__name__}): {e}. Check the model identifier '{model}' "
+            f"and the provided LiteLLM arguments."
+        ) from e
     except Exception as e:
         raise LLMCallError(
             f"The call to the language model failed ({type(e).__name__}): {e}. "
-            f"Check your network connection and the model identifier '{model}'."
+            f"Check your network connection, the model identifier '{model}', and "
+            f"the provided LiteLLM arguments."
         ) from e
 
     # NOTE: `completion()` is typed to also return a stream, which lacks `.choices`.
