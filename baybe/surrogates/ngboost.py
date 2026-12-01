@@ -103,7 +103,7 @@ class NGBoostSurrogate(IndependentGaussianSurrogate):
 
         # Split into posterior mean and variance
         mean = torch.from_numpy(dists.mean())
-        var = torch.from_numpy(dists.var)
+        var = torch.from_numpy(dists.dist.var())
 
         return mean, var
 

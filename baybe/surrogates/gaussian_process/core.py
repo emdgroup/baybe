@@ -8,7 +8,7 @@ import operator
 import os
 import warnings
 from functools import partial, reduce
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Self
 
 import narwhals.stable.v2 as nw
 import pandas as pd
@@ -16,7 +16,7 @@ from attrs import Converter, define, field
 from attrs.converters import optional as optional_c
 from attrs.converters import pipe
 from attrs.validators import instance_of, is_callable, optional
-from typing_extensions import Self, override
+from typing_extensions import override
 
 from baybe.exceptions import (
     DeprecationError,

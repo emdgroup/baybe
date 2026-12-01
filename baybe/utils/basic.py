@@ -15,13 +15,14 @@ from typing import (
     TypeAlias,
     TypeGuard,
     TypeVar,
+    assert_never,
     get_origin,
 )
 
 import cattrs
 from attrs import asdict, has
 from joblib import Memory
-from typing_extensions import assert_never, override
+from typing_extensions import override
 
 from baybe.exceptions import UnidentifiedSubclassError, UnmatchedAttributeError
 

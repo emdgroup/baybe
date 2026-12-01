@@ -2,12 +2,13 @@
 
 import gc
 from functools import cached_property
+from typing import assert_never
 
 import narwhals.stable.v2 as nw
 from attr.converters import optional as optional_c
 from attrs import Converter, define, field
 from attrs.validators import deep_iterable, instance_of, min_len
-from typing_extensions import assert_never, override
+from typing_extensions import override
 
 from baybe.kernels.base import Kernel
 from baybe.parameters.base import (
