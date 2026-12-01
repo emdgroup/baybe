@@ -38,6 +38,7 @@ def test_subselection_condition_invalid_selection(selection, match):
         param(["a", "b"], ["a", "b", "c", None], ["a", "b"], id="strings"),
         param([1.0, 2.0], [1, 2, 3], [1, 2], id="integers"),
         param([1, 2], [1.0, 2.0, 3.0], [1.0, 2.0], id="floats"),
+        param([1.5], [1, 2, 3], [], id="fractional-float-on-integers"),
         param([1.5], [1.5, 2.5, None], [1.5], id="floats-nullable"),
         param([True], [True, False], [True], id="booleans"),
         param(["x"], ["a", "b"], [], id="no-match"),
