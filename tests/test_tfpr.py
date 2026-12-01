@@ -577,13 +577,13 @@ def test_private_weights_require_positive_weight() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "attribute", "expected"),
     [
-        pytest.param({}, "optimism_lambda", 0.0, id="default_optimism"),
+        pytest.param({}, "optimism_lambda", 1.0, id="default_optimism"),
         pytest.param({}, "top_fraction", None, id="default_top_fraction"),
         pytest.param({}, "dominance_threshold", 0.5, id="default_threshold"),
         pytest.param({}, "_weights", None, id="default_weights"),
         pytest.param({}, "_tolerances", None, id="default_tolerances"),
         pytest.param(
-            {"optimism_lambda": True}, "optimism_lambda", 1.0, id="boolean_optimism"
+            {"optimism_lambda": False}, "optimism_lambda", 0.0, id="boolean_optimism"
         ),
         pytest.param(
             {"top_fraction": True}, "top_fraction", 1.0, id="boolean_top_fraction"

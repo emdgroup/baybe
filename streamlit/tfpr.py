@@ -310,7 +310,7 @@ def tfpr_sidebar(
         "Optimism lambda",
         0.0,
         3.0,
-        0.0,
+        1.0,
         0.1,
         help="Multiple of the posterior standard deviation added in each target's "
         "favorable direction.",

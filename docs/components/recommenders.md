@@ -80,9 +80,10 @@ part of the published POEM method.
 TFPR compares target values through pairwise dominance rather than combining
 differently scaled values into a single weighted sum. The ranking is configured via:
 * {attr}`~baybe.recommenders.pure.tfpr.TFPRRecommender.optimism_lambda`: A multiple of
-  the posterior standard deviation that is added in each target's favorable direction.
-  This corresponds to an {class}`~baybe.acquisition.acqfs.UpperConfidenceBound` with
-  `beta` equal to the squared multiplier.
+  the posterior standard deviation that is added in each target's favorable direction,
+  one standard deviation by default. This corresponds to an
+  {class}`~baybe.acquisition.acqfs.UpperConfidenceBound` with `beta` equal to the
+  squared multiplier.
 * {attr}`~baybe.recommenders.pure.tfpr.TFPRRecommender.top_fraction`: The fraction of
   per-target top candidates considered in the ranking. When omitted, it is determined
   from the number of candidates: up to 5000 candidates, all are compared, and beyond
@@ -98,7 +99,7 @@ from baybe.recommenders import FPSRecommender, TFPRRecommender, TwoPhaseMetaReco
 
 recommender = TwoPhaseMetaRecommender(
     initial_recommender=FPSRecommender(),
-    recommender=TFPRRecommender(optimism_lambda=0.5),
+    recommender=TFPRRecommender(),
 )
 ```
 

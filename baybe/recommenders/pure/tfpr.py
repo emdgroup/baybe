@@ -155,13 +155,14 @@ class TFPRRecommender(SurrogateRecommender):
     # See base class.
 
     optimism_lambda: float = field(
-        default=0.0, converter=float, validator=[finite_float, ge(0)], kw_only=True
+        default=1.0, converter=float, validator=[finite_float, ge(0)], kw_only=True
     )
     """Multiplier for the posterior standard deviation added in favorable direction.
 
     The resulting optimistic values correspond to those of an
     :class:`~baybe.acquisition.acqfs.UpperConfidenceBound` with
-    ``beta = optimism_lambda ** 2``.
+    ``beta = optimism_lambda ** 2``. A value of ``0`` ranks by the posterior means
+    only, which can leave parts of the Pareto front unexplored.
     """
 
     top_fraction: float | None = field(
