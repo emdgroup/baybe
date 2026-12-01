@@ -18,6 +18,10 @@ class LLMResponseError(LLMError, ABC):
     @abstractmethod
     def recovery_instruction(self) -> str:
         """Guidance for the language model on how to correct its response."""
+        raise NotImplementedError(
+            f"'{self.__class__.__name__}' must implement the "
+            f"'recovery_instruction' property."
+        )
 
 
 class LLMMalformedResponseError(LLMResponseError):
