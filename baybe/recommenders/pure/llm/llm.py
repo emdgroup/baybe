@@ -166,7 +166,8 @@ class LLMRecommender(PureRecommender):
                 limiting, timeout, unknown model) before a response is produced.
             LLMRecoveryFailedError: If the response cannot be turned into a valid
                 recommendation batch, even after a recovery attempt.
-            ValueError: If ``batch_size`` is smaller than 1.
+            ValueError: If ``batch_size`` is smaller than 1 or the LiteLLM
+                arguments are invalid.
 
         Warns:
             LLMResponseWarning: If the search space contains continuous constraints
