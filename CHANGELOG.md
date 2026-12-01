@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DataFrameBackendError` exception class
 
 ### Changed
+- Polars 2 is now a required dependency
 - Discrete filters are now applied by commutativity instead of being reordered by type:
   commutative (row-wise) filters are applied first and non-commutative filters second,
   each in their provided order
@@ -123,7 +124,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ContinuousLinearConstraint` and `SubspaceDiscrete.from_simplex`
    now forbid 0 as coefficients
 - `SubspaceDiscrete.from_simplex` no longer requires non-negative parameter values
-- Bumped polars to `>=2`
 - Bumped cattrs to `>=26.1.0`
 - The factory fields of `GaussianProcessSurrogate` (`kernel_factory`,
   `mean_factory`, `likelihood_factory`, `fit_criterion_factory`) now default to

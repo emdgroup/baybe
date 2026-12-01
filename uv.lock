@@ -389,6 +389,7 @@ dependencies = [
     { name = "narwhals", extra = ["pyarrow"] },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "polars", extra = ["pyarrow"] },
     { name = "scikit-learn" },
     { name = "scipy" },
     { name = "torch" },
@@ -410,7 +411,6 @@ benchmarking = [
     { name = "openpyxl" },
     { name = "pillow" },
     { name = "plotly" },
-    { name = "polars", extra = ["pyarrow"] },
     { name = "psutil" },
     { name = "scikit-fingerprints" },
     { name = "seaborn" },
@@ -447,7 +447,6 @@ dev = [
     { name = "pillow" },
     { name = "pip-audit" },
     { name = "plotly" },
-    { name = "polars", extra = ["pyarrow"] },
     { name = "pre-commit" },
     { name = "psutil" },
     { name = "pydoclint" },
@@ -497,7 +496,6 @@ docs = [
     { name = "openpyxl" },
     { name = "pillow" },
     { name = "plotly" },
-    { name = "polars", extra = ["pyarrow"] },
     { name = "scikit-fingerprints" },
     { name = "seaborn" },
     { name = "shap" },
@@ -525,7 +523,6 @@ examples = [
     { name = "openpyxl" },
     { name = "pillow" },
     { name = "plotly" },
-    { name = "polars", extra = ["pyarrow"] },
     { name = "scikit-fingerprints" },
     { name = "seaborn" },
     { name = "shap" },
@@ -542,7 +539,6 @@ extras = [
     { name = "ngboost" },
     { name = "onnx" },
     { name = "onnxruntime" },
-    { name = "polars", extra = ["pyarrow"] },
     { name = "scikit-fingerprints" },
     { name = "shap" },
     { name = "skl2onnx" },
@@ -576,15 +572,11 @@ onnx = [
     { name = "onnxruntime" },
     { name = "skl2onnx" },
 ]
-polars = [
-    { name = "polars", extra = ["pyarrow"] },
-]
 simulation = [
     { name = "xyzpy" },
 ]
 test = [
     { name = "hypothesis", extra = ["pandas"] },
-    { name = "polars", extra = ["pyarrow"] },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
@@ -616,8 +608,6 @@ requires-dist = [
     { name = "baybe", extras = ["mypy"], marker = "extra == 'typecheck'" },
     { name = "baybe", extras = ["onnx"], marker = "extra == 'benchmarking'" },
     { name = "baybe", extras = ["onnx"], marker = "extra == 'extras'" },
-    { name = "baybe", extras = ["polars"], marker = "extra == 'extras'" },
-    { name = "baybe", extras = ["polars"], marker = "extra == 'test'" },
     { name = "baybe", extras = ["simulation"], marker = "extra == 'benchmarking'" },
     { name = "baybe", extras = ["simulation"], marker = "extra == 'extras'" },
     { name = "baybe", extras = ["test"], marker = "extra == 'dev'" },
@@ -652,7 +642,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'examples'", specifier = ">=10.0.1" },
     { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.5.5" },
     { name = "plotly", marker = "extra == 'examples'", specifier = ">=5.10.0" },
-    { name = "polars", extras = ["pyarrow"], marker = "extra == 'polars'", specifier = ">=2,<3" },
+    { name = "polars", extras = ["pyarrow"], specifier = ">=2,<3" },
     { name = "pre-commit", marker = "extra == 'lint'", specifier = "==4.2.0" },
     { name = "psutil", marker = "extra == 'benchmarking'", specifier = ">=7.0.0" },
     { name = "pydoclint", marker = "extra == 'lint'", specifier = "==0.5.5" },
@@ -690,7 +680,7 @@ requires-dist = [
     { name = "xyzpy", marker = "extra == 'simulation'", specifier = ">=1.2.1" },
     { name = "zizmor", marker = "extra == 'lint'", specifier = "==1.26.1" },
 ]
-provides-extras = ["extras", "chem", "onnx", "dev", "insights", "llm", "docs", "examples", "lint", "mypy", "typecheck", "polars", "simulation", "benchmarking", "test"]
+provides-extras = ["extras", "chem", "onnx", "dev", "insights", "llm", "docs", "examples", "lint", "mypy", "typecheck", "simulation", "benchmarking", "test"]
 
 [[package]]
 name = "beautifulsoup4"
