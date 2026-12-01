@@ -7,13 +7,48 @@ import re
 from typing import Any, TypeVar
 
 import cattrs
+from cattrs.strategies import configure_union_passthrough
 
 from baybe._llm.exceptions import LLMMalformedResponseError
 
 _T = TypeVar("_T")
 
 _CONVERTER = cattrs.Converter()
-"""Convert with required fields enforced but additional keys ignored."""
+"""Convert with required fields enforced, additional keys ignored, and primitive types
+validated strictly."""
+
+configure_union_passthrough(int | float | str | None, _CONVERTER)
+
+
+# TODO: Could be shared with `baybe.surrogates.validation`
+@_CONVERTER.register_structure_hook
+def _strict_int_structure_hook(obj: Any, _: type[int]) -> int:
+    if isinstance(obj, int) and not isinstance(obj, bool):  # Exclude bools
+        return obj
+    raise ValueError(
+        f"Value '{obj}' (type: {type(obj).__name__}) is not a valid integer. "
+        "Only actual 'int' instances are accepted."
+    )
+
+
+@_CONVERTER.register_structure_hook
+def _strict_float_structure_hook(obj: Any, _: type[float]) -> float:
+    if isinstance(obj, float):
+        return obj
+    raise ValueError(
+        f"Value '{obj}' (type: {type(obj).__name__}) is not a valid float. "
+        "Only actual 'float' instances are accepted."
+    )
+
+
+@_CONVERTER.register_structure_hook
+def _strict_bool_structure_hook(obj: Any, _: type[bool]) -> bool:
+    if isinstance(obj, bool):
+        return obj
+    raise ValueError(
+        f"Value '{obj}' (type: {type(obj).__name__}) is not a valid boolean. "
+        "Only actual 'bool' instances (True, False) are accepted."
+    )
 
 
 def extract_payload(response: str, schema: type[_T], /) -> _T:
