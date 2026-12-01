@@ -256,6 +256,14 @@ class SubSelectionCondition(Condition):
                 f"be applied to data of type '{dtype}'."
             )
 
+        if isinstance(dtype, nw.dtypes.NumericType):
+            # Unlike is_in, equality supports mixed numeric dtypes on Polars 2.
+            # Revisit this once Narwhals decides on mixed-dtype is_in behavior:
+            # TODO: https://github.com/narwhals-dev/narwhals/issues/3900
+            return nw.any_horizontal(
+                *(expr == value for value in self.selection), ignore_nulls=True
+            )
+
         return expr.is_in(self.selection)
 
     # TODO[bridge]: Drop once the constraint filtering pipeline is narwhalified.
