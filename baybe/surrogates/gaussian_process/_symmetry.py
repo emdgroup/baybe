@@ -282,6 +282,10 @@ def _get_permutation_slots(
     Returns:
         The column indices, indexed by group and slot.
 
+    Raises:
+        RuntimeError: If the permuted parameters differ in their computational
+            representations or scaling bounds.
+
     Example:
         For the groups ``[["s1", "s2"], ["f1", "f2"]]``, where ``s1`` and ``s2`` are
         one-hot encoded with three columns each, the result is
@@ -293,12 +297,17 @@ def _get_permutation_slots(
     ]
     # Equivalent parameters have identical representations and normalization bounds
     bounds = searchspace.scaling_bounds.to_numpy()
-    assert all(
+    if not all(
         len(columns) == len(group[0])
         and (bounds[:, list(columns)] == bounds[:, list(group[0])]).all()
         for group in slots
         for columns in group
-    )
+    ):
+        raise RuntimeError(
+            f"The permuted parameters of {symmetry} have inconsistent computational "
+            f"representations or scaling bounds, which should have been prevented by "
+            f"validating their equivalence."
+        )
     return slots
 
 
