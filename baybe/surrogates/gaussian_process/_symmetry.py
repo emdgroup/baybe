@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 MAX_PERMUTATION_GROUP_SIZE = 5
 """The maximum number of positions in a permutation group (cost grows factorially)."""
 
+_SUPPORTED_SYMMETRIES = (PermutationSymmetry, MirrorSymmetry, DependencySymmetry)
+"""The symmetry types that can be enforced via kernel construction."""
+
 
 def validate_symmetries(symmetries: Collection[Symmetry], /) -> None:
     """Validate that symmetries can be jointly enforced via kernel construction.
@@ -40,12 +43,26 @@ def validate_symmetries(symmetries: Collection[Symmetry], /) -> None:
         symmetries: The symmetries to validate.
 
     Raises:
+        ValueError: If a symmetry type is not supported.
         ValueError: If a parameter is permuted or mirrored by several symmetries.
         ValueError: If a mirrored parameter causes a dependency.
         ValueError: If a causing parameter is affected by another dependency.
         ValueError: If the dependencies are not closed under a permutation.
         ValueError: If a permutation group exceeds the maximum supported size.
     """
+    if unsupported := sorted(
+        {
+            s.__class__.__name__
+            for s in symmetries
+            if not isinstance(s, _SUPPORTED_SYMMETRIES)
+        }
+    ):
+        raise ValueError(
+            f"Enforcing symmetries via kernel construction is only supported for "
+            f"{[c.__name__ for c in _SUPPORTED_SYMMETRIES]}, but the following "
+            f"symmetry types were given: {unsupported}."
+        )
+
     # The kernel is wrapped in a dependency gate, a sum over permutations and a sum
     # over reflections (in this order). Each wrapper yields a valid kernel, but the
     # invariances only combine if the roles of the involved parameters are compatible:
