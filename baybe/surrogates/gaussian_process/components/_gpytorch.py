@@ -197,6 +197,11 @@ class DependencyGatedKernel(Kernel):
             dependency.
         encodings: The known encodings of each causing parameter, one per row.
         activities: Whether each known encoding makes its dependency active.
+
+    Raises:
+        ValueError: If the number of entries differs between the dependency inputs.
+        ValueError: If the encodings of a dependency do not match its causing columns
+            and activities in shape.
     """
 
     atol: float = 1e-6
@@ -213,6 +218,31 @@ class DependencyGatedKernel(Kernel):
         encodings: Sequence[Tensor],
         activities: Sequence[Tensor],
     ):
+        lengths = {
+            len(affected_columns),
+            len(causing_columns),
+            len(encodings),
+            len(activities),
+        }
+        if len(lengths) != 1:
+            raise ValueError(
+                f"All dependency inputs of a '{self.__class__.__name__}' must contain "
+                f"one entry per dependency, but got {len(affected_columns)} affected "
+                f"column sets, {len(causing_columns)} causing column sets, "
+                f"{len(encodings)} encoding sets and {len(activities)} activity sets."
+            )
+        for d, (columns, encoding, activity) in enumerate(
+            zip(causing_columns, encodings, activities)
+        ):
+            if encoding.shape != (len(activity), len(columns)):
+                raise ValueError(
+                    f"The encodings of dependency {d} of a "
+                    f"'{self.__class__.__name__}' must have one row per activity and "
+                    f"one column per causing column, i.e. shape "
+                    f"{(len(activity), len(columns))}, but have shape "
+                    f"{tuple(encoding.shape)}."
+                )
+
         super().__init__()
         self.base_kernel = base_kernel
         self.affected_columns = [list(c) for c in affected_columns]

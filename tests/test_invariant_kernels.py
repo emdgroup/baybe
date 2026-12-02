@@ -238,6 +238,36 @@ def test_dependency_activity_must_be_identifiable(causing, condition, error, mat
         kernel(x, x).to_dense()
 
 
+_ENCODINGS = torch.tensor([[0.0], [1.0]])
+_ACTIVITIES = torch.tensor([False, True])
+
+
+@pytest.mark.parametrize(
+    ("inputs", "match"),
+    [
+        param(
+            ([[1]], [[0]], [_ENCODINGS, _ENCODINGS], [_ACTIVITIES, _ACTIVITIES]),
+            "one entry per dependency",
+            id="lengths",
+        ),
+        param(
+            ([[1]], [[0]], [_ENCODINGS], [_ACTIVITIES[:1]]),
+            "one row per activity",
+            id="rows",
+        ),
+        param(
+            ([[2]], [[0, 1]], [_ENCODINGS], [_ACTIVITIES]),
+            "one column per causing column",
+            id="columns",
+        ),
+    ],
+)
+def test_dependency_gated_kernel_inputs(inputs, match):
+    """Inconsistent dependency inputs are rejected at construction."""
+    with pytest.raises(ValueError, match=match):
+        DependencyGatedKernel(gpytorch.kernels.RBFKernel(), *inputs)
+
+
 @pytest.mark.parametrize(
     ("parameter_names", "symmetries"),
     [
