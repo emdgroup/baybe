@@ -22,8 +22,21 @@ from baybe.searchspace import SearchSpace
 from baybe.surrogates import GaussianProcessSurrogate
 from baybe.surrogates.gaussian_process.presets.baybe import BayBEKernelFactory
 from baybe.symmetries import DependencySymmetry, MirrorSymmetry, PermutationSymmetry
+from baybe.symmetries.base import Symmetry
 from baybe.targets import NumericalTarget
 from baybe.utils.dataframe import create_fake_input
+
+
+class _CustomSymmetry(Symmetry):
+    """A user-defined symmetry without kernel construction support."""
+
+    @property
+    def parameter_names(self) -> tuple[str, ...]:
+        return ("n1",)
+
+    def _augment_measurements(self, measurements, searchspace):
+        return measurements
+
 
 valid_config_mirror = {"parameter_name": "n1"}
 valid_config_perm = {
@@ -333,6 +346,13 @@ def test_searchspace_context(searchspace, mechanism, symmetry, error, msg):
             TypeError,
             "must be <class 'baybe.symmetries.base.Symmetry'>",
             id="not_a_symmetry",
+        ),
+        param(
+            ["n1"],
+            {"symmetries": [_CustomSymmetry()]},
+            ValueError,
+            r"symmetry types were given: \['_CustomSymmetry'\]",
+            id="unsupported_symmetry_type",
         ),
         param(
             ["n1", "n2"],
