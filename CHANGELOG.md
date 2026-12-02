@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the attribute immutable. Serialization is unaffected
 
 ### Fixed
+- Serialization of nested pure recommenders no longer silently drops
+  subclass-specific settings when the enclosing field is annotated with an abstract
+  recommender base. This also affected campaign serialization for configurations
+  containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
 - `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
   values of invariant points are degenerate
 - Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
@@ -28,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constraint filtering
 
 ### Added
+- Direct (de-)serialization support for pure recommenders via the `SerialMixin` API
+  (`to_dict`, `from_dict`, `to_json`, `from_json`)
 - `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
   weighted simplex sum constraints
 - `Symmetry` concept for expressing symmetries of the optimization problem, including
