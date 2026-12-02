@@ -464,6 +464,11 @@ class RobustnessInsight:
                 f"Violated for the computational representation columns: {columns}."
             )
 
+        if self.risk_measure in self._parameter_names:
+            raise ValueError(
+                f"The risk measure column '{self.risk_measure}' conflicts with a "
+                "parameter name."
+            )
         result = candidates[self._parameter_names].copy()
         with torch.no_grad():
             result[self.risk_measure] = self._evaluate_comp(candidates_comp).numpy()
