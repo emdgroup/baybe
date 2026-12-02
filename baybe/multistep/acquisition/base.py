@@ -227,9 +227,6 @@ def _score_actions(
             raise IncompatibilityError(
                 "Log acquisition gains may be finite or -inf, but not NaN or +inf."
             )
-        # Avoid evaluating log(0): even an unselected torch.where branch can
-        # otherwise introduce infinite gradients. This is not an epsilon rescue;
-        # the zero-probability branch is still represented by exactly -inf.
         safe_probabilities = torch.where(
             success_probabilities > 0,
             success_probabilities,

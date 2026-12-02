@@ -127,5 +127,4 @@ def _make_tensor_score_acquisition(
     return _TensorScoreAcquisition(model=model)
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

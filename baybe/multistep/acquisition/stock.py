@@ -132,8 +132,6 @@ def _make_stock_acquisition_branches(
 
     objective = model.dag.objective
     if isinstance(objective, DesirabilityObjective) and objective.as_pre_transformation:
-        # The network models raw node outputs; apply every target transformation
-        # and scalarization at acquisition time.
         objective = evolve(objective, as_pre_transformation=False)
 
     conditioned_models = model.condition_on_pending(

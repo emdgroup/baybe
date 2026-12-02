@@ -325,5 +325,4 @@ converter.register_unstructure_hook(MultiStepNode, _node_unstructure_hook)
 converter.register_structure_hook(MultiStepNode, _structure_multistep_node)
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

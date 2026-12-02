@@ -101,8 +101,6 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
         kernel = BAYBE_DEFAULT_KERNEL_FACTORY(searchspace, objective, measurements)
         if isinstance(kernel, Kernel):
             kernel = kernel.to_gpytorch(searchspace)
-        # Inducing locations define the approximation only; no labels are supplied
-        # and prior predictions below bypass the variational distribution entirely.
         inducing = torch.zeros((1, n_features), dtype=torch.double)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", InputDataWarning)
@@ -135,8 +133,6 @@ class _MultiStepGPClassifier(_GaussianProcessClassifier):
         try:
             super().fit(searchspace, objective, measurements)
         except Exception:
-            # The base fit caches its context before fitting. A failed fit must
-            # neither expose stale predictions nor make a retry look cached.
             self._model = None
             self._measurements_hash = None
             raise
@@ -639,8 +635,6 @@ def _validate_network_fit_context(
             if isinstance(parameter, DiscreteParameter)
         ]
         discrete_names = [parameter.name for parameter in discrete_parameters]
-        # The number of possible discrete combinations is known arithmetically
-        # from the active levels; no product rows are materialized.
         expected_combinations = (
             math.prod(len(parameter.active_values) for parameter in discrete_parameters)
             if discrete_parameters
@@ -665,8 +659,6 @@ def _validate_network_fit_context(
             for row in supplied_rows
             for name, value in zip(discrete_names, row)
         )
-        # A complete, duplicate-free table with only active levels and the
-        # arithmetically expected row count is necessarily the full product.
         incompatible_discrete = (
             len(supplied_rows) != expected_combinations
             or len(set(supplied_rows)) != len(supplied_rows)
@@ -936,8 +928,6 @@ def _make_local_surrogate(
             )
             if train_y.ndim == 1:
                 train_y = train_y.unsqueeze(-1)
-            # Initialize BoTorch's prediction caches before conditioning, matching
-            # the native GP fantasy path without adding a synthetic observation.
             with torch.no_grad():
                 surrogate._model.posterior(train_x)
             surrogate._model = surrogate._model.condition_on_observations(

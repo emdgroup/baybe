@@ -122,5 +122,4 @@ class TerminalSearchProfile(SerialMixin):
             )
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

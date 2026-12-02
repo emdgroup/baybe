@@ -161,10 +161,6 @@ class _MultiStepModelBase(_ModelBase):
         super().__init__()
 
         self._node_names = self.dag.topological_order
-        # Register the node models with the torch module so that device and
-        # dtype conversions propagate to them. The mapping itself stays a plain
-        # dict because node names are arbitrary and need not be valid module
-        # keys.
         self._node_modules = torch.nn.ModuleList()
         self._feasibility_modules = torch.nn.ModuleList()
 
@@ -295,10 +291,6 @@ class _MultiStepModelBase(_ModelBase):
                     f"{sorted(expected_outputs)}, got {sorted(actual_outputs)}."
                 )
 
-        # Build the torch module list before touching any state so that a
-        # registration failure cannot leave a partially published fit behind.
-        # Re-registering keeps device and dtype conversions propagating to the
-        # fitted models; only fitted nodes appear, so partial fits stay usable.
         import torch
 
         node_modules = torch.nn.ModuleList(
@@ -345,7 +337,6 @@ class _MultiStepModelBase(_ModelBase):
             if name not in self._node_models:
                 continue
             if not surrogates:
-                # Models supplied through ``from_node_models`` are externally fitted.
                 result.append(name)
                 continue
             if all(
@@ -694,9 +685,6 @@ class _MultiStepModelBase(_ModelBase):
         target = BinaryTarget(
             FEASIBILITY_LABEL, success_value=True, failure_value=False
         )
-        # Rebuild the stored classifier from its configuration instead of deep-copying
-        # it: ``evolve`` avoids copying non-leaf GPyTorch tensors, and ``fit`` rebuilds
-        # every piece of state from the new data anyway.
         template = self._feasibility_models.get(node.name, _MultiStepGPClassifier())
         classifier = evolve(template)
         if isinstance(feature_searchspace, _ConfigurationSpace):
@@ -880,7 +868,6 @@ class _MultiStepModelBase(_ModelBase):
         output_frames: dict[str, dict[str, pd.DataFrame]] = {}
         fit_searchspaces: dict[str, _FitInputContext] = {}
 
-        # Validate both independent views before any expensive fitting.
         for node_name, frame in (*node_frames.items(), *feasibility_frames.items()):
             node = self.dag.node_by_name[node_name]
             if not frame.columns.is_unique:
@@ -894,8 +881,6 @@ class _MultiStepModelBase(_ModelBase):
                     f"Training data for node '{node_name}' is missing columns: "
                     f"{sorted(missing_inputs)}."
                 )
-            # Node data is validated against the parameter ranges at ingestion, with
-            # the batch's tolerance setting, so a refit must not enforce them again.
             _validate_node_inputs(
                 node,
                 frame[list(input_names)],
@@ -1033,8 +1018,6 @@ class _MultiStepModelBase(_ModelBase):
                 node,
                 frame[list(self.dag.context.input_names(node))],
             )
-        # Nodes without enough output rows are skipped above, but existing raw
-        # feasibility data still cross-fits their output templates later.
         self._validate_layout_fit(
             {node_name: node_frames[node_name] for node_name in fit_searchspaces},
             feasibility_frames,
@@ -1051,9 +1034,6 @@ class _MultiStepModelBase(_ModelBase):
                 target = self.dag.target_by_output.get(
                     output_name, NumericalTarget(name=output_name)
                 )
-                # Copy retained contexts as well as templates: even a late fit
-                # failure must not mutate published state. Surrogate.fit retains
-                # its cache. Sibling outputs share one complete input search space.
                 fitted_surrogates[output_name] = self._fit_local_model(
                     node,
                     output_frames[node_name][output_name],
@@ -1081,7 +1061,6 @@ class _MultiStepModelBase(_ModelBase):
             new_feasibility[node_name] = classifier
             new_feasibility_feature_names[node_name] = feature_names
 
-        # Publish atomically: the previous fit stays intact on any error.
         self._publish(
             new_models,
             new_surrogates,
@@ -1621,9 +1600,6 @@ class _MultiStepModelBase(_ModelBase):
         if searchspace is not None:
             return searchspace.comp_rep_columns
 
-        # Models supplied through ``from_node_models`` have no retained BayBE fit
-        # context. Preserve their historical input-order contract only for that
-        # advanced entry point.
         outputs = {
             feature.name: 0.0
             for feature in self.dag.context._features(node)

@@ -106,11 +106,6 @@ def compute_terminal_means_from_network_samples(
             device=samples.device,
         ),
     )
-    # Network outputs are raw node measurements. In particular, a
-    # ``DesirabilityObjective`` configured with ``as_pre_transformation``
-    # exposes a one-output surrogate objective from ``to_botorch()``; using
-    # that here would select only one of the raw target columns. Apply the
-    # objective's end-to-end target transformations and scalarization instead.
     objective_function = dag.objective._full_transformation
     objective_function.to(device=samples.device, dtype=samples.dtype)
     if isinstance(objective_function, ChainedMCObjective):

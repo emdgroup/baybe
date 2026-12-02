@@ -224,8 +224,6 @@ def _optimize_node_actions(
         ]
         with torch.random.fork_rng(), warnings.catch_warnings():
             torch.manual_seed(_OPTIMIZER_SEED)
-            # BoTorch otherwise returns partial results when some fixed
-            # feature combinations fail. A recommendation must be all-or-error.
             warnings.filterwarnings(
                 "error", "Candidate generation failed for", OptimizationWarning
             )

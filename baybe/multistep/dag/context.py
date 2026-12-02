@@ -74,8 +74,6 @@ class _HistoryFeature:
                         f"The encoding column {column!r} of parameter "
                         f"'{self.parameter.name}' cannot be renamed unambiguously."
                     )
-            # Some encodings perturb degenerate rows randomly. Reusing the original
-            # values ensures sampling and the locally fitted model agree exactly.
             object.__setattr__(renamed, "comp_df", original.set_axis(columns, axis=1))
         return renamed
 
@@ -174,5 +172,4 @@ class MultiStepContext(SerialMixin):
         )
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

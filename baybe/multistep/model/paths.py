@@ -470,9 +470,6 @@ def _sample_seeded_posteriors(
         base = cast("Tensor | None", normal_sampler.base_samples)
         assert base is not None
         base_samples.append(base)
-    # Preserve each path's original native sampler seed and its common random
-    # numbers across candidate/fantasy batches. A path-dependent posterior has
-    # the path axis in its batch; a root posterior uses a new sample axis.
     if inputs_include_paths:
         combined = torch.cat(base_samples, dim=0)
         sample_shape = torch.Size()
@@ -949,8 +946,6 @@ def _propagate_network_samples(
                     node_model, node_x[0], int(path_seeds[0, node_index])
                 ).unsqueeze(0)
             else:
-                # Without sampled history features, all paths share the same
-                # inputs. Evaluate that posterior only once per block.
                 samples[node_name] = _sample_node_posterior_batch(
                     node_model,
                     node_x if output_columns else node_x[0],

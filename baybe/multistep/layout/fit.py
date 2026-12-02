@@ -238,7 +238,6 @@ def _fit_gaussian_process_on_layout(
     Raises:
         IncompatibilityError: If the layout has no computational input feature.
     """
-    # Symmetry-aware architecture adjustment (planned for future implementation)
     if surrogate._symmetries:
         raise NotImplementedError(
             "Symmetry-aware surrogate architecture is not yet implemented."
@@ -248,9 +247,6 @@ def _fit_gaussian_process_on_layout(
 
     context = _LayoutModelContext.from_layout(layout, objective, measurements)
 
-    # Check for custom kernel + multi-task clash (only relevant when the task
-    # parameter has no kernel override, since the override mechanism handles task
-    # kernel attachment explicitly).
     task_param = layout._task_parameter
     has_task_override = (
         task_param is not None and task_param.override_kernel is not None
@@ -279,12 +275,9 @@ def _fit_gaussian_process_on_layout(
 
     import botorch
 
-    ### Input/output scaling
-    # NOTE: For GPs, we let BoTorch handle scaling (see [Scaling Workaround] above)
     input_transform = surrogate._make_input_transform(model_context)
     outcome_transform = surrogate._make_outcome_transform(train_y)
 
-    ### Model construction and fitting
     surrogate._model = botorch.models.SingleTaskGP(
         train_x,
         train_y,
@@ -340,7 +333,6 @@ def _fit_layout_surrogate(
             f"'.{surrogate.replicate.__name__}' method."
         )
 
-    # When the context is unchanged, no retraining is necessary
     if (
         layout == surrogate._searchspace
         and objective == surrogate._objective
@@ -348,7 +340,6 @@ def _fit_layout_surrogate(
     ):
         return
 
-    # Check if transfer learning capabilities are needed
     if (layout.n_tasks > 1) and (not surrogate.supports_transfer_learning):
         raise ValueError(
             f"The search space contains task parameters but the selected "
@@ -365,21 +356,16 @@ def _fit_layout_surrogate(
             UnusedObjectWarning,
         )
 
-    # Block partial measurements
     handle_missing_values(measurements, [t.name for t in objective.targets])
 
-    # Fail before any expensive computation if the context cannot be fitted.
     _validate_layout_surrogate(surrogate, layout)
 
-    # The layout is retained as the surrogate's context, so the regular posterior
-    # path and the fit cache see exactly what was trained.
     surrogate._searchspace = cast(SearchSpace, layout)
     surrogate._objective = objective
     surrogate._measurements = measurements
     surrogate._measurements_hash = hash(measurements)
 
     try:
-        # Create context-specific transformations
         surrogate._input_scaler = surrogate._make_input_scaler(
             cast(SearchSpace, layout)
         )
@@ -387,8 +373,6 @@ def _fit_layout_surrogate(
             objective, measurements
         )
 
-        # Transform and fit. The target pre-transformation and Torch objectives
-        # match the regular surrogate fit path.
         pre_transformed = objective._pre_transform(measurements, allow_extra=True)
         train_x_comp_rep, train_y_tensor = to_tensor(
             layout.transform(measurements, allow_extra=True), pre_transformed
@@ -412,8 +396,6 @@ def _fit_layout_surrogate(
         else:
             surrogate._fit(train_x, train_y)
     except Exception:
-        # Only this layout path is transactional: a failed fit must not leave a
-        # cached context, scalers, or model state the surrogate was not trained on.
         surrogate._searchspace = None
         surrogate._objective = None
         surrogate._measurements = None

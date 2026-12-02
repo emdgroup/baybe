@@ -178,9 +178,6 @@ class MultiStepCampaign(SerialMixin):
     dag: MultiStepDAG = field(validator=instance_of(MultiStepDAG))
     """The DAG topology."""
 
-    # ``add_measurements`` validates the store explicitly because the accepted
-    # numerical tolerance is a per-call argument, so the default setattr validation
-    # would enforce the strict default instead of the call's setting.
     data: MultiStepData = field(factory=MultiStepData.empty, on_setattr=setters.convert)
     """The measurement store holding the real node observations."""
 
@@ -416,8 +413,6 @@ class MultiStepCampaign(SerialMixin):
         if not data.columns.is_unique:
             raise IncompatibilityError("Measurement columns must be unique.")
 
-        # Validate the existing store once; the batch itself is validated per row
-        # with the tolerance setting of this call.
         self.data.validate(
             self.dag, numerical_measurements_must_be_within_tolerance=False
         )
@@ -466,9 +461,6 @@ class MultiStepCampaign(SerialMixin):
                 )
             responded.add((experiment_id, node.name))
 
-            # A binding may also be an adopted parent evaluation from another
-            # experiment, so identity is determined by the measurements actually
-            # stored for this experiment.
             stored_bindings = store.experiment_bindings(experiment_id)
             if node.name in stored_bindings:
                 existing = store.get_evaluation(self.dag, stored_bindings[node.name])
@@ -549,7 +541,6 @@ class MultiStepCampaign(SerialMixin):
                 node.name, ref, action.parent_refs
             ).without_pending(node.name)
 
-        # Publish only after the complete batch has been validated.
         self.data = store.with_process_state(experiments, self.data._experiment_counter)
 
     def _measurements_match(
@@ -1109,8 +1100,6 @@ class MultiStepCampaign(SerialMixin):
             if isinstance(acquisition_function, DirectPartialKnowledgeGradientFN)
             else None
         )
-        # Validate the direct policy before recommender selection or any expensive
-        # model fit can run.
         if direct_policy is not None:
             direct_policy.validate_context(self.dag, self.data, batch_size)
 
@@ -1239,7 +1228,6 @@ class MultiStepCampaign(SerialMixin):
                 if name not in columns:
                     columns.append(name)
 
-        # Publish experiment state only after the complete batch has been built.
         result = pd.DataFrame(rows).reindex(columns=columns)
         self.data = self.data.with_process_state(experiments, counter)
         return result
@@ -1454,10 +1442,6 @@ class MultiStepCampaign(SerialMixin):
             for node in self.dag.nodes
             if node.feasibility_conditions
         }
-        # Validate all templates before materializing training views, which can
-        # already run PREDICTED_MEAN auxiliary fits. The empty input frames match
-        # the layout parameters used by the later fits without evaluating any
-        # factory or touching the published model state.
         input_frames = {
             node.name: pd.DataFrame(columns=list(self.dag.context.input_names(node)))
             for node in self.dag.nodes
@@ -1558,5 +1542,4 @@ converter.register_unstructure_hook(MultiStepCampaign, _campaign_unstructure_hoo
 converter.register_structure_hook(MultiStepCampaign, _structure_multistep_campaign)
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

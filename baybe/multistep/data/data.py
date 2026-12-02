@@ -1107,9 +1107,6 @@ class MultiStepData(SerialMixin):
                 _validate_node_inputs(
                     node, pd.DataFrame([dict(action.inputs)]), context=dag.context
                 )
-                # Stored pending actions keep their reserved declared level even if
-                # that level has since become inactive. Only new reservations are
-                # checked in ``register_action``.
                 for parent_name, ref in action.parent_refs.items():
                     if experiment.bindings.get(parent_name) != ref:
                         raise IncompatibilityError(
@@ -1918,8 +1915,6 @@ def _make_local_parameters(
         feature.name for feature in context._features(node) if feature.parameter is None
     ):
         if frame.empty:
-            # This interval defines only the local input transform. Parent outputs
-            # remain on their raw posterior scale and are not clipped to these bounds.
             lower, upper = 0.0, 1.0
         else:
             values = frame[name].to_numpy(dtype=float)
@@ -2006,7 +2001,6 @@ def _predicted_mean_rows(
         failure_inputs, columns=list(context.input_names(node))
     )
     for output_name in node.output_names:
-        # Use only finite observations for each output's auxiliary fit.
         output_successes = [
             (inputs, values[output_name])
             for inputs, values in successes
@@ -2242,5 +2236,4 @@ __all__ = [
 ]
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

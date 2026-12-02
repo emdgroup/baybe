@@ -121,7 +121,6 @@ class MultiStepDAG(SerialMixin):
     @nodes.validator
     def _validate_nodes(self, _attribute, _value):  # noqa: DOC101, DOC103
         """Validate topology, names, and encodings."""
-        # Also rejects duplicate node names, unknown parents, and cycles.
         _ = self.topological_order
 
         dag_nodes = {id(node) for node in self.nodes}
@@ -226,8 +225,6 @@ class MultiStepDAG(SerialMixin):
 
         from ..layout import _ConfigurationSpace
 
-        # Validates names, active levels, and encodings parameter-wise
-        # without constructing any parameter product.
         _ConfigurationSpace.from_parameters(
             [parameter for node in self.nodes for parameter in node.inputs]
         )
@@ -410,7 +407,6 @@ class MultiStepDAG(SerialMixin):
         if len(nodes_by_name) != len(self.nodes):
             raise IncompatibilityError("The DAG contains duplicate node names.")
 
-        # Register all nodes first to preserve the declared order among roots.
         sorter = TopologicalSorter(dict.fromkeys(nodes_by_name, ()))
         for node in self.nodes:
             for parent in node.parents:
@@ -557,7 +553,6 @@ def _structure_multistep_dag(
     if not isinstance(specs, Mapping):
         raise TypeError(f"Expected a mapping to restore '{cls.__name__}'.")
 
-    # The input is caller-owned and must remain untouched.
     raw_specs: dict[str, Any] = copy.deepcopy(dict(specs))
 
     type_ = raw_specs.pop("type", None)
@@ -587,8 +582,6 @@ def _structure_multistep_dag(
     if not prototypes:
         raise IncompatibilityError("A serialized DAG must contain at least one node.")
 
-    # Separate unknown-parent validation from the nested-definition agreement check
-    # so that canonical resolution always sees a closed parent graph.
     adjacency: dict[str, tuple[str, ...]] = {}
     for name, raw in prototypes.items():
         parents = raw.get("parents", ())
@@ -659,5 +652,4 @@ converter.register_unstructure_hook(MultiStepDAG, _dag_unstructure_hook)
 converter.register_structure_hook(MultiStepDAG, _structure_multistep_dag)
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

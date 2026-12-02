@@ -545,10 +545,6 @@ def _make_action_acquisition(
             import torch
 
             score, admissible = evaluate_points(X[..., 0, :])
-            # Bootstrap the exclusion penalty from the dtype range: squaring it
-            # in BoTorch's softmax standardization must not overflow, so cap it
-            # at the square root of the maximum finite value instead of using
-            # the minimum itself.
             penalty = torch.full_like(score, -(torch.finfo(score.dtype).max ** 0.5) / 4)
             return torch.where(admissible, score, penalty)
 
@@ -895,7 +891,6 @@ def recommend_direct(
         )
 
     best_score = max(item[0] for item in scored)
-    # Stable tie rule: the earliest existing context wins among equal scores.
     selected = min(
         (item for item in scored if item[0] == best_score),
         key=lambda item: item[1],

@@ -1659,5 +1659,4 @@ __all__ = [
     "validate_configuration_optimization_api",
 ]
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()

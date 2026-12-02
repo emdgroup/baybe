@@ -89,5 +89,4 @@ def __getattr__(name: str) -> Any:
 __all__ = ["MultiStepModel", "validate_network_measurements"]
 
 
-# Collect leftover original slotted classes processed by ``attrs.define``.
 gc.collect()
