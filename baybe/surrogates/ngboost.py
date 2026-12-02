@@ -101,9 +101,10 @@ class NGBoostSurrogate(IndependentGaussianSurrogate):
         # Get predictions
         dists = self._model.pred_dist(candidates_comp_scaled.detach().numpy())
 
-        # Split into posterior mean and variance
+        # Split into posterior mean and variance. The `var` attribute is deprecated
+        # in ngboost>=0.6; its documented replacement is `scale ** 2`.
         mean = torch.from_numpy(dists.mean())
-        var = torch.from_numpy(dists.var)
+        var = torch.from_numpy(dists.scale**2)
 
         return mean, var
 
