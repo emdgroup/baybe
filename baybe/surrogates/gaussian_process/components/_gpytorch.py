@@ -1,7 +1,7 @@
 """Custom GPyTorch components."""
 
-from collections.abc import Iterable, Sequence
-from typing import Any
+from collections.abc import Sequence
+from functools import reduce
 
 import torch
 from botorch.models.multitask import _compute_multitask_mean
@@ -12,6 +12,7 @@ from gpytorch.likelihoods.hadamard_gaussian_likelihood import HadamardGaussianLi
 from gpytorch.means import MultitaskMean
 from gpytorch.means.multitask_mean import Mean
 from gpytorch.priors import LogNormalPrior
+from linear_operator.operators import LinearOperator
 from torch import Tensor
 from torch.nn import Module
 from typing_extensions import override
@@ -77,25 +78,6 @@ def make_botorch_multitask_likelihood(
     )
 
 
-def _sum(kernel_values: Iterable[Any]) -> Any:
-    """Sum kernel evaluations (tensors or lazy operators) without evaluating them.
-
-    In contrast to the builtin :func:`sum`, no start value is added, so that lazily
-    evaluated kernel tensors are combined via their own addition and remain lazy.
-
-    Args:
-        kernel_values: The kernel evaluations to sum (at least one).
-
-    Returns:
-        The sum of the kernel evaluations.
-    """
-    values = iter(kernel_values)
-    total = next(values)
-    for value in values:
-        total = total + value
-    return total
-
-
 class PermutationInvariantKernel(Kernel):
     """A kernel summing a base kernel over permutations of its second input.
 
@@ -128,10 +110,13 @@ class PermutationInvariantKernel(Kernel):
         diag: bool = False,
         last_dim_is_batch: bool = False,
         **params,
-    ) -> Tensor:
-        return _sum(
-            self.base_kernel(x1, x2[..., idx], diag, last_dim_is_batch, **params)
-            for idx in self.index_maps
+    ) -> Tensor | LinearOperator:
+        return reduce(
+            lambda s, t: s + t,
+            (
+                self.base_kernel(x1, x2[..., idx], diag, last_dim_is_batch, **params)
+                for idx in self.index_maps
+            ),
         )
 
 
@@ -175,11 +160,14 @@ class MirrorInvariantKernel(Kernel):
         diag: bool = False,
         last_dim_is_batch: bool = False,
         **params,
-    ) -> Tensor:
-        return _sum(
-            self.base_kernel(a, b, diag, last_dim_is_batch, **params)
-            for a in (x1, self._reflect(x1))
-            for b in (x2, self._reflect(x2))
+    ) -> Tensor | LinearOperator:
+        return reduce(
+            lambda s, t: s + t,
+            (
+                self.base_kernel(a, b, diag, last_dim_is_batch, **params)
+                for a in (x1, self._reflect(x1))
+                for b in (x2, self._reflect(x2))
+            ),
         )
 
 
@@ -319,7 +307,7 @@ class DependencyGatedKernel(Kernel):
         diag: bool = False,
         last_dim_is_batch: bool = False,
         **params,
-    ) -> Tensor:
+    ) -> Tensor | LinearOperator:
         p1, p2 = self._get_patterns(x1), self._get_patterns(x2)
         values = (
             (
@@ -335,10 +323,15 @@ class DependencyGatedKernel(Kernel):
             for p in range(2 ** len(self.affected_columns))
         )
         if diag:
-            return _sum(k * ((p1 == p) & (p2 == p)) for k, p in values)
-        return _sum(
-            k.to_dense() * ((p1 == p)[..., :, None] & (p2 == p)[..., None, :])
-            for k, p in values
+            return reduce(
+                lambda s, t: s + t, (k * ((p1 == p) & (p2 == p)) for k, p in values)
+            )
+        return reduce(
+            lambda s, t: s + t,
+            (
+                k.to_dense() * ((p1 == p)[..., :, None] & (p2 == p)[..., None, :])
+                for k, p in values
+            ),
         )
 
 
