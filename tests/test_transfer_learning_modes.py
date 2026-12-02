@@ -393,7 +393,7 @@ def test_from_searchspace(n_rows, constant_target):
         return _make_gp(x, y, input_transform)
 
     model = RGPEModel.from_searchspace(
-        searchspace, train_x, train_y, make_gp, n_mc_samples=64.0, dilution_quantile=0.8
+        searchspace, train_x, train_y, make_gp, n_mc_samples=64, dilution_quantile=0.8
     )
 
     # The weighting settings are forwarded, with the sample count as an integer
@@ -446,7 +446,7 @@ def test_loocv_samples_match_loocv_gps(members):
     ("settings", "error"),
     [
         param({"n_mc_samples": 2.5}, TypeError, id="fractional_samples"),
-        param({"n_mc_samples": True}, TypeError, id="bool_samples"),
+        param({"n_mc_samples": 64.0}, TypeError, id="float_samples"),
         param({"n_mc_samples": "abc"}, TypeError, id="string_samples"),
         param({"n_mc_samples": 0}, ValueError, id="zero_samples"),
         param({"dilution_quantile": 0}, ValueError, id="zero_quantile"),

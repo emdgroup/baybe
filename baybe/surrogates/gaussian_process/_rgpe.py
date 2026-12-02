@@ -8,6 +8,8 @@ from operator import add
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import torch
+from attrs import astuple, define, field
+from attrs.validators import gt, instance_of, le
 from botorch.models.model import Model
 from botorch.models.transforms.outcome import Standardize
 from botorch.models.utils import gpt_posterior_settings
@@ -37,44 +39,15 @@ median ranking loss leads to its removal from the ensemble (prevents weight
 dilution)."""
 
 
-def _validate_weighting_settings(
-    n_mc_samples: Any, dilution_quantile: Any, /
-) -> tuple[int, float]:
-    """Validate the settings used for computing the rank weights.
+@define
+class _RGPESettings:
+    """Helper class to validate RGPE settings."""
 
-    Args:
-        n_mc_samples: The number of posterior samples used to estimate the weights.
-        dilution_quantile: The quantile of the target model's ranking loss above which
-            a source model's median ranking loss leads to its removal.
+    n_mc_samples: int = field(validator=[instance_of(int), gt(0)])
+    """The number of posterior samples used for weight estimation."""
 
-    Raises:
-        TypeError: If ``n_mc_samples`` cannot be converted to an integer losslessly.
-        ValueError: If ``n_mc_samples`` is not positive or ``dilution_quantile`` is
-            not in ``(0, 1]``.
-
-    Returns:
-        The validated settings, with ``n_mc_samples`` converted to an integer and
-        ``dilution_quantile`` to a float.
-    """
-    try:
-        n_samples = int(n_mc_samples)
-    except (TypeError, ValueError) as ex:
-        raise TypeError(
-            f"'n_mc_samples' must be convertible to an integer, but got "
-            f"{n_mc_samples=}."
-        ) from ex
-    if isinstance(n_mc_samples, bool) or n_samples != n_mc_samples:
-        raise TypeError(f"'n_mc_samples' must be an integer, but got {n_mc_samples=}.")
-    if n_samples < 1:
-        raise ValueError(f"'n_mc_samples' must be positive, but got {n_mc_samples=}.")
-
-    quantile = float(dilution_quantile)
-    if not 0 < quantile <= 1:
-        raise ValueError(
-            f"'dilution_quantile' must be in (0, 1], but got {dilution_quantile=}."
-        )
-
-    return n_samples, quantile
+    dilution_quantile: float = field(converter=float, validator=[gt(0.0), le(1.0)])
+    """The cutoff quantile for removing sources with poor median ranking loss."""
 
 
 def _compute_ranking_loss(samples: Tensor, targets: Tensor, /) -> Tensor:
@@ -270,8 +243,8 @@ class RGPEModel(Model):
         n_mc_samples: int = _DEFAULT_N_MC_SAMPLES,
         dilution_quantile: float = _DEFAULT_DILUTION_QUANTILE,
     ):
-        n_mc_samples, dilution_quantile = _validate_weighting_settings(
-            n_mc_samples, dilution_quantile
+        n_mc_samples, dilution_quantile = astuple(
+            _RGPESettings(n_mc_samples, dilution_quantile)
         )
         super().__init__()
         # The settings with which the rank weights are computed
@@ -344,8 +317,8 @@ class RGPEModel(Model):
             members are weighted uniformly.
         """
         # Validated before any model is fitted
-        n_mc_samples, dilution_quantile = _validate_weighting_settings(
-            n_mc_samples, dilution_quantile
+        n_mc_samples, dilution_quantile = astuple(
+            _RGPESettings(n_mc_samples, dilution_quantile)
         )
 
         target_mask, source_masks = _split_by_task(searchspace, train_x)
