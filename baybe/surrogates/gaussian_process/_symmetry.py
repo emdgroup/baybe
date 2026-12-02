@@ -355,11 +355,11 @@ def _share_parameters(source: Module, target: Module, /) -> None:
         source: The module whose parameters are shared.
         target: The module adopting the parameters of the source module.
     """
-    if [(n, type(m)) for n, m in source.named_modules()] != [
-        (n, type(m)) for n, m in target.named_modules()
-    ] or [(n, p.shape) for n, p in source.named_parameters()] != [
-        (n, p.shape) for n, p in target.named_parameters()
-    ]:
+    if {n: type(m) for n, m in source.named_modules()} != {
+        n: type(m) for n, m in target.named_modules()
+    } or {n: p.shape for n, p in source.named_parameters()} != {
+        n: p.shape for n, p in target.named_parameters()
+    }:
         return
     for name, parameter in list(source.named_parameters()):
         path, _, attribute = name.rpartition(".")
