@@ -99,8 +99,13 @@ def _sum(kernel_values: Iterable[Any]) -> Any:
 class PermutationInvariantKernel(Kernel):
     """A kernel summing a base kernel over permutations of its second input.
 
-    The result is invariant under the permutations if the base kernel is invariant
-    under jointly permuting both of its inputs.
+    The base kernel must be invariant under jointly permuting both of its inputs
+    (e.g. through shared lengthscales of permuted dimensions). Under this requirement,
+    the result equals the sum over permutations of both inputs (up to a constant
+    factor) and is thus a valid invariant kernel, while requiring a factor of n! fewer
+    evaluations. Otherwise, the result is generally not even symmetric. BayBE ensures
+    the requirement by tying the hyperparameters of permuted parameters and verifies it
+    when constructing the kernel.
 
     Args:
         base_kernel: The kernel to be symmetrized.
@@ -340,13 +345,12 @@ class DependencyGatedKernel(Kernel):
 class TiedEntries(Module):
     """A parametrization letting several entries of a parameter share one value.
 
-    This is not a kernel. It is a :mod:`torch.nn.utils.parametrize` parametrization
-    that can be registered on an existing tensor parameter of a GPyTorch module (e.g.
-    the ``raw_lengthscale`` of a kernel) via
-    :func:`torch.nn.utils.parametrize.register_parametrization`. Afterward, the module
-    stores and optimizes only a reduced tensor, which is expanded to the original shape
-    on every access. Entries mapped to the same reduced entry thus always hold
-    identical values, including during model fitting.
+    It is a :mod:`torch.nn.utils.parametrize` parametrization that can be registered
+    on an existing tensor parameter of a GPyTorch module (e.g. the ``raw_lengthscale``
+    of a kernel) via :func:`torch.nn.utils.parametrize.register_parametrization`.
+    Afterward, the module stores and optimizes only a reduced tensor, which is
+    expanded to the original shape on every access. Entries mapped to the same reduced
+    entry thus always hold identical values, including during model fitting.
 
     BayBE uses it to share the lengthscales of permuted parameters within a joint ARD
     kernel, which is required for :class:`PermutationInvariantKernel` to yield a valid
@@ -380,7 +384,31 @@ class TiedEntries(Module):
         return reduced[..., self.index]
 
     def right_inverse(self, expanded: Tensor) -> Tensor:
-        """Reduce a tensor by averaging the entries that share a value."""
+        """Project an expanded tensor onto tied values by averaging the tied entries.
+
+        Torch calls this method whenever a tensor of the expanded shape is written to
+        the parametrized parameter, i.e. once when the parametrization is registered
+        (to initialize the reduced tensor from the current parameter values) and
+        afterward on every assignment (e.g. when BoTorch samples initial values from
+        the hyperparameter priors before retrying a failed fit).
+
+        Since tied entries can only hold one common value, differing values are
+        replaced by their mean, which is the closest representable tensor in the
+        least-squares sense and treats all tied entries alike. If the tied entries are
+        equal (e.g. for BayBE's default initialization), nothing is lost. Otherwise,
+        only the starting point of the model fitting is affected, since the common
+        value is learned during fitting.
+
+        Example:
+            With ``index=[0, 0, 1]``, the expanded tensor ``[1.0, 3.0, 5.0]`` is
+            reduced to ``[2.0, 5.0]``, which expands to ``[2.0, 2.0, 5.0]``.
+
+        Args:
+            expanded: The tensor of the expanded shape.
+
+        Returns:
+            The reduced tensor.
+        """
         return torch.stack(
             [
                 expanded[..., self.index == j].mean(-1)
