@@ -32,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constraint filtering
 
 ### Added
-- Direct (de-)serialization support for pure recommenders via the `SerialMixin` API
-  (`to_dict`, `from_dict`, `to_json`, `from_json`)
+- Direct (de-)serialization support for pure recommenders via `SerialMixin`
 - `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
   weighted simplex sum constraints
 - `Symmetry` concept for expressing symmetries of the optimization problem, including
