@@ -180,7 +180,11 @@ class RobustnessInsight:
         names = list(covariance.index)
         if not names:
             raise ValueError(_NO_NOISE_MESSAGE)
-        if len(set(names)) != len(names) or set(names) != set(covariance.columns):
+        if (
+            not covariance.index.is_unique
+            or not covariance.columns.is_unique
+            or set(names) != set(covariance.columns)
+        ):
             raise ValueError(
                 "The index and columns of the covariance matrix must contain the "
                 "same, unique parameter names."
