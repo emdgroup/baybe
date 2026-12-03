@@ -18,6 +18,7 @@ from baybe.constraints import (
     DiscreteSelectionConstraint,
     ThresholdCondition,
 )
+from baybe.constraints.base import DiscreteConstraint
 from baybe.exceptions import (
     EmptySearchSpaceError,
     IncompatibilityError,
@@ -73,6 +74,19 @@ def test_empty_parameter_bounds():
         searchspace_continuous.comp_rep_bounds,
     ]:
         assert nw.from_native(bounds, eager_only=True).is_empty()
+
+
+def test_from_product_rejects_unclassified_discrete_constraints() -> None:
+    """Reject discrete constraints that are neither filtering nor batch constraints."""
+
+    class UnclassifiedDiscreteConstraint(DiscreteConstraint):
+        """Represent a future discrete constraint category."""
+
+    with pytest.raises(TypeError, match=(r"type 'UnclassifiedDiscreteConstraint'\.")):
+        SubspaceDiscrete.from_product(
+            parameters=[NumericalDiscreteParameter("p", values=(1.0, 2.0))],
+            constraints=[UnclassifiedDiscreteConstraint(parameters=("p",))],
+        )
 
 
 @pytest.fixture(name="subset_subspace")

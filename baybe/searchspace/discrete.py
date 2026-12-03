@@ -260,12 +260,17 @@ class SubspaceDiscrete(SerialMixin):
         """See :class:`baybe.searchspace.core.SearchSpace`."""
         validate_parameters(parameters, allow_empty=True)
 
-        batch_constraints = [
-            c for c in constraints if isinstance(c, DiscreteBatchConstraint)
-        ]
-        filtering_constraints = [
-            c for c in constraints if not isinstance(c, DiscreteBatchConstraint)
-        ]
+        batch_constraints: list[DiscreteBatchConstraint] = []
+        filtering_constraints: list[DiscreteFilteringConstraint] = []
+        for constraint in constraints:
+            if isinstance(constraint, DiscreteBatchConstraint):
+                batch_constraints.append(constraint)
+            elif isinstance(constraint, DiscreteFilteringConstraint):
+                filtering_constraints.append(constraint)
+            else:
+                raise TypeError(
+                    f"Got unexpected constraint type '{type(constraint).__name__}'."
+                )
 
         if parameters:
             candidates: CandidatesProtocol = ProductCandidates(
