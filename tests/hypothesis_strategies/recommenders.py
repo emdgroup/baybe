@@ -101,8 +101,7 @@ def pure_recommenders():
         if cls not in _RECOMMENDERS_EXCLUDED_FROM_AUTOTEST
     ]
 
-    unknown = set(_RECOMMENDER_STRATEGIES) - set(classes)
-    if unknown:
+    if unknown := set(_RECOMMENDER_STRATEGIES) - set(classes):
         raise ValueError(f"Strategies configured for unknown recommenders: {unknown}")
 
     return st.one_of([_get_recommender_strategy(cls) for cls in classes])
