@@ -700,6 +700,17 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
                     f"uses '{lf_backend.__name__}'. Convert the filter dataframe "
                     f"to the matching backend before passing it."
                 )
+
+            # TODO: https://github.com/emdgroup/baybe/issues/974
+            left_schema = lf.collect_schema()
+            filter_casts = {
+                column: left_schema[column]
+                for column in other.columns
+                if column in left_schema and left_schema[column] != other.schema[column]
+            }
+            if filter_casts:
+                other = other.cast(filter_casts)
+
             return lf.join(other.lazy(), on=other.columns, how="semi")
 
         case _:
