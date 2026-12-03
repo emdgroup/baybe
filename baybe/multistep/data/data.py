@@ -1986,7 +1986,22 @@ def _make_local_fit_context(
     from baybe.multistep.layout import _ConfigurationSpace
 
     parameters = _make_local_parameters(context, node, frame)
-    return _ConfigurationSpace.from_parameters(parameters)
+    if node.model_feature_columns is None:
+        return _ConfigurationSpace.from_parameters(parameters)
+
+    own_columns = {
+        column for parameter in node.inputs for column in parameter.comp_rep_columns
+    }
+    history_columns = tuple(
+        column
+        for parameter in parameters
+        for column in parameter.comp_rep_columns
+        if column not in own_columns
+    )
+    return _ConfigurationSpace.from_parameters(
+        parameters,
+        comp_rep_columns=(*node.model_feature_columns, *history_columns),
+    )
 
 
 def _is_finite_observation(value: object, /) -> bool:

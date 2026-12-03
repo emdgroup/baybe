@@ -48,6 +48,23 @@ def _normalize_output(
     raise TypeError("A node output must be a string or a sequence of strings.")
 
 
+def _normalize_model_feature_columns(
+    value: tuple[str, ...] | list[str] | None,
+) -> tuple[str, ...] | None:
+    """Normalize an optional selection of node-owned comp-rep columns."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        raise TypeError("Model feature columns must be a sequence of strings.")
+    try:
+        columns = tuple(value)
+    except TypeError as ex:
+        raise TypeError("Model feature columns must be a sequence of strings.") from ex
+    if any(not isinstance(column, str) or not column for column in columns):
+        raise ValueError("Model feature columns must be nonempty strings.")
+    return columns
+
+
 def _validate_output(
     _instance: Any, _attribute: Any, value: str | tuple[str, ...]
 ) -> None:
@@ -169,6 +186,18 @@ class MultiStepNode:
     )
     """Input parameters not produced by parent nodes."""
 
+    model_feature_columns: tuple[str, ...] | None = field(
+        default=None,
+        converter=_normalize_model_feature_columns,
+        kw_only=True,
+    )
+    """Optional computational input columns retained from this node's own inputs.
+
+    ``None`` retains every own-input feature. A selection is applied to output
+    regression and feasibility models; configured historical features, including
+    parent outputs, are retained independently.
+    """
+
     parents: tuple[MultiStepNode, ...] = field(factory=tuple, converter=to_tuple)
     """The parent nodes whose outputs this node consumes as inputs."""
 
@@ -277,6 +306,20 @@ class MultiStepNode:
                     f"Node '{self.name}' has dummy values for unknown outputs: "
                     f"{sorted(unknown)}."
                 )
+
+    @model_feature_columns.validator
+    def _validate_model_feature_columns(self, _attribute, value):  # noqa: DOC101, DOC103
+        """Require a nonempty, duplicate-free node-owned feature selection."""
+        if value is None:
+            return
+        if not value:
+            raise ValueError("Model feature columns must not be empty.")
+        duplicates = sorted(name for name, count in Counter(value).items() if count > 1)
+        if duplicates:
+            raise IncompatibilityError(
+                f"Node '{self.name}' selects duplicate model feature columns: "
+                f"{duplicates}."
+            )
 
     @parents.validator
     def _validate_parents(self, _attribute, value):  # noqa: DOC101, DOC103

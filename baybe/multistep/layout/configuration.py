@@ -65,6 +65,22 @@ def _ordered_parameters(parameters: Sequence[Parameter]) -> tuple[Parameter, ...
     )
 
 
+def _normalize_comp_rep_column_selection(
+    columns: Sequence[str] | None,
+) -> tuple[str, ...] | None:
+    """Normalize an optional ordered computational-column selection."""
+    if columns is None:
+        return None
+    if isinstance(columns, str):
+        raise TypeError("Computational-representation columns must be a sequence.")
+    result = tuple(columns)
+    if any(not isinstance(column, str) or not column for column in result):
+        raise ValueError(
+            "Computational-representation column names must be nonempty strings."
+        )
+    return result
+
+
 def _derive_seed(base_seed: int, *parts: str) -> int:
     """Derive a stable nonnegative PCG64 seed from explicit components."""
     payload = ":".join((str(base_seed), *parts)).encode()
@@ -215,6 +231,14 @@ class _ConfigurationSpace:
     )
     """Parameters in constructor order."""
 
+    _selected_comp_rep_columns: tuple[str, ...] | None = field(
+        default=None,
+        converter=_normalize_comp_rep_column_selection,
+        kw_only=True,
+        repr=False,
+    )
+    """Optional ordered projection of the full parameter representations."""
+
     parameter_names: tuple[str, ...] = field(init=False)
     """Experimental parameter names in constructor order."""
 
@@ -255,33 +279,57 @@ class _ConfigurationSpace:
             self, "parameter_names", tuple(p.name for p in self.parameters)
         )
 
-        columns = tuple(
+        full_columns = tuple(
             column for p in comp_parameters for column in p.comp_rep_columns
         )
+        selected_columns = self._selected_comp_rep_columns
+        if selected_columns is None:
+            columns = full_columns
+        else:
+            duplicates = sorted(
+                column
+                for column, count in Counter(selected_columns).items()
+                if count > 1
+            )
+            unknown = sorted(set(selected_columns) - set(full_columns))
+            if duplicates or unknown:
+                raise IncompatibilityError(
+                    "The computational-representation projection contains "
+                    f"duplicate columns {duplicates} or unknown columns {unknown}."
+                )
+            columns = selected_columns
         object.__setattr__(self, "comp_rep_columns", columns)
 
-        lower: list[float] = []
-        upper: list[float] = []
+        bounds_by_column: dict[str, tuple[float, float]] = {}
         dims: dict[int, tuple[float, ...]] = {}
-        column_position = 0
         for parameter in discrete:
             comp_values = parameter.comp_df
-            lower.extend(comp_values.min(axis=0).astype(float).tolist())
-            upper.extend(comp_values.max(axis=0).astype(float).tolist())
+            lower_values = comp_values.min(axis=0).astype(float)
+            upper_values = comp_values.max(axis=0).astype(float)
+            bounds_by_column.update(
+                {
+                    column: (float(lower_values[column]), float(upper_values[column]))
+                    for column in parameter.comp_rep_columns
+                }
+            )
             if isinstance(parameter, NumericalDiscreteParameter):
-                dims[column_position] = tuple(
-                    float(value) for value in parameter.values
-                )
-            column_position += len(parameter.comp_rep_columns)
-        for parameter in continuous:
-            bounds = getattr(parameter, "bounds", None)
+                if parameter.name in columns:
+                    dims_index = columns.index(parameter.name)
+                    dims.setdefault(
+                        dims_index, tuple(float(value) for value in parameter.values)
+                    )
+        for continuous_parameter in continuous:
+            bounds = getattr(continuous_parameter, "bounds", None)
             if bounds is None:
                 raise IncompatibilityError(
-                    f"Continuous parameter '{parameter.name}' has no numerical bounds."
+                    "Continuous parameter "
+                    f"'{continuous_parameter.name}' has no numerical bounds."
                 )
             lo, hi = bounds.to_tuple()
-            lower.append(float(lo))
-            upper.append(float(hi))
+            bounds_by_column[continuous_parameter.name] = (float(lo), float(hi))
+
+        lower = [bounds_by_column[column][0] for column in columns]
+        upper = [bounds_by_column[column][1] for column in columns]
 
         object.__setattr__(self, "discrete_dims", MappingProxyType(dims))
         object.__setattr__(
@@ -307,23 +355,54 @@ class _ConfigurationSpace:
         return cls(parameters=tuple(dag.parameter_by_name.values()))
 
     @classmethod
-    def from_parameters(cls, parameters: Sequence[Parameter]) -> _ConfigurationSpace:
+    def from_parameters(
+        cls,
+        parameters: Sequence[Parameter],
+        *,
+        comp_rep_columns: Sequence[str] | None = None,
+    ) -> _ConfigurationSpace:
         """Create a strict fit-context layout from parameter definitions.
 
         Unlike :meth:`from_dag`, this constructor enforces the product-free fit
         contract: only supported parameter types and encodings are accepted, every
         discrete parameter needs an active level, and parameter names and generated
-        comp-rep columns must be unique.
+        comp-rep columns must be unique. An optional projection may retain an ordered
+        subset of the generated comp-rep columns without changing the experimental
+        parameter identities.
 
         Args:
             parameters: The parameters spanning the layout.
+            comp_rep_columns: Optional ordered subset of generated computational
+                columns.
 
         Returns:
             The immutable fit-context layout.
         """
         parameters = tuple(parameters)
         _validate_parameter_definitions(parameters)
-        return cls(parameters=_ordered_parameters(parameters))
+        selected_columns = _normalize_comp_rep_column_selection(comp_rep_columns)
+        ordered_parameters = _ordered_parameters(parameters)
+        if selected_columns is not None:
+            full_columns = tuple(
+                column
+                for parameter in ordered_parameters
+                for column in parameter.comp_rep_columns
+            )
+            duplicates = sorted(
+                column
+                for column, count in Counter(selected_columns).items()
+                if count > 1
+            )
+            unknown = sorted(set(selected_columns) - set(full_columns))
+            if duplicates or unknown:
+                raise IncompatibilityError(
+                    "The computational-representation projection contains "
+                    f"duplicate columns {duplicates} or unknown columns {unknown}."
+                )
+        return cls(
+            parameters=ordered_parameters,
+            selected_comp_rep_columns=selected_columns,
+        )
 
     @property
     def _continuous_parameters(
@@ -416,6 +495,8 @@ class _ConfigurationSpace:
         """The computational column index of the task parameter, if available."""
         if (task_param := self._task_parameter) is None:
             return None
+        if task_param.name not in self.comp_rep_columns:
+            return None
         return self.comp_rep_columns.index(task_param.name)
 
     def _drop_parameters(self, names: Collection[str], /) -> _ConfigurationSpace:
@@ -437,12 +518,27 @@ class _ConfigurationSpace:
                 f"Parameter name(s) {sorted(unknown)} not found in the input layout. "
                 f"Available: {sorted(current_names)}."
             )
-        return _ConfigurationSpace(
-            tuple(
-                parameter
-                for parameter in self.parameters
-                if parameter.name not in names_set
+        remaining = tuple(
+            parameter
+            for parameter in self.parameters
+            if parameter.name not in names_set
+        )
+        if self._selected_comp_rep_columns is None:
+            selected_columns = None
+        else:
+            remaining_columns = {
+                column
+                for parameter in remaining
+                for column in parameter.comp_rep_columns
+            }
+            selected_columns = tuple(
+                column
+                for column in self._selected_comp_rep_columns
+                if column in remaining_columns
             )
+        return _ConfigurationSpace(
+            remaining,
+            selected_comp_rep_columns=selected_columns,
         )
 
     def get_comp_rep_parameter_indices(
@@ -597,7 +693,9 @@ class _ConfigurationSpace:
         continuous = self._transform_continuous(
             continuous_input, allow_missing=allow_missing, allow_extra=allow_extra
         )
-        return pd.concat([discrete, continuous], axis=1)
+        comp_rep = pd.concat([discrete, continuous], axis=1)
+        columns = [column for column in self.comp_rep_columns if column in comp_rep]
+        return comp_rep[columns]
 
     def _transform_discrete(
         self,
@@ -621,9 +719,10 @@ class _ConfigurationSpace:
             parameter.transform(frame[parameter.name]) for parameter in parameters
         ]
         comp_rep = pd.concat(frames, axis=1) if frames else pd.DataFrame()
-        columns = [
+        available = {
             column for parameter in parameters for column in parameter.comp_rep_columns
-        ]
+        }
+        columns = [column for column in self.comp_rep_columns if column in available]
         return comp_rep[columns]
 
     def _transform_continuous(
@@ -641,7 +740,9 @@ class _ConfigurationSpace:
             allow_missing=allow_missing,
             allow_extra=allow_extra,
         )
-        return frame[[parameter.name for parameter in parameters]]
+        available = {parameter.name for parameter in parameters}
+        columns = [column for column in self.comp_rep_columns if column in available]
+        return frame[columns]
 
     def validate(self, configuration: Mapping[str, Any]) -> None:
         """Validate exact parameter keys and values without mutating the input.

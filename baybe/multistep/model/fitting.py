@@ -293,7 +293,13 @@ def _make_feasibility_searchspace(
             NumericalContinuousParameter(candidate, bounds=(0.0, 1.0))
         )
     parameters = [*base.parameters, *probability_parameters]
-    context = _ConfigurationSpace.from_parameters(parameters)
+    context = _ConfigurationSpace.from_parameters(
+        parameters,
+        comp_rep_columns=(
+            *base.comp_rep_columns,
+            *(parameter.name for parameter in probability_parameters),
+        ),
+    )
     return context, feature_names
 
 
