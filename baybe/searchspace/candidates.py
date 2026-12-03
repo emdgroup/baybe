@@ -49,7 +49,19 @@ class CandidatesProtocol(Protocol):
         """Indicates whether the candidate set is finite or infinite."""
 
     def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
-        """Return a new candidate representation narrowed by the given filters."""
+        """Filter the candidate set.
+
+        Multiple filters are combined conjunctively (logical AND), mirroring
+        :meth:`narwhals.stable.v2.LazyFrame.filter`.
+
+        Args:
+            *filters: One or more filter criteria.
+            complement: If ``False``, the rows matching all given filters are kept.
+                If ``True``, the complement set is kept instead.
+
+        Returns:
+            A new candidate representation narrowed by the given filters.
+        """
 
     def _to_lazy(self) -> nw.LazyFrame:
         """Generate all candidates."""
