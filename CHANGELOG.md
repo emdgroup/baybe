@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking Changes
 - `SubspaceDiscrete.from_product` no longer accepts `constraints=None`; omit the
   argument or pass an empty sequence instead
+- `SubspaceDiscrete.from_simplex` no longer accepts `None` for `product_parameters` or
+  `constraints`; omit the argument or pass an empty sequence instead
 - For pandas users: series/dataframe indices are no longer used as information carriers
   anywhere. In particular, recommendation dataframes no longer reflect discrete subspace
   locations via their index. Similarly, `_recommend_discrete` and kin now return a

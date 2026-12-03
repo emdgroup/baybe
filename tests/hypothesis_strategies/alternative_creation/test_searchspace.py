@@ -311,6 +311,7 @@ def test_discrete_space_creation_from_simplex_coefficients(
 @pytest.mark.parametrize(
     ("simplex_coefficients", "match"),
     [
+        param([], "'simplex_coefficients' must have one entry", id="empty"),
         param(
             [1.0], "'simplex_coefficients' must have one entry", id="length-mismatch"
         ),

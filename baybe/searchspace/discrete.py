@@ -359,8 +359,8 @@ class SubspaceDiscrete(SerialMixin):
         simplex_parameters: Sequence[NumericalDiscreteParameter],
         *,
         simplex_coefficients: Sequence[float] | None = None,
-        product_parameters: Sequence[DiscreteParameter] | None = None,
-        constraints: Sequence[DiscreteConstraint] | None = None,
+        product_parameters: Sequence[DiscreteParameter] = (),
+        constraints: Sequence[DiscreteConstraint] = (),
         min_nonzero: int = 0,
         max_nonzero: int | None = None,
         boundary_only: bool = False,
@@ -416,10 +416,6 @@ class SubspaceDiscrete(SerialMixin):
             is built up incrementally from the parameter sequence.
         """
         # Resolve defaults
-        if product_parameters is None:
-            product_parameters = []
-        if constraints is None:
-            constraints = []
         if max_nonzero is None:
             max_nonzero = len(simplex_parameters)
         if simplex_coefficients is None:
