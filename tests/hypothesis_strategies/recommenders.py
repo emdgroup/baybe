@@ -54,14 +54,11 @@ def botorch_recommenders():
     )
 
 
-def _default_and_rich_branches(classes):
-    """Build default and rich strategy branches for the given recommender classes."""
-    branches = []
-    for cls in classes:
-        branches.append(st.builds(cls))  # Exact default configuration
-        if rich := _RICH_RECOMMENDER_STRATEGIES.get(cls):
-            branches.append(rich())  # Varied configurations
-    return branches
+def _get_recommender_strategy(cls: type[PureRecommender]) -> st.SearchStrategy:
+    """Return the dedicated strategy for ``cls`` or a default-construction one."""
+    if strategy := _RECOMMENDER_STRATEGIES.get(cls):
+        return strategy()
+    return st.builds(cls)
 
 
 def naive_hybrid_recommenders():
@@ -73,27 +70,30 @@ def naive_hybrid_recommenders():
     ]
     return st.builds(
         NaiveHybridSpaceRecommender,
-        disc_recommender=st.one_of(_default_and_rich_branches(discrete_recommenders)),
-        cont_recommender=st.one_of(_default_and_rich_branches(bayesian_recommenders)),
+        disc_recommender=st.one_of(
+            [_get_recommender_strategy(cls) for cls in discrete_recommenders]
+        ),
+        cont_recommender=st.one_of(
+            [_get_recommender_strategy(cls) for cls in bayesian_recommenders]
+        ),
     )
 
 
 _RECOMMENDERS_EXCLUDED_FROM_AUTOTEST = {LLMRecommender}
 """Recommenders excluded from automatic class discovery."""
 
-_RICH_RECOMMENDER_STRATEGIES = {
+_RECOMMENDER_STRATEGIES = {
     BotorchRecommender: botorch_recommenders,
     NaiveHybridSpaceRecommender: naive_hybrid_recommenders,
 }
-"""Strategies adding varied configurations on top of the default constructions."""
+"""Dedicated strategies for recommenders with non-trivial configurations."""
 
 
 def pure_recommenders():
     """A strategy generating pure recommenders with varied configurations.
 
-    Concrete subclasses are discovered automatically, and each contributes an exact
-    default-construction branch. Classes listed in ``_RICH_RECOMMENDER_STRATEGIES``
-    additionally contribute varied-configuration branches.
+    Concrete subclasses are discovered automatically. Classes with a dedicated
+    strategy use it; all remaining classes fall back to default construction.
     """
     classes = [
         cls
@@ -101,10 +101,8 @@ def pure_recommenders():
         if cls not in _RECOMMENDERS_EXCLUDED_FROM_AUTOTEST
     ]
 
-    unknown = set(_RICH_RECOMMENDER_STRATEGIES) - set(classes)
+    unknown = set(_RECOMMENDER_STRATEGIES) - set(classes)
     if unknown:
-        raise ValueError(
-            f"Rich strategies configured for unknown recommenders: {unknown}"
-        )
+        raise ValueError(f"Strategies configured for unknown recommenders: {unknown}")
 
-    return st.one_of(_default_and_rich_branches(classes))
+    return st.one_of([_get_recommender_strategy(cls) for cls in classes])
