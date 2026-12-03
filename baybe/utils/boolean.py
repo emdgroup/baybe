@@ -5,10 +5,10 @@ from __future__ import annotations
 import enum
 from abc import ABC
 from collections.abc import Callable
-from typing import Any, get_origin
+from typing import Any, assert_never, get_origin
 
 from attrs import cmp_using
-from typing_extensions import assert_never, is_protocol, override
+from typing_extensions import is_protocol, override
 
 # Used for comparing pandas dataframes in attrs classes
 eq_dataframe = cmp_using(lambda x, y: x.equals(y))
