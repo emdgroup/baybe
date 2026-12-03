@@ -197,7 +197,7 @@ class RobustnessInsight:
         if not np.allclose(matrix, matrix.T):
             raise ValueError("The covariance matrix must be symmetric.")
         eigenvalues = np.linalg.eigvalsh(matrix)
-        if eigenvalues.min() < -1e-8 * max(1.0, np.abs(eigenvalues).max()):
+        if eigenvalues.min() < -1e-8 * np.abs(eigenvalues).max():
             raise ValueError("The covariance matrix must be positive semi-definite.")
         if eigenvalues.max() <= 0:
             raise ValueError(_NO_NOISE_MESSAGE)
