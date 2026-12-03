@@ -1,5 +1,7 @@
 """Hypothesis strategies for recommenders."""
 
+from collections.abc import Collection
+
 import hypothesis.strategies as st
 
 from baybe._llm.query import RESERVED_LITELLM_KEYS
@@ -55,10 +57,22 @@ def botorch_recommenders():
 
 
 def _get_recommender_strategy(cls: type[PureRecommender]) -> st.SearchStrategy:
-    """Return the dedicated strategy for ``cls`` or a default-construction one."""
+    """Return the registered strategy for ``cls`` or a default-construction one."""
     if strategy := _RECOMMENDER_STRATEGIES.get(cls):
         return strategy()
     return st.builds(cls)
+
+
+def _get_recommender_strategies(
+    classes: Collection[type[PureRecommender]],
+) -> list[st.SearchStrategy]:
+    """Return strategies with registered ones first, then default constructions.
+
+    The registered strategies follow their order in ``_RECOMMENDER_STRATEGIES``.
+    """
+    registered = [cls for cls in _RECOMMENDER_STRATEGIES if cls in classes]
+    remaining = [cls for cls in classes if cls not in _RECOMMENDER_STRATEGIES]
+    return [_get_recommender_strategy(cls) for cls in [*registered, *remaining]]
 
 
 def naive_hybrid_recommenders():
@@ -70,12 +84,8 @@ def naive_hybrid_recommenders():
     ]
     return st.builds(
         NaiveHybridSpaceRecommender,
-        disc_recommender=st.one_of(
-            [_get_recommender_strategy(cls) for cls in discrete_recommenders]
-        ),
-        cont_recommender=st.one_of(
-            [_get_recommender_strategy(cls) for cls in bayesian_recommenders]
-        ),
+        disc_recommender=st.one_of(_get_recommender_strategies(discrete_recommenders)),
+        cont_recommender=st.one_of(_get_recommender_strategies(bayesian_recommenders)),
     )
 
 
@@ -86,14 +96,18 @@ _RECOMMENDER_STRATEGIES = {
     BotorchRecommender: botorch_recommenders,
     NaiveHybridSpaceRecommender: naive_hybrid_recommenders,
 }
-"""Dedicated strategies for recommenders with non-trivial configurations."""
+"""Strategies for recommenders with non-trivial configurations.
+
+The insertion order is significant: ``st.one_of`` shrinks towards the first strategy.
+"""
 
 
 def pure_recommenders():
     """A strategy generating pure recommenders with varied configurations.
 
-    Concrete subclasses are discovered automatically. Classes with a dedicated
-    strategy use it; all remaining classes fall back to default construction.
+    Concrete subclasses are discovered automatically. Classes registered in
+    ``_RECOMMENDER_STRATEGIES`` use the corresponding strategy; all remaining
+    classes fall back to default construction.
     """
     classes = [
         cls
@@ -104,4 +118,4 @@ def pure_recommenders():
     if unknown := set(_RECOMMENDER_STRATEGIES) - set(classes):
         raise ValueError(f"Strategies configured for unknown recommenders: {unknown}")
 
-    return st.one_of([_get_recommender_strategy(cls) for cls in classes])
+    return st.one_of(_get_recommender_strategies(classes))
