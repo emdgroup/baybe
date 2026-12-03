@@ -48,9 +48,11 @@ from baybe.serialization import (
     converter,
 )
 from baybe.serialization.core import _TYPE_FIELD, make_base_structure_hook
+from baybe.settings import active_settings
 from baybe.utils.basic import to_tuple, validate_all_instance
 from baybe.utils.boolean import is_abstract
 from baybe.utils.conversion import nonstring_to_tuple
+from baybe.utils.dataframe import _df_with_backend
 from baybe.utils.validation import finite_float
 
 if TYPE_CHECKING:
@@ -1055,13 +1057,17 @@ class DiscreteCustomConstraint(DiscreteFilteringConstraint):
 
     validator: Callable[[IntoDataFrame], IntoSeries] = field(validator=is_callable())
     """A user-defined function that receives the selected parameters as a native
-    dataframe and returns a Boolean series of the same backend."""
+    dataframe in the active backend and returns a Boolean series in that backend."""
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
-        native_df = df.select(self.parameters).to_native()
+        validator_df = _df_with_backend(
+            df.select(self.parameters), active_settings.default_dataframe_backend
+        )
+        native_df = validator_df.to_native()
         native_mask = self.validator(native_df)
-        return nw.from_native(native_mask, series_only=True)
+        matching_mask = nw.from_native(native_mask, series_only=True)
+        return _df_with_backend(matching_mask, df.implementation)
 
 
 @define(frozen=True)
