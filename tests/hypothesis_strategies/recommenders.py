@@ -4,17 +4,12 @@ import hypothesis.strategies as st
 
 from baybe._llm.query import RESERVED_LITELLM_KEYS
 from baybe.recommenders.naive import NaiveHybridSpaceRecommender
+from baybe.recommenders.pure.base import PureRecommender
+from baybe.recommenders.pure.bayesian.base import BayesianRecommender
 from baybe.recommenders.pure.bayesian.botorch import BotorchRecommender
 from baybe.recommenders.pure.llm.llm import LLMRecommender
-from baybe.recommenders.pure.nonpredictive.clustering import (
-    GaussianMixtureClusteringRecommender,
-    KMeansClusteringRecommender,
-    PAMClusteringRecommender,
-)
-from baybe.recommenders.pure.nonpredictive.sampling import (
-    FPSRecommender,
-    RandomRecommender,
-)
+from baybe.recommenders.pure.nonpredictive.base import NonPredictiveRecommender
+from baybe.utils.basic import get_subclasses
 from baybe.utils.sampling_algorithms import DiscreteSamplingMethod
 from tests.hypothesis_strategies.acquisition import acquisition_functions
 from tests.hypothesis_strategies.basic import finite_floats
@@ -59,31 +54,57 @@ def botorch_recommenders():
     )
 
 
+def _default_and_rich_branches(classes):
+    """Build default and rich strategy branches for the given recommender classes."""
+    branches = []
+    for cls in classes:
+        branches.append(st.builds(cls))  # Exact default configuration
+        if rich := _RICH_RECOMMENDER_STRATEGIES.get(cls):
+            branches.append(rich())  # Varied configurations
+    return branches
+
+
+def naive_hybrid_recommenders():
+    """A strategy generating ``NaiveHybridSpaceRecommender`` instances."""
+    bayesian_recommenders = get_subclasses(BayesianRecommender)
+    discrete_recommenders = [
+        *bayesian_recommenders,
+        *get_subclasses(NonPredictiveRecommender),
+    ]
+    return st.builds(
+        NaiveHybridSpaceRecommender,
+        disc_recommender=st.one_of(_default_and_rich_branches(discrete_recommenders)),
+        cont_recommender=st.one_of(_default_and_rich_branches(bayesian_recommenders)),
+    )
+
+
+_RECOMMENDERS_EXCLUDED_FROM_AUTOTEST = {LLMRecommender}
+"""Recommenders excluded from automatic class discovery."""
+
+_RICH_RECOMMENDER_STRATEGIES = {
+    BotorchRecommender: botorch_recommenders,
+    NaiveHybridSpaceRecommender: naive_hybrid_recommenders,
+}
+"""Strategies adding varied configurations on top of the default constructions."""
+
+
 def pure_recommenders():
     """A strategy generating pure recommenders with varied configurations.
 
-    ``LLMRecommender`` is excluded because it requires optional dependencies and is
-    covered by its own dedicated strategy, :func:`llm_recommenders`.
+    Concrete subclasses are discovered automatically, and each contributes an exact
+    default-construction branch. Classes listed in ``_RICH_RECOMMENDER_STRATEGIES``
+    additionally contribute varied-configuration branches.
     """
-    clustering_recommenders = st.one_of(
-        st.builds(GaussianMixtureClusteringRecommender),
-        st.builds(KMeansClusteringRecommender),
-        st.builds(PAMClusteringRecommender),
-    )
-    nested_recommender = st.one_of(
-        st.builds(RandomRecommender),
-        st.builds(FPSRecommender),
-        clustering_recommenders,
-        botorch_recommenders(),
-    )
-    return st.one_of(
-        st.builds(RandomRecommender),
-        st.builds(FPSRecommender),
-        clustering_recommenders,
-        botorch_recommenders(),
-        st.builds(
-            NaiveHybridSpaceRecommender,
-            disc_recommender=nested_recommender,
-            cont_recommender=botorch_recommenders(),
-        ),
-    )
+    classes = [
+        cls
+        for cls in get_subclasses(PureRecommender)
+        if cls not in _RECOMMENDERS_EXCLUDED_FROM_AUTOTEST
+    ]
+
+    unknown = set(_RICH_RECOMMENDER_STRATEGIES) - set(classes)
+    if unknown:
+        raise ValueError(
+            f"Rich strategies configured for unknown recommenders: {unknown}"
+        )
+
+    return st.one_of(_default_and_rich_branches(classes))
