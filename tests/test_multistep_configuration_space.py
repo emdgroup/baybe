@@ -11,8 +11,10 @@ from pandas.testing import assert_frame_equal
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import MultiStepDAG, MultiStepModel, MultiStepNode
 from baybe.multistep.layout import _ConfigurationSpace
+from baybe.multistep.layout.configuration import _ConfigurationCodeSpace
 from baybe.objectives.pareto import ParetoObjective
 from baybe.parameters.categorical import CategoricalParameter, TaskParameter
+from baybe.parameters.custom import CustomDiscreteParameter
 from baybe.parameters.enum import CategoricalEncoding
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
@@ -81,6 +83,36 @@ def test_fit_surface_matches_real_searchspace() -> None:
         layout.transform(frame, allow_extra=True),
         space.transform(frame, allow_extra=True),
     )
+
+
+def test_fit_and_optimization_support_custom_discrete_parameters() -> None:
+    """Fit custom vectors as features and optimize their labels as categories."""
+    import torch
+
+    parameter = CustomDiscreteParameter(
+        name="representation",
+        data=pd.DataFrame(
+            {"x": [0.0, 1.0, 0.4], "y": [1.0, 0.0, 0.6]},
+            index=["mol-a", "mol-b", "mol-c"],
+        ),
+        decorrelate=False,
+        active_values=("mol-a", "mol-c"),
+    )
+    layout = _ConfigurationSpace.from_parameters((parameter,))
+
+    frame = pd.DataFrame({"representation": ["mol-c", "mol-a"]})
+    code_space = _ConfigurationCodeSpace.from_layout(layout)
+    decoded = code_space.decode(torch.tensor([[0.0], [1.0]], dtype=torch.double))
+    expected = parameter.comp_df.loc[list(parameter.active_values)].to_numpy(copy=True)
+
+    layout.validate_optimization_parameters()
+    assert layout.comp_rep_columns == parameter.comp_rep_columns
+    assert_frame_equal(
+        layout.transform(frame), parameter.transform(frame["representation"])
+    )
+    assert code_space.cat_dims == {0: (0.0, 1.0)}
+    assert code_space.discrete_dims == {}
+    torch.testing.assert_close(decoded, torch.as_tensor(expected))
 
 
 def test_fit_constructor_rejects_task_parameters_but_from_dag_does_not() -> None:

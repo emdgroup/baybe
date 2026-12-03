@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 import pandas as pd
-from attrs import define, field
+from attrs import define, evolve, field
 from attrs import fields as attrs_fields
 from attrs.validators import deep_iterable, instance_of
 from typing_extensions import override
@@ -34,6 +34,7 @@ from baybe.exceptions import (
 )
 from baybe.parameters.base import DiscreteParameter, Parameter
 from baybe.parameters.categorical import CategoricalParameter, TaskParameter
+from baybe.parameters.custom import CustomDiscreteParameter
 from baybe.parameters.enum import CategoricalEncoding
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
@@ -97,6 +98,8 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
         ),
     ):
         return
+    if isinstance(parameter, CustomDiscreteParameter):
+        return
     if isinstance(parameter, CategoricalParameter):
         if parameter.encoding not in (
             CategoricalEncoding.OHE,
@@ -113,7 +116,8 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
         f"'{NumericalContinuousParameter.__name__}', "
         f"'{_FixedNumericalContinuousParameter.__name__}', "
         f"'{NumericalDiscreteParameter.__name__}', and "
-        f"'{CategoricalParameter.__name__}' with OHE or INT encoding."
+        f"'{CategoricalParameter.__name__}' with OHE or INT encoding, or "
+        f"'{CustomDiscreteParameter.__name__}'."
     )
 
 
@@ -1135,9 +1139,16 @@ def make_configuration_acquisition(
         from baybe.searchspace.core import SearchSpace
 
         surrogate_adapter = _AcquisitionSurrogateAdapter(model)
+        # This search space validates historical references, not active choices.
+        reference_parameters = tuple(
+            evolve(parameter, active_values=None)
+            if isinstance(parameter, (CategoricalParameter, CustomDiscreteParameter))
+            else parameter
+            for parameter in configuration_space.parameters
+        )
         builder_searchspace = SearchSpace.from_dataframe(
             references.loc[:, list(configuration_space.parameter_names)],
-            configuration_space.parameters,
+            reference_parameters,
         )
         botorch_acquisition_class = _get_botorch_acqf_class(type(acquisition))
         sampler = None
@@ -1413,11 +1424,11 @@ _CODE_TOLERANCE: float = 1e-6
 class _ConfigurationCodeSpace:
     """Encode every discrete parameter as one integer level coordinate.
 
-    The computational representation expands a categorical parameter into one
-    indicator column per value. Optimizing such columns independently can leave
-    the simplex, so this space instead gives each discrete parameter one
-    coordinate over the indices of its active levels and decodes a candidate into
-    the exact computational row of that level before it is evaluated.
+    A discrete parameter's computational representation may expand one level into
+    several columns. Optimizing such columns independently can leave the parameter's
+    representation manifold, so this space gives each discrete parameter one
+    coordinate over the indices of its active levels and decodes a candidate into the
+    exact computational row of that level before it is evaluated.
     """
 
     layout: _ConfigurationSpace = field()
@@ -1498,7 +1509,7 @@ class _ConfigurationCodeSpace:
             levels = tuple(float(level) for level in range(count))
             lower.append(0.0)
             upper.append(float(count - 1))
-            if isinstance(parameter, CategoricalParameter):
+            if isinstance(parameter, (CategoricalParameter, CustomDiscreteParameter)):
                 cat_dims[position] = levels
             else:
                 discrete_dims[position] = levels

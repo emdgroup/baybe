@@ -17,10 +17,13 @@ from baybe.exceptions import (
 from baybe.multistep import (
     MultiStepCampaign,
     MultiStepDAG,
+    MultiStepData,
     MultiStepNode,
+    NodeMeasurement,
 )
 from baybe.objectives.pareto import ParetoObjective
 from baybe.parameters.categorical import CategoricalParameter
+from baybe.parameters.custom import CustomDiscreteParameter
 from baybe.parameters.numerical import NumericalContinuousParameter
 from baybe.targets.numerical import NumericalTarget
 
@@ -91,6 +94,61 @@ def test_qlognehvi_optimizes_and_reserves_a_complete_q_batch(pareto_campaign):
         assert pareto_campaign.data._contexts[row["experiment_id"]].configuration == {
             "x": row["x"]
         }
+
+
+def test_custom_discrete_batch_keeps_inactive_historical_levels_as_references():
+    """Allow model references outside the active recommendation levels."""
+    parameter = CustomDiscreteParameter(
+        name="representation",
+        data=pd.DataFrame(
+            {"x": [0.0, 1.0, 0.4, 0.6], "y": [1.0, 0.0, 0.6, 0.4]},
+            index=["history-a", "active-b", "history-c", "active-d"],
+        ),
+        decorrelate=False,
+        active_values=("active-b", "active-d"),
+    )
+    node = MultiStepNode(
+        name="only",
+        output=("target_a", "target_b"),
+        inputs=(parameter,),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=ParetoObjective(
+            targets=(NumericalTarget("target_a"), NumericalTarget("target_b"))
+        ),
+    )
+    measurements = MultiStepData.empty().add(
+        *(
+            NodeMeasurement(
+                node="only",
+                inputs={"representation": label},
+                output={"target_a": target_a, "target_b": target_b},
+                experiment_id=f"history-{index}",
+            )
+            for index, (label, target_a, target_b) in enumerate(
+                (
+                    ("history-a", 0.1, 0.9),
+                    ("active-b", 0.7, 0.6),
+                    ("history-c", 0.8, 0.2),
+                    ("active-d", 0.2, 0.8),
+                )
+            )
+        )
+    )
+    campaign = MultiStepCampaign.from_dag(dag, data=measurements)
+
+    recommendation = campaign.recommend_configurations(
+        batch_size=1,
+        acquisition_function="qLogNEHVI",
+        sampling_seed=29,
+        n_mc_samples=16,
+        num_restarts=2,
+        raw_samples=8,
+    )
+
+    assert set(recommendation["representation"]).issubset({"active-b", "active-d"})
+    assert len(recommendation) == 1
 
 
 def test_non_batch_acquisition_is_rejected_before_fit(campaign, monkeypatch):
