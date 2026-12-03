@@ -948,7 +948,7 @@ class MultiStepData(SerialMixin):
         Raises:
             IncompatibilityError: If a measurement does not match the node's
                 model input, contains invalid values, or declares an ambiguous
-                failure.
+                failure, or if pending actions exceed a node's configured capacity.
             IncompleteMeasurementsError: If configured condition values are missing.
             InvalidTargetValueError: If condition values have invalid types or values.
         """
@@ -1136,6 +1136,12 @@ class MultiStepData(SerialMixin):
                     raise IncompatibilityError(
                         f"The pending action for node '{node_name}' in experiment "
                         f"'{experiment_id}' duplicates another pending action."
+                    )
+                if _remaining_node_capacity(node_name, seen_pending, dag) == 0:
+                    raise IncompatibilityError(
+                        f"The pending actions for node '{node_name}' exceed its "
+                        f"max_concurrent_executions="
+                        f"{node.max_concurrent_executions}."
                     )
                 seen_pending.append(action)
 
@@ -1332,6 +1338,28 @@ def pending_actions(
     )
 
 
+def _remaining_node_capacity(
+    node: str,
+    actions: Iterable[_PendingAction],
+    dag: MultiStepDAG,
+) -> int | None:
+    """Return the unreserved execution capacity for a DAG node.
+
+    Args:
+        node: The node whose remaining capacity is requested.
+        actions: The pending actions currently reserving capacity.
+        dag: The DAG containing the node.
+
+    Returns:
+        The number of free slots, or ``None`` for an unlimited node.
+    """
+    limit = dag.node_by_name[node].max_concurrent_executions
+    if limit is None:
+        return None
+    pending_count = sum(action.node == node for action in actions)
+    return max(0, limit - pending_count)
+
+
 def contains_action(
     actions: Iterable[_PendingAction],
     *,
@@ -1483,7 +1511,8 @@ def make_executable_plans(
 
     Returns:
         The executable plans in stable order, without actions that are already
-        pending or duplicated inside the returned set.
+        pending, belong to a node at capacity, or are duplicated inside the returned
+        set.
 
     Raises:
         IncompatibilityError: If the execution mode is unknown.
@@ -1506,6 +1535,8 @@ def make_executable_plans(
         """Add a non-duplicate plan and allocate a fresh identifier if needed."""
         nonlocal next_identifier
         references = {} if parent_refs is None else parent_refs
+        if _remaining_node_capacity(node, pending, dag) == 0:
+            return
         duplicate = any(
             existing.node == node
             and dict(existing.inputs) == dict(inputs)
@@ -1700,8 +1731,9 @@ def register_action(
 
     Raises:
         IncompatibilityError: If the context is missing, closed, already measured
-            the node, duplicates a pending action, names an unknown node, omits or
-            contradicts a parent evaluation, or carries an invalid local input.
+            the node, duplicates a pending action, exceeds its node's execution
+            capacity, names an unknown node, omits or contradicts a parent evaluation,
+            or carries an invalid local input.
     """
     if experiment_id is None:
         raise IncompatibilityError(
@@ -1773,10 +1805,16 @@ def register_action(
     _validate_node_inputs(node_object, pd.DataFrame([inputs]), context=dag.context)
     _validate_active_action_levels(node_object, inputs)
 
-    if contains_action(pending_actions(experiments), node=node, inputs=inputs, dag=dag):
+    pending = pending_actions(experiments)
+    if contains_action(pending, node=node, inputs=inputs, dag=dag):
         raise IncompatibilityError(
             f"An identical action for node '{node}' is already pending. The same "
             "node and local input cannot be reserved twice, even across experiments."
+        )
+    if _remaining_node_capacity(node, pending, dag) == 0:
+        raise IncompatibilityError(
+            f"Node '{node}' has reached its "
+            f"max_concurrent_executions={node_object.max_concurrent_executions}."
         )
 
     action = _PendingAction(

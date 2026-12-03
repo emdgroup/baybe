@@ -62,6 +62,33 @@ def _validate_output(
         raise IncompatibilityError(f"Node output names must be unique: {duplicates}.")
 
 
+def _validate_max_concurrent_executions(
+    _instance: Any, _attribute: Any, value: int | None
+) -> None:
+    """Validate the optional node execution capacity.
+
+    Args:
+        _instance: The node being constructed.
+        _attribute: The field being validated.
+        value: The configured execution capacity.
+
+    Returns:
+        ``None``.
+
+    Raises:
+        TypeError: If the value is not ``None`` or a genuine integer.
+        ValueError: If the integer is not positive.
+    """
+    if value is None:
+        return
+    if type(value) is not int:
+        raise TypeError("max_concurrent_executions must be a positive integer or None.")
+    if value < 1:
+        raise ValueError(
+            "max_concurrent_executions must be a positive integer or None."
+        )
+
+
 def _normalize_dummy(
     value: float | Mapping[str, float] | None,
 ) -> float | Mapping[str, float] | None:
@@ -201,6 +228,17 @@ class MultiStepNode:
     ``DUMMY``, independently of this node's output-regression failure mode.
     """
 
+    max_concurrent_executions: int | None = field(
+        default=None,
+        validator=_validate_max_concurrent_executions,
+        kw_only=True,
+    )
+    """The maximum number of pending executions of this node across the campaign.
+
+    A pending recommendation reserves capacity until its measurement is accepted.
+    This limit does not model execution durations or device availability.
+    """
+
     @infeasible_dummy_value.validator
     def _validate_infeasible_dummy_value(self, _attribute, value):  # noqa: DOC101, DOC103
         """Require a finite dummy value whenever ``DUMMY`` mode is selected."""
@@ -294,6 +332,11 @@ def _structure_dummy(value: Any, _: Any) -> Any:
     return value
 
 
+def _structure_max_concurrent_executions(value: Any, _: Any) -> Any:
+    """Pass capacity values through to validation without coercion."""
+    return value
+
+
 _node_unstructure_hook = cattrs.gen.make_dict_unstructure_fn(
     MultiStepNode,
     converter,
@@ -306,6 +349,9 @@ _node_structure_hook = cattrs.gen.make_dict_structure_fn(
     converter,
     output=cattrs.gen.override(struct_hook=_structure_output),
     infeasible_dummy_value=cattrs.gen.override(struct_hook=_structure_dummy),
+    max_concurrent_executions=cattrs.gen.override(
+        struct_hook=_structure_max_concurrent_executions
+    ),
 )
 
 

@@ -11,10 +11,19 @@ import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
+from attrs import evolve
+
 from baybe.exceptions import IncompatibilityError
 
 from ..dag import MultiStepDAG
-from ..data import MultiStepData, _ActionContext, _ExecutablePlan, _PendingAction
+from ..data import (
+    MultiStepData,
+    _ActionContext,
+    _ExecutablePlan,
+    _identifier_number,
+    _PendingAction,
+    _remaining_node_capacity,
+)
 from .kgfn.gain import GainScale
 
 if TYPE_CHECKING:
@@ -110,6 +119,109 @@ def _get_action_cost(
     if cost_mode == "remaining":
         return plan.remaining_cost
     raise ValueError(f"Unknown cost mode: {cost_mode!r}.")
+
+
+def _validate_batch_plan_capacity(
+    plans: tuple[_ExecutablePlan, ...],
+    pending: tuple[_PendingAction, ...],
+    dag: MultiStepDAG,
+    *,
+    batch_size: int,
+) -> None:
+    """Validate the capacity and context upper bound before model fitting.
+
+    Args:
+        plans: The executable contexts available to acquisition policies.
+        pending: Actions that already reserve node capacity.
+        dag: The DAG containing the node capacities.
+        batch_size: The number of actions requested.
+
+    Raises:
+        IncompatibilityError: If capacities and executable contexts cannot provide
+            the requested number of actions.
+        ValueError: If ``batch_size`` is less than one.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1.")
+
+    available_slots = 0
+    for node_name in dict.fromkeys(plan.node for plan in plans):
+        node_plans = [
+            plan
+            for plan in plans
+            if plan.node == node_name
+            and _remaining_node_capacity(plan.node, pending, dag) != 0
+        ]
+        capacity = _remaining_node_capacity(node_name, pending, dag)
+        target = batch_size if capacity is None else min(batch_size, capacity)
+        available_contexts = len(node_plans)
+        if any(plan.is_new for plan in node_plans):
+            available_contexts = max(available_contexts, target)
+        available_slots += min(available_contexts, target)
+
+    if available_slots < batch_size:
+        raise IncompatibilityError(
+            f"Only {available_slots} distinct capacity-feasible executable plan "
+            f"contexts are available, but batch_size={batch_size} was requested."
+        )
+
+
+def make_batch_plan_choices(
+    plans: tuple[_ExecutablePlan, ...],
+    pending: tuple[_PendingAction, ...],
+    dag: MultiStepDAG,
+    *,
+    batch_size: int,
+    first_new_id: int,
+) -> tuple[_ExecutablePlan, ...]:
+    """Expand new plan templates into distinct slots for acquisition batching.
+
+    Existing experiment contexts remain individual choices. New plans are copied
+    only as far as the batch size and each node's remaining capacity require.
+
+    Args:
+        plans: The current executable contexts.
+        pending: Actions already reserving node capacity.
+        dag: The DAG containing node capacities.
+        batch_size: The requested number of actions.
+        first_new_id: The first unused numeric experiment identifier.
+
+    Returns:
+        Distinct plan contexts that can be assigned to batch slots.
+
+    Raises:
+        IncompatibilityError: If the executable contexts and remaining capacities
+            cannot provide the requested number of actions.
+        ValueError: If ``batch_size`` is less than one or ``first_new_id`` is less
+            than one.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1.")
+    if first_new_id < 1:
+        raise ValueError("first_new_id must be at least 1.")
+
+    expanded = [
+        plan for plan in plans if _remaining_node_capacity(plan.node, pending, dag) != 0
+    ]
+    next_identifier = max(
+        first_new_id - 1,
+        *(_identifier_number(plan.experiment_id) for plan in plans),
+    )
+    _validate_batch_plan_capacity(plans, pending, dag, batch_size=batch_size)
+
+    for node_name in dict.fromkeys(plan.node for plan in expanded):
+        node_plans = [plan for plan in expanded if plan.node == node_name]
+        existing_count = len(node_plans)
+        capacity = _remaining_node_capacity(node_name, pending, dag)
+        target = batch_size if capacity is None else min(batch_size, capacity)
+        templates = [plan for plan in node_plans if plan.is_new]
+        while len(node_plans) < target and templates:
+            template = templates[(len(node_plans) - existing_count) % len(templates)]
+            next_identifier += 1
+            clone = evolve(template, experiment_id=f"exp-{next_identifier}")
+            expanded.append(clone)
+            node_plans.append(clone)
+    return tuple(expanded)
 
 
 def _resolve_score_scale(acquisition: object) -> ScoreScale:

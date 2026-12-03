@@ -15,7 +15,6 @@ from .base import (
 from .graph_aware import (
     _make_node_actions,
     recommend_graph_aware,
-    select_scored_actions,
 )
 from .scoring import _make_tensor_score_acquisition
 from .stock import _stock_action_probability, recommend_stock
@@ -32,5 +31,4 @@ __all__ = [
     "_stock_action_probability",
     "recommend_graph_aware",
     "recommend_stock",
-    "select_scored_actions",
 ]

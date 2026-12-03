@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Literal
+import math
+from collections import Counter
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pandas as pd
+from typing_extensions import override
 
 from baybe.acquisition.acqfs import qNegIntegratedPosteriorVariance
 from baybe.acquisition.base import AcquisitionFunction
@@ -19,6 +22,8 @@ from ..data import (
     MultiStepData,
     _ExecutablePlan,
     _PendingAction,
+    _remaining_node_capacity,
+    contains_action,
 )
 from ..layout.configuration import (
     configuration_from_comp_rep,
@@ -34,11 +39,11 @@ from .base import (
     ScoreScale,
     _get_action_cost,
     _reduce_score_branches,
+    make_batch_plan_choices,
 )
 from .graph_aware import (
     _exclude_pending_local_actions,
     _make_feasibility_scoring_factor,
-    select_scored_actions,
 )
 from .scoring import _make_tensor_score_acquisition
 
@@ -295,6 +300,7 @@ def _optimize_stock_context(
     class _FiniteExcludedScores(BoAcquisitionFunction):
         """Provide finite exclusion scores to BoTorch's mixed initializer."""
 
+        @override
         def forward(self, X: Tensor) -> Tensor:
             """Evaluate scores with excluded points mapped to a finite floor.
 
@@ -342,6 +348,447 @@ def _optimize_stock_context(
     return values.iloc[0], score.reshape(-1)[0]
 
 
+def _make_stock_batch_acquisition(
+    *,
+    model: MultiStepModel,
+    data: MultiStepData,
+    experiments: Mapping[str, Any],
+    plans: tuple[_ExecutablePlan, ...],
+    pending: tuple[_PendingAction, ...],
+    branches: tuple[BoAcquisitionFunction, ...],
+    score_scale: ScoreScale,
+    feasibility_threshold: float,
+    cost_mode: CostMode,
+) -> BoAcquisitionFunction:
+    """Create an acquisition adapter that optimizes plans with configurations.
+
+    Each optimizer candidate contains a categorical plan index. Mixed BoTorch
+    optimization adds selected candidates to ``X_pending`` between q slots; the
+    adapter uses those indices to make exhausted nodes and reused contexts
+    infeasible before scoring the next candidate.
+
+    Args:
+        model: The fitted multi-step network model.
+        data: The real measurement store.
+        experiments: The current experiment snapshots.
+        plans: The capacity-feasible plan choices for the requested batch.
+        pending: Actions already reserved by the campaign.
+        branches: Pending-conditioned stock acquisition functions.
+        score_scale: The representation used by the acquisition gains.
+        feasibility_threshold: Minimum local success probability.
+        cost_mode: The cost basis used to weight each slot's incremental gain.
+
+    Returns:
+        A BoTorch acquisition over configuration codes and one plan-index dimension.
+    """
+    import torch
+    from botorch.acquisition.acquisition import (
+        AcquisitionFunction as BoAcquisitionFunction,
+    )
+    from botorch.utils.transforms import t_batch_mode_transform
+
+    from ..layout.configuration import _ConfigurationCodeSpace
+    from .base import _score_actions
+
+    dag = model.dag
+    configuration_space = dag._configuration_space
+    code_space = _ConfigurationCodeSpace.from_layout(configuration_space)
+    configuration_dimension = code_space.dimension
+    output_dimension = len(configuration_space.comp_rep_columns)
+    plan_fixed_values: list[dict[int, float]] = []
+    column_indices = {
+        column: index
+        for index, column in enumerate(configuration_space.comp_rep_columns)
+    }
+    for plan in plans:
+        fixed = _stock_fixed_parameters(plan, experiments, data, dag)
+        transformed = configuration_space.transform(
+            pd.DataFrame([fixed]), allow_missing=True
+        )
+        plan_fixed_values.append(
+            {
+                column_indices[cast(str, column)]: float(value)
+                for column, value in transformed.iloc[0].items()
+            }
+        )
+
+    def decode(codes: Tensor) -> tuple[Tensor, Tensor]:
+        """Decode configuration codes and apply the selected plan's fixed values."""
+        plan_codes = codes[..., configuration_dimension]
+        rounded_plan_codes = plan_codes.round()
+        if (
+            ((plan_codes - rounded_plan_codes).abs() > 1e-6).any()
+            or (rounded_plan_codes < 0).any()
+            or (rounded_plan_codes >= len(plans)).any()
+        ):
+            raise IncompatibilityError(
+                "The mixed optimizer returned an invalid executable-plan code."
+            )
+        plan_indices = rounded_plan_codes.long()
+        configurations = code_space.decode(codes[..., :configuration_dimension])
+        if output_dimension == 0:
+            return configurations, plan_indices
+
+        columns: list[Tensor] = []
+        for column_index in range(output_dimension):
+            fixed_values = [fixed.get(column_index) for fixed in plan_fixed_values]
+            if not any(value is not None for value in fixed_values):
+                columns.append(configurations[..., column_index : column_index + 1])
+                continue
+            fixed_mask = torch.as_tensor(
+                [value is not None for value in fixed_values],
+                dtype=torch.bool,
+                device=codes.device,
+            )
+            fixed_tensor = codes.new_tensor(
+                [0.0 if value is None else value for value in fixed_values]
+            )
+            selected_mask = fixed_mask[plan_indices]
+            selected_values = fixed_tensor[plan_indices]
+            value = torch.where(
+                selected_mask, selected_values, configurations[..., column_index]
+            )
+            columns.append(value.unsqueeze(-1))
+        return torch.cat(columns, dim=-1), plan_indices
+
+    def actions_from_codes(codes: Tensor) -> tuple[_PendingAction, ...]:
+        """Project encoded batch candidates onto their executable local actions."""
+        configurations, plan_indices = decode(codes)
+        flat_configurations = configurations.reshape(
+            plan_indices.numel(), output_dimension
+        )
+        flat_plan_indices = plan_indices.reshape(-1).tolist()
+        actions: list[_PendingAction] = []
+        for configuration, plan_index in zip(
+            flat_configurations, flat_plan_indices, strict=True
+        ):
+            values = configuration_from_comp_rep(
+                configuration_space, configuration.unsqueeze(0)
+            ).iloc[0]
+            actions.append(_project_candidate(plans[plan_index], values, dag=dag))
+        return tuple(actions)
+
+    def allowed_candidates(
+        plan_indices: Tensor,
+        previous_plan_indices: Tensor | None,
+    ) -> Tensor:
+        """Return the hard capacity and context-uniqueness mask for candidates."""
+        previous_indices = (
+            []
+            if previous_plan_indices is None
+            else previous_plan_indices.reshape(-1).tolist()
+        )
+        previous_contexts = set(previous_indices)
+        previous_counts = Counter(plans[index].node for index in previous_indices)
+        pending_counts = Counter(action.node for action in pending)
+
+        if plan_indices.shape[-1] == 1:
+            allowed_by_plan = []
+            for index, plan in enumerate(plans):
+                capacity = dag.node_by_name[plan.node].max_concurrent_executions
+                allowed = index not in previous_contexts
+                allowed = allowed and (
+                    capacity is None
+                    or pending_counts[plan.node] + previous_counts[plan.node] < capacity
+                )
+                allowed_by_plan.append(allowed)
+            allowed_tensor = torch.as_tensor(
+                allowed_by_plan, dtype=torch.bool, device=plan_indices.device
+            )
+            return allowed_tensor[plan_indices]
+
+        q = plan_indices.shape[-1]
+        rows = plan_indices.reshape(-1, q)
+        row_allowed: list[bool] = []
+        for row in rows.tolist():
+            contexts = set(previous_contexts)
+            counts = pending_counts + previous_counts
+            is_allowed = True
+            for index in row:
+                plan = plans[index]
+                capacity = dag.node_by_name[plan.node].max_concurrent_executions
+                if index in contexts or (
+                    capacity is not None and counts[plan.node] >= capacity
+                ):
+                    is_allowed = False
+                    break
+                contexts.add(index)
+                counts[plan.node] += 1
+            row_allowed.append(is_allowed)
+        return (
+            torch.as_tensor(row_allowed, dtype=torch.bool, device=plan_indices.device)
+            .reshape(*plan_indices.shape[:-1], 1)
+            .expand_as(plan_indices)
+        )
+
+    class _StockBatchAcquisition(BoAcquisitionFunction):
+        """Apply plan-aware capacity and local risk to stock q-acquisition gains."""
+
+        def __init__(self, acquisition_model: Any) -> None:
+            super().__init__(model=acquisition_model)
+            self.X_pending = cast(Any, None)
+
+        @override
+        @cast(
+            "Callable[[Callable[..., Tensor]], Callable[..., Tensor]]",
+            t_batch_mode_transform(expected_q=None),
+        )
+        def forward(self, X: Tensor) -> Tensor:
+            scores = X.new_full(X.shape[:-2], -(torch.finfo(X.dtype).max ** 0.25))
+            plan_indices = X[..., configuration_dimension].round().long()
+            previous_codes = self.X_pending
+            previous_indices = (
+                None
+                if previous_codes is None
+                else previous_codes[..., configuration_dimension].round().long()
+            )
+            capacity_mask = allowed_candidates(plan_indices, previous_indices)
+            configurations, _ = decode(X)
+            previous_actions = (
+                () if previous_codes is None else actions_from_codes(previous_codes)
+            )
+            current_pending = (*pending, *previous_actions)
+
+            probability_columns: list[Tensor] = []
+            for q_index in range(plan_indices.shape[-1]):
+                slot_plan_indices = plan_indices[..., q_index]
+                slot_configurations = configurations[..., q_index : q_index + 1, :]
+                slot_probabilities = X.new_zeros(slot_plan_indices.shape)
+                for index, plan in enumerate(plans):
+                    plan_probabilities = _stock_action_probability(
+                        model,
+                        plan,
+                        slot_configurations,
+                        current_pending,
+                    )
+                    slot_probabilities = torch.where(
+                        slot_plan_indices == index,
+                        plan_probabilities,
+                        slot_probabilities,
+                    )
+                probability_columns.append(slot_probabilities)
+            probabilities = torch.stack(probability_columns, dim=-1)
+            if (
+                not torch.isfinite(probabilities).all()
+                or (probabilities < 0).any()
+                or (probabilities > 1).any()
+            ):
+                raise IncompatibilityError(
+                    "Local success probabilities must be finite values in [0, 1]."
+                )
+
+            admissible = probabilities > 0
+            if feasibility_threshold > 0:
+                admissible &= probabilities >= feasibility_threshold
+            admissible &= capacity_mask
+            batch_admissible = admissible.all(dim=-1)
+            if not bool(batch_admissible.any()):
+                return scores
+
+            selected_configurations = configurations[batch_admissible]
+            raw_score = _reduce_score_branches(
+                torch.stack([branch(selected_configurations) for branch in branches]),
+                scale=score_scale,
+            )
+            selected_probabilities = probabilities[batch_admissible]
+            selected_plan_indices = plan_indices[batch_admissible]
+            costs = X.new_tensor(
+                [_get_action_cost(dag, plan, cost_mode) for plan in plans]
+            )[selected_plan_indices]
+
+            if X.shape[-2] == 1:
+                weighted_score = _score_actions(
+                    raw_score,
+                    selected_probabilities[..., 0],
+                    1.0,
+                    scale=score_scale,
+                )
+                selected_costs = costs[..., 0]
+                if score_scale == "linear":
+                    weighted_score = weighted_score / selected_costs
+                else:
+                    weighted_score = weighted_score - selected_costs.log()
+            else:
+                average_action_weight = (selected_probabilities / costs).mean(dim=-1)
+                weighted_score = _score_actions(
+                    raw_score,
+                    average_action_weight,
+                    1.0,
+                    scale=score_scale,
+                )
+
+            floor = -(torch.finfo(weighted_score.dtype).max ** 0.25)
+            if (
+                torch.isnan(weighted_score).any()
+                or torch.isposinf(weighted_score).any()
+            ):
+                raise IncompatibilityError(
+                    "The stock acquisition returned an invalid batch score."
+                )
+            if (torch.isfinite(weighted_score) & (weighted_score <= floor)).any():
+                raise IncompatibilityError("Stock acquisition score is too small.")
+            scores[batch_admissible] = torch.where(
+                torch.isfinite(weighted_score), weighted_score, floor
+            )
+            return scores
+
+        @override
+        def set_X_pending(self, X_pending: Tensor | None = None) -> None:
+            pending_configurations = None if X_pending is None else decode(X_pending)[0]
+            for branch in branches:
+                branch.set_X_pending(pending_configurations)
+            super().set_X_pending(X_pending)
+
+        def actions_from_codes(self, codes: Tensor) -> tuple[_PendingAction, ...]:
+            """Project encoded candidates onto their selected plans."""
+            return actions_from_codes(codes)
+
+    return _StockBatchAcquisition(branches[0].model)
+
+
+def _optimize_stock_batch(
+    *,
+    model: MultiStepModel,
+    data: MultiStepData,
+    experiments: Mapping[str, Any],
+    plans: tuple[_ExecutablePlan, ...],
+    pending: tuple[_PendingAction, ...],
+    branches: tuple[BoAcquisitionFunction, ...],
+    batch_size: int,
+    feasibility_threshold: float,
+    first_new_id: int,
+    score_scale: ScoreScale,
+    cost_mode: CostMode,
+) -> list[_PendingAction]:
+    """Optimize a capacity-feasible stock q-batch across executable plans.
+
+    Args:
+        model: The fitted multi-step network model.
+        data: The real measurement store.
+        experiments: The current experiment snapshots.
+        plans: Executable local node contexts.
+        pending: Actions already reserving capacity.
+        branches: Pending-conditioned stock acquisitions.
+        batch_size: The number of node actions to recommend.
+        feasibility_threshold: Minimum local success probability.
+        first_new_id: The first unused numeric experiment identifier.
+        score_scale: The representation used by the acquisition gains.
+        cost_mode: The cost basis used to weight action gains.
+
+    Returns:
+        The actions in sequential acquisition order.
+
+    Raises:
+        IncompatibilityError: If the mixed optimizer returns invalid or
+            capacity-infeasible candidates, or the requested batch cannot be
+            generated from executable plan contexts.
+        InfeasibilityError: If a candidate cannot satisfy the local success
+            threshold.
+    """
+    import torch
+    from botorch.optim import optimize_acqf_mixed_alternating
+
+    from ..layout.configuration import (
+        _MIXED_OPTIMIZER_SETTINGS,
+        _ConfigurationCodeSpace,
+        _validate_optimizer_api,
+        _validated_candidate,
+    )
+
+    dag = model.dag
+    plan_choices = make_batch_plan_choices(
+        plans,
+        pending,
+        dag,
+        batch_size=batch_size,
+        first_new_id=first_new_id,
+    )
+    configuration_space = dag._configuration_space
+    code_space = _ConfigurationCodeSpace.from_layout(configuration_space)
+    reference = next(model.parameters())
+    bounds = code_space.bounds_as_tensor(dtype=reference.dtype, device=reference.device)
+    selector_bounds = reference.new_tensor([[0.0], [float(len(plan_choices) - 1)]])
+    bounds = torch.cat((bounds, selector_bounds), dim=-1)
+    selector_index = code_space.dimension
+    cat_dims = dict(code_space.cat_dims)
+    cat_dims[selector_index] = tuple(float(index) for index in range(len(plan_choices)))
+    acquisition = _make_stock_batch_acquisition(
+        model=model,
+        data=data,
+        experiments=experiments,
+        plans=plan_choices,
+        pending=pending,
+        branches=branches,
+        score_scale=score_scale,
+        feasibility_threshold=feasibility_threshold,
+        cost_mode=cost_mode,
+    )
+    _validate_optimizer_api(has_discrete_parameters=True, batch_size=batch_size)
+    devices = (
+        [
+            reference.device.index
+            if reference.device.index is not None
+            else torch.cuda.current_device()
+        ]
+        if reference.device.type == "cuda"
+        else []
+    )
+    with torch.random.fork_rng(devices=devices):
+        torch.random.default_generator.manual_seed(_OPTIMIZER_SEED)
+        if reference.device.type == "cuda":
+            with torch.cuda.device(reference.device):
+                torch.cuda.manual_seed(_OPTIMIZER_SEED)
+        candidate, _ = optimize_acqf_mixed_alternating(
+            acq_function=acquisition,
+            bounds=bounds,
+            discrete_dims=dict(code_space.discrete_dims) or None,
+            cat_dims=cat_dims,
+            q=batch_size,
+            sequential=True,
+            num_restarts=_N_RESTARTS,
+            raw_samples=_N_RAW_SAMPLES,
+            options=dict(_MIXED_OPTIMIZER_SETTINGS),
+            fixed_features=None,
+        )
+
+    if candidate is None:
+        raise IncompatibilityError(
+            "The mixed stock optimizer did not return a candidate batch."
+        )
+    candidate = _validated_candidate(
+        candidate, code_space.dimension + 1, batch_size=batch_size
+    )
+    candidate_codes = candidate[:, : code_space.dimension]
+    code_space.validate_codes(candidate_codes)
+    code_bounds = code_space.bounds_as_tensor(
+        dtype=candidate.dtype, device=candidate.device
+    )
+    if (candidate_codes < code_bounds[0]).any() or (
+        candidate_codes > code_bounds[1]
+    ).any():
+        raise IncompatibilityError(
+            "The mixed stock optimizer returned a configuration code outside its "
+            "bounds."
+        )
+
+    floor = -(torch.finfo(candidate.dtype).max ** 0.25)
+    for index in range(batch_size):
+        acquisition.set_X_pending(candidate[:index] if index else None)
+        score = acquisition(candidate[index].unsqueeze(-2)).reshape(-1)
+        if (
+            score.numel() != 1
+            or not torch.isfinite(score).all()
+            or score.item() <= floor
+        ):
+            raise InfeasibilityError(
+                "The stock acquisition could not generate a fully feasible batch "
+                f"of {batch_size} actions at the configured local success threshold."
+            )
+
+    acquisition.set_X_pending(None)
+    return cast(Any, acquisition).actions_from_codes(candidate)
+
+
 def recommend_stock(
     model: MultiStepModel,
     data: MultiStepData,
@@ -358,13 +805,15 @@ def recommend_stock(
     cost_mode: CostMode = "remaining",
     call_seed: int | None = None,
 ) -> list[_PendingAction]:
-    """Optimize stock acquisitions over executable actions using shared scoring.
+    """Generate stock recommendations over executable local plans.
 
-    A stock acquisition retains its global-configuration semantics, while each
+    The stock acquisition retains its global-configuration semantics, while each
     executable context constrains already measured parameters and projects the
-    optimized configuration onto its concrete local action. Pending fantasy
-    branches, local feasibility, cost weighting, and final selection use the same
-    gain and selector contracts as graph-aware acquisitions.
+    optimized configuration onto its concrete local action. For batches, the stock
+    policy jointly optimizes configurations and executable-plan identity; each
+    sequential q slot uses earlier candidates as pending and applies node capacity
+    before candidate scoring. Local feasibility and cost weighting are also applied
+    within this policy.
 
     This projection is an orchestration rule, not an unchanged local
     information-value acquisition.
@@ -382,7 +831,8 @@ def recommend_stock(
         batch_size: The number of node actions to recommend.
         feasibility_threshold: Minimum local feasibility scoring factor for an
             admissible candidate.
-        first_new_id: Retained for compatibility; plans already carry identifiers.
+        first_new_id: The first unused identifier for new plan contexts created to
+            fill a batch.
         execution_mode: Whether global reference rows must be process-complete or
             may be composed from successful real references across experiments.
         cost_mode: The cost basis used for scoring each executable action.
@@ -390,19 +840,15 @@ def recommend_stock(
             helper draws one from Torch's current random generator.
 
     Returns:
-        The selected executable actions in descending score order.
+        The generated executable actions in sequential acquisition order.
 
     Raises:
-        IncompatibilityError: If the DAG is unsupported,
-            required reference measurements are unavailable, an acquisition score is
-            invalid, or fewer distinct executable actions than requested exist.
+        IncompatibilityError: If the DAG is unsupported, required reference
+            measurements are unavailable, an acquisition score is invalid, or the
+            requested batch cannot be filled by executable plan contexts.
         InfeasibilityError: If no candidate reaches the local success threshold.
     """
     from .mrei import ModelReferenceExpectedImprovement
-
-    is_model_reference = isinstance(
-        acquisition_function, ModelReferenceExpectedImprovement
-    )
 
     if isinstance(acquisition_function, qNegIntegratedPosteriorVariance):
         raise IncompatibilityError(
@@ -413,7 +859,7 @@ def recommend_stock(
     if not plans:
         raise IncompatibilityError("No executable node remains in any open experiment.")
 
-    if is_model_reference:
+    if isinstance(acquisition_function, ModelReferenceExpectedImprovement):
         if call_seed is None:
             from .mrei.acquisition import _draw_model_reference_seed
 
@@ -434,6 +880,21 @@ def recommend_stock(
         branches = _make_stock_acquisition_branches(
             model, pending, acquisition_function, measurements
         )
+    if batch_size > 1:
+        return _optimize_stock_batch(
+            model=model,
+            data=data,
+            experiments=experiments,
+            plans=plans,
+            pending=pending,
+            branches=branches,
+            batch_size=batch_size,
+            feasibility_threshold=feasibility_threshold,
+            first_new_id=first_new_id,
+            score_scale=score_scale,
+            cost_mode=cost_mode,
+        )
+
     scored: list[tuple[_PendingAction, Tensor]] = []
     for plan in plans:
         fixed = _stock_fixed_parameters(plan, experiments, data, model.dag)
@@ -457,6 +918,33 @@ def recommend_stock(
             "No executable action reaches the local success threshold "
             f"{feasibility_threshold}."
         )
-    return select_scored_actions(
-        tuple(scored), batch_size=batch_size, pending=pending, dag=model.dag
-    )
+    options: list[tuple[float, int, _PendingAction]] = []
+    rejected_for_risk = False
+    for index, (action, score) in enumerate(scored):
+        value = float(score.detach().cpu().reshape(-1)[0])
+        if math.isnan(value) or value == math.inf:
+            raise IncompatibilityError(
+                f"The stock acquisition returned an invalid score "
+                f"{value!r} for node '{action.node}'."
+            )
+        if math.isinf(value) and value < 0:
+            rejected_for_risk = True
+            continue
+        if contains_action(
+            pending, node=action.node, inputs=action.inputs, dag=model.dag
+        ):
+            continue
+        if _remaining_node_capacity(action.node, pending, model.dag) == 0:
+            continue
+        options.append((value, index, action))
+
+    if not options:
+        if rejected_for_risk:
+            raise InfeasibilityError(
+                "No executable action reaches the local success threshold "
+                f"{feasibility_threshold}."
+            )
+        raise IncompatibilityError(
+            "The stock acquisition returned no capacity-feasible executable action."
+        )
+    return [max(options, key=lambda item: (item[0], -item[1]))[2]]

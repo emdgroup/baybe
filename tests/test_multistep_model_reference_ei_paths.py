@@ -1912,12 +1912,6 @@ def test_stock_path_builds_one_shared_reference_branch_set(
         "_project_candidate",
         lambda plan, *_args, **_kwargs: plan,
     )
-    monkeypatch.setattr(
-        acquisition_stock,
-        "select_scored_actions",
-        lambda scored, **_kwargs: [action for action, _score in scored],
-    )
-
     result = acquisition_stock.recommend_stock(
         model,
         data,
@@ -1931,7 +1925,7 @@ def test_stock_path_builds_one_shared_reference_branch_set(
         cost_mode=cost_mode,
     )
 
-    assert result == list(plans)
+    assert result == [plans[0]]
     assert built == [((), expected_seed)]
     assert seed_draws == ([] if provided_seed is not None else [29])
     assert optimized_branches == [branches, branches]

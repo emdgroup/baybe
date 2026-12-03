@@ -20,6 +20,7 @@ from ..data import (
     _ActionContext,
     _ExecutablePlan,
     _PendingAction,
+    _remaining_node_capacity,
     contains_action,
 )
 from .base import (
@@ -30,6 +31,7 @@ from .base import (
     GraphAwareAcquisitionProtocol,
     ScoreScale,
     _get_action_cost,
+    make_batch_plan_choices,
 )
 from .scoring import _make_tensor_score_acquisition
 
@@ -286,81 +288,6 @@ def _optimize_node_actions(
     )
 
 
-def select_scored_actions(
-    scored: tuple[tuple[_PendingAction, Tensor], ...],
-    *,
-    batch_size: int,
-    pending: tuple[_PendingAction, ...],
-    dag: MultiStepDAG,
-) -> list[_PendingAction]:
-    """Select the highest-scoring distinct pending-free actions.
-
-    Args:
-        scored: One weighted score per optimized action context.
-        batch_size: The number of actions requested.
-        pending: Already reserved actions that must not be duplicated.
-        dag: The DAG topology.
-
-    Returns:
-        The selected actions in descending score order.
-
-    Raises:
-        IncompatibilityError: If a score is invalid or fewer distinct
-            pending-free actions than requested are available.
-        InfeasibilityError: If every optimized action was excluded by the local
-            success threshold.
-    """
-    options: list[tuple[float, int, _PendingAction]] = []
-    rejected_for_risk = False
-    for index, (action, score) in enumerate(scored):
-        value = float(score.detach().cpu().reshape(-1)[0])
-        if math.isnan(value) or value == math.inf:
-            raise IncompatibilityError(
-                f"The graph-aware acquisition returned an invalid score "
-                f"{value!r} for node '{action.node}'."
-            )
-        if math.isinf(value) and value < 0:
-            rejected_for_risk = True
-            continue
-        options.append((value, index, action))
-
-    if not options:
-        if rejected_for_risk:
-            raise InfeasibilityError(
-                "No executable action reaches the local success threshold."
-            )
-        raise IncompatibilityError(
-            "The graph-aware acquisition returned no executable action."
-        )
-
-    options.sort(key=lambda item: (-item[0], item[1]))
-    selected: list[_PendingAction] = []
-    contexts: set[tuple[str, str]] = set()
-    for _, _, action in options:
-        context = (action.experiment_id, action.node)
-        if context in contexts:
-            continue
-        if contains_action(
-            (*pending, *selected),
-            node=action.node,
-            inputs=action.inputs,
-            dag=dag,
-        ):
-            continue
-        contexts.add(context)
-        selected.append(action)
-        if len(selected) == batch_size:
-            break
-
-    if len(selected) < batch_size:
-        raise IncompatibilityError(
-            f"Only {len(selected)} distinct pending-free executable actions "
-            f"are available, but {batch_size=} were requested. Report pending "
-            "measurements or reduce the batch size."
-        )
-    return selected
-
-
 def recommend_graph_aware(
     model: MultiStepModel,
     plans: tuple[_ExecutablePlan, ...],
@@ -370,12 +297,14 @@ def recommend_graph_aware(
     batch_size: int,
     feasibility_threshold: float = 1e-6,
     cost_mode: CostMode = "remaining",
+    first_new_id: int = 1,
 ) -> list[_PendingAction]:
-    """Score and select executable actions with a graph-aware acquisition.
+    """Generate a graph-aware batch by reoptimizing each pending-aware slot.
 
     The executable action set is derived from the plans independently of the
-    acquisition. The acquisition prepares its global gain context once and then
-    supplies raw local node gains, which are weighted and optimized centrally.
+    acquisition. Each selected action becomes pending for the next slot, so the
+    acquisition prepares its gain context and optimizes candidates again. Node
+    capacity is applied before each slot's candidates are optimized.
 
     Args:
         model: The fitted network model.
@@ -387,61 +316,116 @@ def recommend_graph_aware(
         feasibility_threshold: Minimum local feasibility scoring factor for an
             admissible candidate.
         cost_mode: The cost basis used for scoring each executable action.
+        first_new_id: The first unused experiment identifier for new plans.
 
     Returns:
-        The selected actions in descending weighted-score order.
+        The actions in their sequential acquisition order.
 
     Raises:
         IncompatibilityError: If no executable action is available, a selected
-            action duplicates pending state, or fewer distinct actions than
-            requested are available.
+            action duplicates pending state, or the requested batch cannot be
+            generated from capacity-feasible plan contexts.
         InfeasibilityError: If no executable action reaches the local success
             threshold.
     """
-    problems = _make_node_actions(model.dag, plans, pending)
-    if not problems:
-        raise IncompatibilityError(
-            "The graph-aware acquisition found no executable local problem. Every "
-            "node requires real observations for all parent inputs."
-        )
-
-    gain_function = acquisition.make_gain_function(model, pending)
-    grouped: dict[tuple[Any, ...], list[_ExecutablePlan]] = {}
-    for problem in problems:
-        grouped.setdefault(
-            (
-                problem.node,
-                problem.experiment_id,
-                tuple(problem.parent_refs.items()),
-                problem.remaining_cost,
-            ),
-            [],
-        ).append(problem)
-
-    scored: list[tuple[_PendingAction, Tensor]] = []
-    for group in grouped.values():
-        optimized = _optimize_node_actions(
-            model=model,
-            problems=tuple(group),
-            gain_function=gain_function,
-            gain_scale=acquisition.gain_scale,
-            supports_signed_gains=acquisition.supports_signed_gains,
-            feasibility_threshold=feasibility_threshold,
-            pending=pending,
-            cost_mode=cost_mode,
-        )
-        if optimized is None:
-            continue
-        scored.append(optimized)
-
-    if not scored:
-        raise InfeasibilityError(
-            "No executable action reaches the local success threshold "
-            f"{feasibility_threshold}."
-        )
-    return select_scored_actions(
-        tuple(scored),
+    plan_choices = make_batch_plan_choices(
+        plans,
+        pending,
+        model.dag,
         batch_size=batch_size,
-        pending=pending,
-        dag=model.dag,
+        first_new_id=first_new_id,
     )
+    selected: list[_PendingAction] = []
+    selected_contexts: set[tuple[str, str]] = set()
+
+    for _ in range(batch_size):
+        pending_now = (*pending, *selected)
+        current_plans = tuple(
+            plan
+            for plan in plan_choices
+            if (plan.experiment_id, plan.node) not in selected_contexts
+            and _remaining_node_capacity(plan.node, pending_now, model.dag) != 0
+        )
+        problems = _make_node_actions(model.dag, current_plans, pending_now)
+        if not problems:
+            raise IncompatibilityError(
+                "The graph-aware acquisition found no capacity-feasible local "
+                "problem. Every node requires real observations for all parent "
+                "inputs."
+            )
+
+        gain_function = acquisition.make_gain_function(model, pending_now)
+        grouped: dict[tuple[Any, ...], list[_ExecutablePlan]] = {}
+        for problem in problems:
+            grouped.setdefault(
+                (
+                    problem.node,
+                    problem.experiment_id,
+                    tuple(problem.parent_refs.items()),
+                    problem.remaining_cost,
+                ),
+                [],
+            ).append(problem)
+
+        scored: list[tuple[_PendingAction, Tensor]] = []
+        for group in grouped.values():
+            optimized = _optimize_node_actions(
+                model=model,
+                problems=tuple(group),
+                gain_function=gain_function,
+                gain_scale=acquisition.gain_scale,
+                supports_signed_gains=acquisition.supports_signed_gains,
+                feasibility_threshold=feasibility_threshold,
+                pending=pending_now,
+                cost_mode=cost_mode,
+            )
+            if optimized is not None:
+                scored.append(optimized)
+
+        if not scored:
+            raise InfeasibilityError(
+                "No executable action reaches the local success threshold "
+                f"{feasibility_threshold}."
+            )
+
+        options: list[tuple[float, int, _PendingAction]] = []
+        rejected_for_risk = False
+        for index, (action, score) in enumerate(scored):
+            value = float(score.detach().cpu().reshape(-1)[0])
+            if math.isnan(value) or value == math.inf:
+                raise IncompatibilityError(
+                    f"The graph-aware acquisition returned an invalid score "
+                    f"{value!r} for node '{action.node}'."
+                )
+            if math.isinf(value) and value < 0:
+                rejected_for_risk = True
+                continue
+            context = (action.experiment_id, action.node)
+            if context in selected_contexts:
+                continue
+            if contains_action(
+                pending_now,
+                node=action.node,
+                inputs=action.inputs,
+                dag=model.dag,
+            ):
+                continue
+            if _remaining_node_capacity(action.node, pending_now, model.dag) == 0:
+                continue
+            options.append((value, index, action))
+
+        if not options:
+            if rejected_for_risk:
+                raise InfeasibilityError(
+                    "No executable action reaches the local success threshold."
+                )
+            raise IncompatibilityError(
+                "The graph-aware acquisition returned no capacity-feasible "
+                "executable action."
+            )
+
+        action = max(options, key=lambda item: (item[0], -item[1]))[2]
+        selected.append(action)
+        selected_contexts.add((action.experiment_id, action.node))
+
+    return selected

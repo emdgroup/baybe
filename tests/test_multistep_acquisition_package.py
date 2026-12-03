@@ -30,16 +30,12 @@ def test_acquisition_package_exposes_its_public_contract():
         ScoreScale,
         recommend_graph_aware,
         recommend_stock,
-        select_scored_actions,
     )
 
     assert GraphAwareAcquisitionProtocol.__module__ == (
         "baybe.multistep.acquisition.base"
     )
     assert recommend_graph_aware.__module__ == (
-        "baybe.multistep.acquisition.graph_aware"
-    )
-    assert select_scored_actions.__module__ == (
         "baybe.multistep.acquisition.graph_aware"
     )
     assert recommend_stock.__module__ == "baybe.multistep.acquisition.stock"

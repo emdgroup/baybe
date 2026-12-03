@@ -25,7 +25,11 @@ from baybe.multistep import (
 )
 from baybe.multistep import campaign as multistep_campaign
 from baybe.multistep.acquisition import GraphAwareAcquisitionProtocol
-from baybe.multistep.acquisition.base import _get_action_cost, _score_actions
+from baybe.multistep.acquisition.base import (
+    _get_action_cost,
+    _score_actions,
+    make_batch_plan_choices,
+)
 from baybe.multistep.acquisition.graph_aware import _make_node_actions
 from baybe.multistep.acquisition.kgfn.config import TerminalSearchProfile
 from baybe.multistep.data import (
@@ -267,18 +271,15 @@ def _install_controlled_recommender_inputs(
         )
 
 
-def test_stock_batch_exceeding_executable_plans_is_rejected(
+def test_stock_batch_expands_an_unlimited_new_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One plan yields only one action even when more discrete levels exist."""
+    """One fresh executable template supplies distinct actions across a q-batch."""
     campaign = _populated_campaign(
         _discrete_scoring_dag(), recommender_path="stock", include_pending=False
     )
-    campaign._fit_node_models()
     plan = next(plan for plan in campaign._executable_plans() if plan.node == "A")
     assert plan.is_new
-    monkeypatch.setattr(acquisition_stock, "_N_RESTARTS", 2)
-    monkeypatch.setattr(acquisition_stock, "_N_RAW_SAMPLES", 8)
     from baybe.searchspace import SearchSpace
 
     monkeypatch.setattr(
@@ -286,20 +287,53 @@ def test_stock_batch_exceeding_executable_plans_is_rejected(
         "from_product",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("product")),
     )
+    monkeypatch.setattr(
+        acquisition_stock,
+        "_make_stock_acquisition_branches",
+        lambda *args: (object(),),
+    )
+    selected_plans: list[_ExecutablePlan] = []
 
-    with pytest.raises(
-        IncompatibilityError, match="Only 1 distinct pending-free executable actions"
-    ):
-        acquisition_stock.recommend_stock(
-            campaign.model,
-            campaign.data,
-            campaign.data._contexts,
-            (plan,),
-            (),
-            acquisition_function=campaign.acquisition_function,
-            score_scale="linear",
-            batch_size=2,
+    def optimize_batch(**kwargs: Any) -> list[_PendingAction]:
+        choices = make_batch_plan_choices(
+            kwargs["plans"],
+            kwargs["pending"],
+            campaign.dag,
+            batch_size=kwargs["batch_size"],
+            first_new_id=kwargs["first_new_id"],
         )
+        selected_plans.extend(choices)
+        return [
+            _PendingAction(
+                node="A",
+                inputs={"a_input": value},
+                experiment_id=choice.experiment_id,
+                parent_refs=choice.parent_refs,
+            )
+            for choice, value in zip(choices, (0.1, 0.5), strict=True)
+        ]
+
+    monkeypatch.setattr(acquisition_stock, "_optimize_stock_batch", optimize_batch)
+
+    plan_first_id = campaign._first_new_identifier()
+    actions = acquisition_stock.recommend_stock(
+        campaign.model,
+        campaign.data,
+        campaign.data._contexts,
+        (plan,),
+        (),
+        acquisition_function=campaign.acquisition_function,
+        score_scale="linear",
+        batch_size=2,
+        first_new_id=plan_first_id,
+    )
+
+    assert len(actions) == 2
+    assert len(selected_plans) == 2
+    assert len({plan.experiment_id for plan in selected_plans}) == 2
+    assert {action.node for action in actions} == {"A"}
+    assert len({action.experiment_id for action in actions}) == 2
+    assert len({action.inputs["a_input"] for action in actions}) == 2
 
 
 def test_stock_uses_one_optimizer_result_per_plan_and_keeps_fixed_history(
@@ -943,7 +977,14 @@ def test_campaign_forwards_cost_mode_to_both_recommenders(
 
     def recommend(*args: object, **kwargs: object) -> list[_PendingAction]:
         received_modes.append(kwargs["cost_mode"])
-        return []
+        return [
+            _PendingAction(
+                node=plan.node,
+                inputs={"a_input": 0.5},
+                experiment_id=plan.experiment_id,
+                parent_refs=plan.parent_refs,
+            )
+        ]
 
     if recommender_path == "graph-aware":
         monkeypatch.setattr(multistep_campaign, "recommend_graph_aware", recommend)
@@ -952,7 +993,10 @@ def test_campaign_forwards_cost_mode_to_both_recommenders(
             BotorchRecommender,
             "_get_acquisition_function",
             lambda self, objective: SimpleNamespace(
-                supports_multi_output=True, is_analytic=False
+                supports_multi_output=True,
+                is_analytic=False,
+                supports_batching=True,
+                supports_pending_experiments=True,
             ),
         )
         monkeypatch.setattr(

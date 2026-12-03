@@ -5,11 +5,11 @@ The facade owns the real node measurements and fits a single
 node. A node model may expose multiple independently fitted output models, while
 the campaign records their measurements and feasibility as one execution.
 Executable node actions are derived from the stored process state, independently
-of the configured acquisition function. Graph-aware acquisitions score those
-actions directly; stock acquisition functions score global configurations that
-are projected onto the same executable actions. A shared scoring layer then
-applies local success risk and the selected scoring costs before the final action is
-selected.
+of the configured acquisition function. Acquisition policies own candidate
+generation and batch assembly: graph-aware policies reoptimize each slot using
+prior choices as pending, while stock policies optimize global configurations
+alongside executable plan identities. Node capacities are validated before model
+fitting and constrain each policy's candidate set.
 
 Every recommendation reserves its concrete local action as pending and carries
 an explicit experiment identifier. Measurements are dataframes that carry the
@@ -58,6 +58,7 @@ from .acquisition import (
     recommend_graph_aware,
     recommend_stock,
 )
+from .acquisition.base import _validate_batch_plan_capacity
 from .acquisition.kgfn.direct import (
     DirectPartialKnowledgeGradientFN,
     recommend_direct,
@@ -765,11 +766,6 @@ class MultiStepCampaign(SerialMixin):
         Returns:
             A one-row frame containing the new ``experiment_id`` and all own
             parameters in DAG declaration order.
-
-        Raises:
-            IncompatibilityError: If prerequisites, the configuration, or current
-                process state are invalid.
-            TypeError: If the input is not a mapping.
         """
         return self._register_configuration_batch((configuration,))
 
@@ -1108,7 +1104,8 @@ class MultiStepCampaign(SerialMixin):
 
         Raises:
             IncompatibilityError: If the identifier is unknown, the attempt is not a
-                configuration, feasibility is unknown, or stored state is inconsistent.
+                configuration, feasibility is unknown, stored state is inconsistent,
+                or the next node's execution capacity is full.
         """
         self.data.validate(
             self.dag, numerical_measurements_must_be_within_tolerance=False
@@ -1190,11 +1187,10 @@ class MultiStepCampaign(SerialMixin):
         """Recommend and reserve the next node actions.
 
         Executable actions are derived from the DAG, the real measurements, and the
-        configured execution mode, independently of the acquisition function. A
-        graph-aware acquisition scores those actions directly. A stock acquisition
-        scores the global DAG configurations and the values are projected onto the
-        same executable actions. The shared scoring layer applies the local success
-        probability and the selected cost basis before the final selection.
+        configured execution mode, independently of the acquisition function. Each
+        acquisition policy generates its own batch. Stock acquisitions optimize a
+        q-batch across executable plan identities; graph-aware acquisitions
+        reoptimize each slot using prior batch actions as pending.
 
         Pending real actions are treated as hypothetical model states when
         scoring. They are not counted as observed real measurements.
@@ -1218,8 +1214,9 @@ class MultiStepCampaign(SerialMixin):
             ValueError: If ``batch_size`` is smaller than 1.
             IncompatibilityError: If the selected acquisition does not support the
                 DAG, objective, model, or requested batch size, if required
-                acquisition references are unavailable, or if no executable action
-                is available.
+                acquisition references are unavailable, if node capacities cannot
+                satisfy the requested batch size, or if no executable action is
+                available.
             InfeasibilityError: If no executable action reaches the local success
                 threshold.
         """
@@ -1288,6 +1285,7 @@ class MultiStepCampaign(SerialMixin):
         call_seed = None
         if direct_policy is None:
             if graph_aware:
+                assert isinstance(acquisition_function, GraphAwareAcquisitionProtocol)
                 policy = acquisition_function
                 policy.validate_context(self.dag, self.data, batch_size)
             else:
@@ -1319,10 +1317,34 @@ class MultiStepCampaign(SerialMixin):
                         self.dag, self.data, batch_size
                     )
                     call_seed = _draw_model_reference_seed()
+                if batch_size > 1 and not resolved_acquisition.supports_batching:
+                    raise IncompatibleAcquisitionFunctionError(
+                        f"The stock acquisition "
+                        f"'{type(resolved_acquisition).__name__}' does not support "
+                        f"the requested {batch_size=}."
+                    )
+                if (
+                    batch_size > 1
+                    and not resolved_acquisition.supports_pending_experiments
+                ):
+                    raise IncompatibleAcquisitionFunctionError(
+                        f"The stock acquisition "
+                        f"'{type(resolved_acquisition).__name__}' does not support "
+                        "the pending candidates required for q-batch optimization."
+                    )
 
-        self._fit_node_models()
         pending = pending_actions(self.data._contexts)
         plans = self._executable_plans()
+        if not plans:
+            raise IncompatibilityError(
+                "No executable node action is available in the current campaign "
+                "state and within the configured capacity limits."
+            )
+        if batch_size > 1:
+            _validate_batch_plan_capacity(
+                plans, pending, self.dag, batch_size=batch_size
+            )
+        self._fit_node_models()
 
         if direct_policy is not None:
             action, _diagnostics = recommend_direct(
@@ -1345,6 +1367,7 @@ class MultiStepCampaign(SerialMixin):
                 batch_size=batch_size,
                 feasibility_threshold=self.feasibility_threshold,
                 cost_mode=self.cost_mode,
+                first_new_id=self._first_new_identifier(),
             )
         else:
             assert resolved_acquisition is not None
@@ -1363,6 +1386,12 @@ class MultiStepCampaign(SerialMixin):
                 execution_mode=self.execution_mode,
                 cost_mode=self.cost_mode,
                 call_seed=call_seed,
+            )
+
+        if len(actions) != batch_size:
+            raise IncompatibilityError(
+                f"The acquisition policy returned {len(actions)} actions, but "
+                f"{batch_size=} were requested."
             )
 
         experiments = dict(self.data._contexts)

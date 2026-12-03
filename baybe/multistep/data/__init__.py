@@ -20,6 +20,7 @@ from .data import _is_finite_observation as _is_finite_observation
 from .data import _make_local_fit_context as _make_local_fit_context
 from .data import _PendingAction as _PendingAction
 from .data import _predicted_mean_rows as _predicted_mean_rows
+from .data import _remaining_node_capacity as _remaining_node_capacity
 from .data import _validate_finite_input as _validate_finite_input
 from .data import _validate_node_inputs as _validate_node_inputs
 from .data import contains_action as contains_action
@@ -53,6 +54,7 @@ __all__ = [
     "_is_finite_observation",
     "_make_local_fit_context",
     "_predicted_mean_rows",
+    "_remaining_node_capacity",
     "_validate_finite_input",
     "_validate_node_inputs",
     "contains_action",
