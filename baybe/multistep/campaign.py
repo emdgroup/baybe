@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import gc
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from functools import cached_property
 from itertools import product
@@ -771,31 +771,65 @@ class MultiStepCampaign(SerialMixin):
                 process state are invalid.
             TypeError: If the input is not a mapping.
         """
+        return self._register_configuration_batch((configuration,))
+
+    def _register_configuration_batch(
+        self, configurations: Sequence[Mapping[str, Any]]
+    ) -> pd.DataFrame:
+        """Atomically reserve a nonempty batch of complete configurations.
+
+        Args:
+            configurations: Complete assignments for every DAG-owned parameter.
+
+        Returns:
+            One row per reserved configuration with its new experiment identifier.
+
+        Raises:
+            IncompatibilityError: If prerequisites, any assignment, or current process
+                state is invalid.
+            TypeError: If any assignment is not a mapping.
+            ValueError: If the batch is empty.
+        """
         self._validate_configuration_prerequisites()
         if self._has_open_process_context():
             raise IncompatibilityError(
                 "A new full configuration cannot start while another process "
                 "context is open."
             )
-        if not isinstance(configuration, Mapping):
-            raise TypeError("A configuration must be a mapping of parameter values.")
-        configuration_copy = dict(configuration)
-        self.dag._configuration_space.validate(configuration_copy)
+        if not configurations:
+            raise ValueError("At least one configuration must be registered.")
 
-        identifier_number = self._first_new_identifier()
-        experiment_id = f"exp-{identifier_number}"
-        context = _Experiment(
-            experiment_id=experiment_id,
-            configuration=configuration_copy,
-        )
+        configuration_space = self.dag._configuration_space
+        validated: list[dict[str, Any]] = []
+        for configuration in configurations:
+            if not isinstance(configuration, Mapping):
+                raise TypeError(
+                    "A configuration must be a mapping of parameter values."
+                )
+            configuration_copy = dict(configuration)
+            configuration_space.validate(configuration_copy)
+            validated.append(configuration_copy)
+
+        first_identifier = self._first_new_identifier()
         contexts = dict(self.data._contexts)
-        contexts[experiment_id] = context
-        updated = self.data.with_process_state(contexts, identifier_number)
-        self.data = updated
-        return pd.DataFrame(
-            [{EXPERIMENT_ID: experiment_id, **configuration_copy}],
-            columns=[EXPERIMENT_ID, *self.dag._configuration_space.parameter_names],
+        rows = []
+        for offset, configuration in enumerate(validated):
+            experiment_id = f"exp-{first_identifier + offset}"
+            contexts[experiment_id] = _Experiment(
+                experiment_id=experiment_id,
+                configuration=configuration,
+            )
+            rows.append({EXPERIMENT_ID: experiment_id, **configuration})
+
+        updated_data = self.data.with_process_state(
+            contexts, first_identifier + len(validated) - 1
         )
+        result = pd.DataFrame(
+            rows,
+            columns=[EXPERIMENT_ID, *configuration_space.parameter_names],
+        )
+        self.data = updated_data
+        return result
 
     def sample_configuration(self, *, sampling_seed: int) -> pd.DataFrame:
         """Uniformly sample and reserve one complete numeric configuration.
@@ -893,7 +927,14 @@ class MultiStepCampaign(SerialMixin):
         configuration_space.validate_numerical_parameters()
         resolved_acquisition = validate_configuration_optimization_api(
             acquisition_function,
-            has_discrete_parameters=bool(configuration_space.discrete_dims),
+            has_discrete_parameters=any(
+                isinstance(parameter, DiscreteParameter)
+                and len(parameter.active_values) > 1
+                for parameter in configuration_space.parameters
+            ),
+            has_multi_output=self.dag.objective.is_multi_output,
+            has_feasibility=any(node.feasibility_conditions for node in self.dag.nodes),
+            allow_general=False,
         )
         self.data.validate(
             self.dag, numerical_measurements_must_be_within_tolerance=False
@@ -929,6 +970,130 @@ class MultiStepCampaign(SerialMixin):
         configuration = cast(dict[str, Any], candidate.iloc[0].to_dict())
         configuration_space.validate(configuration)
         return self.register_configuration(configuration)
+
+    def recommend_configurations(
+        self,
+        batch_size: int = 1,
+        *,
+        acquisition_function: AcquisitionFunction | str = "qLogEI",
+        sampling_seed: int,
+        n_mc_samples: int = 512,
+        num_restarts: int = 20,
+        raw_samples: int = 1024,
+    ) -> pd.DataFrame:
+        """Fit the network and reserve a batch of complete DAG configurations.
+
+        Unlike :meth:`recommend`, this global selection optimizes complete
+        configurations against the DAG's full objective posterior. The acquisition
+        function determines whether a batch larger than one is supported.
+
+        Args:
+            batch_size: Number of complete configurations to jointly recommend.
+            acquisition_function: BayBE acquisition instance or registered name.
+                Defaults to qLogEI.
+            sampling_seed: Non-negative genuine integer seed. Separate child seeds
+                drive acquisition samples and optimizer randomness.
+            n_mc_samples: Positive number of posterior samples for Monte Carlo
+                acquisitions and feasibility weighting.
+            num_restarts: Positive number of optimizer restarts.
+            raw_samples: Number of optimizer raw starts, at least ``num_restarts``.
+
+        Returns:
+            A dataframe with one row per reserved configuration, including an
+            ``experiment_id`` and every DAG-owned parameter in declaration order.
+
+        Raises:
+            IncompatibilityError: If prerequisites, complete references, the
+                acquisition, or optimized configurations are invalid.
+            IncompatibleAcquisitionFunctionError: If the acquisition or installed
+                BoTorch APIs do not support the requested optimization.
+            TypeError: If a seed, count, or batch size is not a genuine integer.
+            ValueError: If a seed/count is out of range or raw samples are fewer
+                than restarts.
+        """
+        from .layout.configuration import (
+            make_configuration_acquisition,
+            optimize_configuration,
+            validate_configuration_optimization_api,
+        )
+
+        for name, value, minimum in (
+            ("batch_size", batch_size, 1),
+            ("sampling_seed", sampling_seed, 0),
+            ("n_mc_samples", n_mc_samples, 1),
+            ("num_restarts", num_restarts, 1),
+            ("raw_samples", raw_samples, 1),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer.")
+            if value < minimum:
+                raise ValueError(f"{name} must be at least {minimum}.")
+        if raw_samples < num_restarts:
+            raise ValueError("raw_samples must be at least num_restarts.")
+
+        self._validate_configuration_prerequisites()
+        if self._has_open_process_context() or self._has_open_configuration():
+            raise IncompatibilityError(
+                "A new complete configuration batch cannot be recommended while "
+                "another process context is open."
+            )
+        configuration_space = self.dag._configuration_space
+        configuration_space.validate_optimization_parameters()
+        resolved_acquisition = validate_configuration_optimization_api(
+            acquisition_function,
+            has_discrete_parameters=any(
+                isinstance(parameter, DiscreteParameter)
+                and len(parameter.active_values) > 1
+                for parameter in configuration_space.parameters
+            ),
+            batch_size=batch_size,
+            has_multi_output=self.dag.objective.is_multi_output,
+            has_feasibility=any(node.feasibility_conditions for node in self.dag.nodes),
+        )
+        self.data.validate(
+            self.dag, numerical_measurements_must_be_within_tolerance=False
+        )
+        references = self.data.complete_measurement_frame(
+            self.dag, execution_mode="process"
+        )
+        if references.empty:
+            raise IncompatibilityError(
+                "Configuration acquisition requires at least one complete successful "
+                "process reference."
+            )
+
+        seeds = np.random.SeedSequence(sampling_seed).spawn(2)
+        mc_seed, optimizer_seed = (
+            int(seed.generate_state(1, dtype="uint32")[0]) for seed in seeds
+        )
+        self._fit_node_models()
+        acquisition = make_configuration_acquisition(
+            self.model,
+            references,
+            resolved_acquisition,
+            sampling_seed=mc_seed,
+            n_mc_samples=n_mc_samples,
+            batch_size=batch_size,
+        )
+        candidates = optimize_configuration(
+            self.model,
+            acquisition,
+            sampling_seed=optimizer_seed,
+            num_restarts=num_restarts,
+            raw_samples=raw_samples,
+            batch_size=batch_size,
+        )
+        if len(candidates) != batch_size:
+            raise IncompatibilityError(
+                f"Configuration optimization returned {len(candidates)} candidate(s); "
+                f"the requested batch size is {batch_size}."
+            )
+        candidate_configurations = cast(
+            list[dict[str, Any]], candidates.to_dict(orient="records")
+        )
+        for configuration in candidate_configurations:
+            configuration_space.validate(configuration)
+        return self._register_configuration_batch(candidate_configurations)
 
     def get_next_configuration_action(self, experiment_id: str) -> pd.DataFrame:
         """Reserve or return the first executable action for a fixed configuration.

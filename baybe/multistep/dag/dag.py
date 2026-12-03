@@ -13,9 +13,19 @@ from typing import TYPE_CHECKING, Any
 import cattrs
 from attrs import define, evolve, field
 from attrs.validators import and_, deep_iterable, instance_of, min_len
+from pandas.testing import assert_frame_equal
 
 from baybe.exceptions import IncompatibilityError
 from baybe.objectives.base import Objective
+from baybe.parameters.base import DiscreteParameter, Parameter
+from baybe.parameters.categorical import CategoricalParameter, TaskParameter
+from baybe.parameters.custom import CustomDiscreteParameter
+from baybe.parameters.numerical import (
+    NumericalContinuousParameter,
+    NumericalDiscreteParameter,
+    _FixedNumericalContinuousParameter,
+)
+from baybe.parameters.substance import SubstanceParameter
 from baybe.serialization import SerialMixin, converter
 from baybe.targets.base import Target
 from baybe.utils.basic import refers_to, to_tuple
@@ -25,10 +35,66 @@ from .context import MultiStepContext
 from .node import MultiStepNode
 
 if TYPE_CHECKING:
-    from baybe.parameters.base import Parameter
-
     from ..layout import _ConfigurationSpace
     from ..model import MultiStepModel
+
+
+_SHAREABLE_PARAMETER_TYPES: tuple[type[Parameter], ...] = (
+    CategoricalParameter,
+    TaskParameter,
+    CustomDiscreteParameter,
+    NumericalContinuousParameter,
+    NumericalDiscreteParameter,
+    SubstanceParameter,
+    _FixedNumericalContinuousParameter,
+)
+"""Built-in parameter classes whose definitions and representations can be checked."""
+
+
+def _parameters_are_equivalent(first: Parameter, second: Parameter) -> bool:
+    """Check exact equality of parameter definitions and computational data.
+
+    Args:
+        first: The canonical parameter definition.
+        second: The repeated parameter definition.
+
+    Returns:
+        Whether both parameters have the same exact type, definition, and
+        computational representation. Unsupported types and comparison failures
+        return ``False``.
+    """
+    if type(first) is not type(second) or type(first) not in _SHAREABLE_PARAMETER_TYPES:
+        return False
+
+    try:
+        # The parameter API compares definition fields other than the name according
+        # to its structural semantics. These checks also pin the exact candidate
+        # domain and derived representation, using no approximate numeric equality.
+        definitions_match = Parameter.is_equivalent(first, second)
+        columns_match = first.comp_rep_columns == second.comp_rep_columns
+        representation_matches = True
+
+        if isinstance(first, DiscreteParameter):
+            if not isinstance(second, DiscreteParameter):
+                return False
+            representation_matches = (
+                first.values == second.values
+                and first.active_values == second.active_values
+                and first.encoding == second.encoding
+            )
+            assert_frame_equal(first.comp_df, second.comp_df, check_exact=True)
+        elif isinstance(first, NumericalContinuousParameter):
+            if not isinstance(second, NumericalContinuousParameter):
+                return False
+            representation_matches = first.bounds.to_tuple() == second.bounds.to_tuple()
+        elif isinstance(first, _FixedNumericalContinuousParameter):
+            if not isinstance(second, _FixedNumericalContinuousParameter):
+                return False
+            representation_matches = first.value == second.value
+        return definitions_match and columns_match and representation_matches
+    except Exception:
+        # A definition that cannot be compared safely must not be merged.
+        return False
 
 
 @define(frozen=True, slots=False)
@@ -148,22 +214,19 @@ class MultiStepDAG(SerialMixin):
                 f"Node output names must be unique, but found duplicates: {duplicates}."
             )
 
+        canonical_parameters = dict(self._canonical_parameter_items)
         parameter_names = [
             parameter.name for node in self.nodes for parameter in node.inputs
         ]
-        duplicates = sorted(
-            name for name, count in Counter(parameter_names).items() if count > 1
-        )
-        if duplicates:
-            raise IncompatibilityError(
-                f"Parameter names must be unique across nodes, but found "
-                f"duplicates: {duplicates}."
-            )
 
+        # Keep each node's local layout validation intact. Across nodes, only the
+        # validated canonical definition contributes one global comp-rep dimension.
+        for node in self.nodes:
+            self._node_own_comp_rep_columns(node)
         comp_rep_columns = [
             column
-            for node in self.nodes
-            for column in self._node_own_comp_rep_columns(node)
+            for parameter in canonical_parameters.values()
+            for column in parameter.comp_rep_columns
         ]
 
         auxiliary_columns: dict[str, str] = {}
@@ -225,9 +288,7 @@ class MultiStepDAG(SerialMixin):
 
         from ..layout import _ConfigurationSpace
 
-        _ConfigurationSpace.from_parameters(
-            [parameter for node in self.nodes for parameter in node.inputs]
-        )
+        _ConfigurationSpace.from_parameters(tuple(canonical_parameters.values()))
 
     @objective.validator
     def _validate_objective(self, _attribute, value):  # noqa: DOC101, DOC103
@@ -356,14 +417,37 @@ class MultiStepDAG(SerialMixin):
         """Lookup from node name to node object."""
         return {node.name: node for node in self.nodes}
 
+    @cached_property
+    def _canonical_parameter_items(self) -> tuple[tuple[str, Parameter], ...]:
+        """Store first definitions in order after validating repeated names.
+
+        Repeated names share a dimension only when both definitions and their
+        computational representations are exactly equivalent.
+        """
+        parameters: dict[str, Parameter] = {}
+        owners: dict[str, str] = {}
+        for node in self.nodes:
+            for parameter in node.inputs:
+                owner = owners.get(parameter.name)
+                if owner is None:
+                    parameters[parameter.name] = parameter
+                    owners[parameter.name] = node.name
+                    continue
+                if not _parameters_are_equivalent(
+                    parameters[parameter.name], parameter
+                ):
+                    raise IncompatibilityError(
+                        f"Parameter '{parameter.name}' has incompatible definitions "
+                        f"in nodes '{owner}' and '{node.name}'; repeated names can "
+                        "share a DAG-wide dimension only when their definitions and "
+                        "computational representations are exactly equivalent."
+                    )
+        return tuple(parameters.items())
+
     @property
     def parameter_by_name(self) -> dict[str, Parameter]:
-        """Lookup from parameter name to parameter object."""
-        return {
-            parameter.name: parameter
-            for node in self.nodes
-            for parameter in node.inputs
-        }
+        """Lookup from parameter name to its first validated definition."""
+        return dict(self._canonical_parameter_items)
 
     @cached_property
     def _parent_map(self) -> dict[str, tuple[str, ...]]:

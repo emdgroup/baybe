@@ -14,6 +14,7 @@ from botorch.acquisition import AcquisitionFunction as BoAcquisitionFunction
 from botorch.acquisition.monte_carlo import MCAcquisitionObjective
 from botorch.acquisition.objective import PosteriorTransform
 from botorch.models.model import Model
+from botorch.sampling.base import MCSampler
 from botorch.utils.multi_objective.box_decompositions.box_decomposition import (
     BoxDecomposition,
 )
@@ -81,6 +82,8 @@ class BotorchAcquisitionArgs:
     objective: MCAcquisitionObjective | None = _OPT_FIELD
     partitioning: BoxDecomposition | None = _OPT_FIELD
     posterior_transform: PosteriorTransform | None = _OPT_FIELD
+    sampler: MCSampler | None = _OPT_FIELD
+    """The optional sampler passed to BoTorch acquisition functions."""
     prune_baseline: bool | None = _OPT_FIELD
     ref_point: Tensor | None = _OPT_FIELD
     X_baseline: Tensor | None = _OPT_FIELD
@@ -108,6 +111,8 @@ class BotorchAcquisitionFunctionBuilder:
     objective: Objective = field()
     measurements: pd.DataFrame = field()
     pending_experiments: pd.DataFrame | None = field(default=None)
+    sampler: MCSampler | None = field(default=None)
+    """Optional Monte Carlo sampler for acquisitions that accept one."""
 
     # Context shared across building methods
     _args: BotorchAcquisitionArgs = field(init=False)
@@ -115,7 +120,12 @@ class BotorchAcquisitionFunctionBuilder:
     _signature: MappingProxyType = field(init=False)
 
     def __attrs_post_init__(self) -> None:
-        """Initialize the building process."""
+        """Initialize the building process.
+
+        Raises:
+            IncompatibilityError: If a supplied sampler is unsupported by the
+                selected BoTorch acquisition function.
+        """
         # Retrieve botorch acquisition function class and match attributes
         self._botorch_acqf_cls = _get_botorch_acqf_class(type(self.acqf))
         self._signature = signature(self._botorch_acqf_cls).parameters
@@ -126,6 +136,13 @@ class BotorchAcquisitionFunctionBuilder:
         )
 
         # Pre-populate the acqf arguments with the content of the BayBE acqf
+        if self.sampler is not None:
+            if "sampler" not in self._signature:
+                raise IncompatibilityError(
+                    f"The BoTorch acquisition '{self._botorch_acqf_cls.__name__}' "
+                    "does not accept a sampler."
+                )
+            args["sampler"] = self.sampler
         self._args = BotorchAcquisitionArgs(model=self.surrogate.to_botorch(), **args)
 
     @cached_property

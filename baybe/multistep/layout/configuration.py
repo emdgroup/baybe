@@ -10,11 +10,12 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from math import isfinite
 from numbers import Real
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 import pandas as pd
 from attrs import define, field
+from attrs import fields as attrs_fields
 from attrs.validators import deep_iterable, instance_of
 from typing_extensions import override
 
@@ -26,7 +27,11 @@ from baybe.acquisition.acqfs import (
 )
 from baybe.acquisition.base import AcquisitionFunction
 from baybe.acquisition.utils import convert_acqf
-from baybe.exceptions import IncompatibilityError, IncompatibleAcquisitionFunctionError
+from baybe.exceptions import (
+    IncompatibilityError,
+    IncompatibleAcquisitionFunctionError,
+    UnidentifiedSubclassError,
+)
 from baybe.parameters.base import DiscreteParameter, Parameter
 from baybe.parameters.categorical import CategoricalParameter, TaskParameter
 from baybe.parameters.enum import CategoricalEncoding
@@ -42,10 +47,12 @@ if TYPE_CHECKING:
     from botorch.acquisition.acquisition import (
         AcquisitionFunction as BoAcquisitionFunction,
     )
+    from botorch.models.model import Model
     from torch import Tensor
 
     from baybe.multistep.dag import MultiStepDAG
     from baybe.multistep.model import MultiStepModel
+    from baybe.objectives.base import Objective
     from baybe.parameters.selectors import ParameterSelectorProtocol
 
 
@@ -696,9 +703,34 @@ class _ConfigurationSpace:
                 f"unsupported: {unsupported}."
             )
 
+    def validate_optimization_parameters(self) -> None:
+        """Reject parameter kinds that cannot be optimized as full configurations.
+
+        Discrete parameters are optimized through one integer code per active level,
+        while numerical continuous parameters retain their native bounded coordinate.
+
+        Raises:
+            IncompatibilityError: If a parameter is unsupported by the configuration
+                optimizer.
+        """
+        unsupported = [
+            parameter.name
+            for parameter in self.parameters
+            if isinstance(parameter, TaskParameter)
+            or not isinstance(
+                parameter, (DiscreteParameter, NumericalContinuousParameter)
+            )
+        ]
+        if unsupported:
+            raise IncompatibilityError(
+                "Full-configuration optimization supports discrete parameters and "
+                "numerical continuous parameters; "
+                f"unsupported: {unsupported}."
+            )
+
 
 _ALLOWED_ACQUISITIONS = (BayBEqExpectedImprovement, BayBEqLogExpectedImprovement)
-_LOG_EI_OPTIONS = {
+_LOG_EI_OPTIONS: dict[str, Any] = {
     "fat": True,
     "tau_relu": 1e-6,
     "tau_max": 1e-2,
@@ -753,63 +785,183 @@ def validate_configuration_optimization_api(
     acquisition_function: AcquisitionFunction | str,
     *,
     has_discrete_parameters: bool,
+    batch_size: int = 1,
+    has_multi_output: bool = False,
+    has_feasibility: bool = False,
+    allow_general: bool = True,
 ) -> AcquisitionFunction:
-    """Resolve EI and verify the BoTorch APIs required by the configuration path.
+    """Resolve an acquisition and verify configuration-optimization capabilities.
 
     Args:
-        acquisition_function: BayBE qEI/qLogEI instance or its registered name.
+        acquisition_function: BayBE acquisition instance or its registered name.
         has_discrete_parameters: Whether mixed alternating optimization is required.
+        batch_size: Number of configurations optimized jointly.
+        has_multi_output: Whether the DAG objective returns multiple outputs.
+        has_feasibility: Whether global feasibility weighting is required.
+        allow_general: Whether acquisitions other than qEI/qLogEI may be used.
 
     Returns:
-        The resolved BayBE qEI or qLogEI acquisition.
+        The resolved BayBE acquisition.
 
     Raises:
-        IncompatibleAcquisitionFunctionError: If the acquisition or installed
-            BoTorch API is unsupported.
+        IncompatibleAcquisitionFunctionError: If the acquisition, requested batch,
+            objective, feasibility contract, or installed BoTorch API is unsupported.
+        TypeError: If ``batch_size`` is not an integer.
+        ValueError: If ``batch_size`` is less than one.
     """
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int):
+        raise TypeError("batch_size must be an integer.")
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1.")
+
     try:
         acquisition = convert_acqf(acquisition_function)
     except (TypeError, ValueError, KeyError) as ex:
         raise IncompatibleAcquisitionFunctionError(
             f"Cannot resolve configuration acquisition {acquisition_function!r}."
         ) from ex
-    if type(acquisition) not in _ALLOWED_ACQUISITIONS:
+    if not allow_general and type(acquisition) not in _ALLOWED_ACQUISITIONS:
         raise IncompatibleAcquisitionFunctionError(
             "Complete-configuration recommendations support only BayBE qEI and "
             "qLogEI acquisitions."
         )
-
-    try:
-        from botorch.acquisition.logei import qLogExpectedImprovement
-        from botorch.acquisition.monte_carlo import qExpectedImprovement
-        from botorch.sampling.get_sampler import get_sampler
-    except ImportError as ex:
+    if batch_size > 1 and not acquisition.supports_batching:
         raise IncompatibleAcquisitionFunctionError(
-            "The installed BoTorch version lacks an API required for complete-"
-            "configuration optimization."
-        ) from ex
+            f"Acquisition '{type(acquisition).__name__}' does not support the "
+            f"requested batch_size={batch_size}."
+        )
+    if (
+        has_discrete_parameters
+        and batch_size > 1
+        and not (acquisition.supports_pending_experiments)
+    ):
+        raise IncompatibleAcquisitionFunctionError(
+            f"Acquisition '{type(acquisition).__name__}' does not support pending "
+            "experiments required for mixed-space batch optimization."
+        )
+    if has_multi_output and not acquisition.supports_multi_output:
+        raise IncompatibleAcquisitionFunctionError(
+            f"Acquisition '{type(acquisition).__name__}' does not support the DAG's "
+            "multi-output objective."
+        )
+    if has_feasibility:
+        from ..acquisition.base import _resolve_score_scale
 
-    _require_parameters(
-        get_sampler, {"posterior", "sample_shape", "seed"}, label="get_sampler"
+        try:
+            _resolve_score_scale(acquisition)
+        except IncompatibilityError as ex:
+            raise IncompatibleAcquisitionFunctionError(
+                f"Acquisition '{type(acquisition).__name__}' does not declare a "
+                "supported nonnegative gain scale for global feasibility weighting."
+            ) from ex
+
+    if isinstance(acquisition, _ALLOWED_ACQUISITIONS):
+        try:
+            from botorch.acquisition.logei import qLogExpectedImprovement
+            from botorch.acquisition.monte_carlo import qExpectedImprovement
+            from botorch.sampling.get_sampler import get_sampler
+        except ImportError as ex:
+            raise IncompatibleAcquisitionFunctionError(
+                "The installed BoTorch version lacks an API required for complete-"
+                "configuration optimization."
+            ) from ex
+
+        _require_parameters(
+            get_sampler, {"posterior", "sample_shape", "seed"}, label="get_sampler"
+        )
+        acquisition_class = (
+            qExpectedImprovement
+            if isinstance(acquisition, BayBEqExpectedImprovement)
+            else qLogExpectedImprovement
+        )
+        required_acquisition_args = {"model", "best_f", "sampler", "objective"}
+        if isinstance(acquisition, BayBEqLogExpectedImprovement):
+            required_acquisition_args.update(_LOG_EI_OPTIONS)
+        _require_parameters(
+            acquisition_class,
+            required_acquisition_args,
+            label=acquisition_class.__name__,
+        )
+    else:
+        _validate_general_acquisition_api(acquisition)
+
+    _validate_optimizer_api(
+        has_discrete_parameters=has_discrete_parameters, batch_size=batch_size
     )
-    acquisition_class = (
-        qExpectedImprovement
-        if isinstance(acquisition, BayBEqExpectedImprovement)
-        else qLogExpectedImprovement
-    )
-    required_acquisition_args = {"model", "best_f", "sampler", "objective"}
-    if isinstance(acquisition, BayBEqLogExpectedImprovement):
-        required_acquisition_args.update(_LOG_EI_OPTIONS)
-    _require_parameters(
-        acquisition_class,
-        required_acquisition_args,
-        label=acquisition_class.__name__,
-    )
-    _validate_optimizer_api(has_discrete_parameters=has_discrete_parameters)
     return acquisition
 
 
-def _validate_optimizer_api(*, has_discrete_parameters: bool) -> None:
+def _validate_general_acquisition_api(acquisition: AcquisitionFunction) -> None:
+    """Verify that the registered BoTorch acquisition can be built from DAG data.
+
+    Args:
+        acquisition: The resolved BayBE acquisition to validate.
+
+    Raises:
+        IncompatibleAcquisitionFunctionError: If BoTorch cannot provide the
+            acquisition or the standard builder cannot supply its required arguments.
+    """
+    from baybe.acquisition.base import _get_botorch_acqf_class
+
+    try:
+        botorch_acquisition = _get_botorch_acqf_class(type(acquisition))
+    except (ImportError, UnidentifiedSubclassError) as ex:
+        raise IncompatibleAcquisitionFunctionError(
+            f"No installed BoTorch acquisition supports BayBE "
+            f"'{type(acquisition).__name__}'."
+        ) from ex
+
+    parameters = inspect.signature(botorch_acquisition).parameters
+    if "model" not in parameters:
+        raise IncompatibleAcquisitionFunctionError(
+            f"BoTorch acquisition '{botorch_acquisition.__name__}' has no model "
+            "argument."
+        )
+
+    generated_arguments = {
+        "model",
+        "best_f",
+        "objective",
+        "partitioning",
+        "posterior_transform",
+        "ref_point",
+        "X_baseline",
+        "X_pending",
+        "mc_points",
+    }
+    matched_attributes = {
+        attribute.name
+        for attribute in attrs_fields(type(acquisition))
+        if attribute.init and attribute.name not in acquisition._non_botorch_attrs
+    }
+    required = {
+        name
+        for name, parameter in parameters.items()
+        if parameter.default is inspect.Parameter.empty
+    }
+    missing = sorted(required - generated_arguments - matched_attributes)
+    if missing:
+        raise IncompatibleAcquisitionFunctionError(
+            f"The configuration builder cannot provide required BoTorch acquisition "
+            f"arguments {missing} for '{type(acquisition).__name__}'."
+        )
+
+    if "sampler" in parameters:
+        try:
+            from botorch.sampling.get_sampler import get_sampler
+        except ImportError as ex:
+            raise IncompatibleAcquisitionFunctionError(
+                "The installed BoTorch version lacks the sampler API required for "
+                "configuration optimization."
+            ) from ex
+        _require_parameters(
+            get_sampler, {"posterior", "sample_shape", "seed"}, label="get_sampler"
+        )
+
+
+def _validate_optimizer_api(
+    *, has_discrete_parameters: bool, batch_size: int = 1
+) -> None:
     """Verify the installed continuous or mixed optimizer signature."""
     try:
         from botorch.optim import optimize_acqf
@@ -819,6 +971,8 @@ def _validate_optimizer_api(*, has_discrete_parameters: bool) -> None:
             "configuration optimization."
         ) from ex
     required = {"acq_function", "bounds", "q", "num_restarts", "raw_samples", "options"}
+    if batch_size > 1:
+        required.add("sequential")
     if not has_discrete_parameters:
         _require_parameters(optimize_acqf, required, label="optimize_acqf")
         return
@@ -859,23 +1013,27 @@ def make_configuration_acquisition(
     *,
     sampling_seed: int,
     n_mc_samples: int,
+    batch_size: int = 1,
+    allow_general: bool = True,
 ) -> BoAcquisitionFunction:
-    """Construct qEI/qLogEI against successful complete-process model means.
+    """Construct a stock acquisition over complete DAG configurations.
 
-    The reference is ``max objective(model_adapter.posterior(x).mean)`` over real
-    complete successful process references. Objective transformations are applied
-    once to posterior means and once by BoTorch to posterior samples. Parameters
-    use their native units and EI uses the objective's utility units.
+    qEI and qLogEI preserve their configuration-specific posterior-mean reference.
+    Other registered acquisitions use BayBE's standard BoTorch acquisition builder,
+    with the DAG-wide model, objective, and complete successful references.
 
     Args:
         model: The fitted multi-step network model.
         references: Complete successful process measurements in experimental form.
-        acquisition_function: BayBE qEI/qLogEI instance or registered name.
+        acquisition_function: BayBE acquisition instance or registered name.
         sampling_seed: Nonnegative integer seed for the fixed MC sample set.
         n_mc_samples: Positive integer number of acquisition samples.
+        batch_size: Number of configurations optimized together.
+        allow_general: Whether acquisitions other than qEI/qLogEI may be used.
 
     Returns:
-        A standard BoTorch qExpectedImprovement or qLogExpectedImprovement.
+        A BoTorch acquisition over complete configurations, optionally wrapped with
+        global DAG feasibility weighting.
 
     Raises:
         IncompatibilityError: If references or the computed model reference are
@@ -886,11 +1044,12 @@ def make_configuration_acquisition(
         ValueError: If seed or sample count is outside its valid range.
     """
     import torch
-    from botorch.acquisition.logei import qLogExpectedImprovement
-    from botorch.acquisition.monte_carlo import qExpectedImprovement
     from botorch.sampling.get_sampler import get_sampler
 
-    from baybe.multistep.model import _make_acquisition_model_adapter
+    from baybe.multistep.model import (
+        _AcquisitionSurrogateAdapter,
+        _make_acquisition_model_adapter,
+    )
 
     if isinstance(sampling_seed, bool) or not isinstance(sampling_seed, int):
         raise TypeError("sampling_seed must be a non-negative integer.")
@@ -900,9 +1059,14 @@ def make_configuration_acquisition(
         raise TypeError("n_mc_samples must be a positive integer.")
     if n_mc_samples < 1:
         raise ValueError("n_mc_samples must be a positive integer.")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int):
+        raise TypeError("batch_size must be a positive integer.")
+    if batch_size < 1:
+        raise ValueError("batch_size must be a positive integer.")
     if references.empty:
         raise IncompatibilityError(
-            "Configuration EI requires at least one complete successful process "
+            "Configuration acquisition requires at least one complete successful "
+            "process "
             "reference."
         )
 
@@ -918,57 +1082,259 @@ def make_configuration_acquisition(
             f"Complete configuration references are missing columns {missing}."
         )
 
+    has_discrete_parameters = any(
+        isinstance(parameter, DiscreteParameter) and len(parameter.active_values) > 1
+        for parameter in configuration_space.parameters
+    )
     acquisition = validate_configuration_optimization_api(
         acquisition_function,
-        has_discrete_parameters=bool(configuration_space.discrete_dims),
+        has_discrete_parameters=has_discrete_parameters,
+        batch_size=batch_size,
+        has_multi_output=dag.objective.is_multi_output,
+        has_feasibility=any(node.feasibility_conditions for node in dag.nodes),
+        allow_general=allow_general,
     )
-    reference_parameter = next(model.parameters())
     comp_references = configuration_space.transform(
         references.loc[:, list(configuration_space.parameter_names)]
     )
+    reference_parameter = next(model.parameters())
     reference_candidates = torch.as_tensor(
         comp_references.to_numpy(copy=True),
         dtype=reference_parameter.dtype,
         device=reference_parameter.device,
     ).unsqueeze(-2)
     model_adapter = _make_acquisition_model_adapter(model)
-    posterior = model_adapter.posterior(reference_candidates)
-    from botorch.posteriors import TorchPosterior
 
-    if not isinstance(posterior, TorchPosterior):
-        raise IncompatibilityError(
-            "Complete-configuration acquisition requires a Torch posterior."
+    if isinstance(acquisition, BayBEqExpectedImprovement):
+        from botorch.acquisition.monte_carlo import qExpectedImprovement
+
+        botorch_acquisition = _make_configuration_ei(
+            model_adapter,
+            reference_candidates,
+            dag.objective,
+            acquisition,
+            n_mc_samples=n_mc_samples,
+            sampling_seed=sampling_seed,
         )
-    objective = dag.objective.to_botorch()
-    reference_utilities = objective(posterior.mean, reference_candidates)
+        assert isinstance(botorch_acquisition, qExpectedImprovement)
+    elif isinstance(acquisition, BayBEqLogExpectedImprovement):
+        from botorch.acquisition.logei import qLogExpectedImprovement
+
+        botorch_acquisition = _make_configuration_ei(
+            model_adapter,
+            reference_candidates,
+            dag.objective,
+            acquisition,
+            n_mc_samples=n_mc_samples,
+            sampling_seed=sampling_seed,
+        )
+        assert isinstance(botorch_acquisition, qLogExpectedImprovement)
+    else:
+        from baybe.acquisition._builder import BotorchAcquisitionFunctionBuilder
+        from baybe.acquisition.base import _get_botorch_acqf_class
+        from baybe.searchspace.core import SearchSpace
+
+        surrogate_adapter = _AcquisitionSurrogateAdapter(model)
+        builder_searchspace = SearchSpace.from_dataframe(
+            references.loc[:, list(configuration_space.parameter_names)],
+            configuration_space.parameters,
+        )
+        botorch_acquisition_class = _get_botorch_acqf_class(type(acquisition))
+        sampler = None
+        if "sampler" in inspect.signature(botorch_acquisition_class).parameters:
+            posterior = model_adapter.posterior(reference_candidates)
+            sampler = get_sampler(
+                cast(Any, posterior),
+                sample_shape=torch.Size(
+                    [getattr(acquisition, "n_mc_samples", n_mc_samples)]
+                ),
+                seed=sampling_seed,
+            )
+        devices = (
+            [
+                reference_parameter.device.index
+                if reference_parameter.device.index is not None
+                else torch.cuda.current_device()
+            ]
+            if reference_parameter.device.type == "cuda"
+            else []
+        )
+        with torch.random.fork_rng(devices=devices):
+            torch.random.default_generator.manual_seed(sampling_seed)
+            if reference_parameter.device.type == "cuda":
+                with torch.cuda.device(reference_parameter.device):
+                    torch.cuda.manual_seed(sampling_seed)
+            botorch_acquisition = BotorchAcquisitionFunctionBuilder(
+                acqf=acquisition,
+                surrogate=surrogate_adapter,
+                searchspace=builder_searchspace,
+                objective=dag.objective,
+                measurements=references,
+                sampler=sampler,
+            ).build()
+
+    if any(node.feasibility_conditions for node in dag.nodes):
+        from ..acquisition.base import _resolve_score_scale
+
+        botorch_acquisition = _make_feasibility_weighted_configuration_acquisition(
+            model,
+            botorch_acquisition,
+            _resolve_score_scale(acquisition),
+            n_mc_samples=n_mc_samples,
+            sampling_seed=_derive_seed(sampling_seed, "global-feasibility"),
+        )
+    return botorch_acquisition
+
+
+def _make_configuration_ei(
+    model_adapter: Model,
+    reference_candidates: Tensor,
+    objective: Objective,
+    acquisition: AcquisitionFunction,
+    *,
+    sampling_seed: int,
+    n_mc_samples: int,
+) -> BoAcquisitionFunction:
+    """Build BayBE's legacy qEI/qLogEI reference from network posterior means.
+
+    Args:
+        model_adapter: The objective-ordered BoTorch view of the DAG model.
+        reference_candidates: Complete successful configurations in comp-rep form.
+        objective: The objective evaluated over terminal network outputs.
+        acquisition: The resolved qEI or qLogEI acquisition.
+        sampling_seed: The seed for posterior Monte Carlo samples.
+        n_mc_samples: Number of Monte Carlo posterior samples.
+
+    Returns:
+        The corresponding standard BoTorch qEI or qLogEI acquisition.
+
+    Raises:
+        IncompatibilityError: If the posterior or model-mean reference is invalid.
+    """
+    import torch
+    from botorch.acquisition.logei import qLogExpectedImprovement
+    from botorch.sampling.get_sampler import get_sampler
+
+    posterior = model_adapter.posterior(reference_candidates)
+    if not hasattr(posterior, "mean"):
+        raise IncompatibilityError(
+            "Complete-configuration EI requires a posterior with a mean."
+        )
+    objective_function = objective.to_botorch()
+    reference_utilities = objective_function(posterior.mean, reference_candidates)
     if (
-        reference_utilities.numel() != len(references)
+        reference_utilities.numel() != len(reference_candidates)
         or not torch.isfinite(reference_utilities).all()
     ):
         raise IncompatibilityError(
             "Complete-process model references must yield one finite scalar utility "
             "per real measurement."
         )
-    best_f = reference_utilities.max()
     sampler = get_sampler(
-        posterior,
+        cast(Any, posterior),
         sample_shape=torch.Size([n_mc_samples]),
         seed=sampling_seed,
     )
     if isinstance(acquisition, BayBEqExpectedImprovement):
+        from botorch.acquisition.monte_carlo import qExpectedImprovement
+
         return qExpectedImprovement(
             model=model_adapter,
-            best_f=best_f,
+            best_f=reference_utilities.max(),
             sampler=sampler,
-            objective=objective,
+            objective=objective_function,
         )
+    assert isinstance(acquisition, BayBEqLogExpectedImprovement)
     return qLogExpectedImprovement(
         model=model_adapter,
-        best_f=best_f,
+        best_f=reference_utilities.max(),
         sampler=sampler,
-        objective=objective,
+        objective=objective_function,
         **_LOG_EI_OPTIONS,
     )
+
+
+def _make_feasibility_weighted_configuration_acquisition(
+    model: MultiStepModel,
+    acquisition: BoAcquisitionFunction,
+    score_scale: Literal["linear", "log"],
+    *,
+    n_mc_samples: int,
+    sampling_seed: int,
+) -> BoAcquisitionFunction:
+    """Weight one full-DAG acquisition by joint candidate-batch success.
+
+    Args:
+        model: The fitted multi-step network model.
+        acquisition: The unweighted BoTorch acquisition over full configurations.
+        score_scale: The representation of the acquisition's nonnegative gain.
+        n_mc_samples: Number of network paths used to estimate success probability.
+        sampling_seed: Seed for reproducible network paths.
+
+    Returns:
+        A BoTorch acquisition that applies one joint success weight to each q-batch.
+
+    Raises:
+        IncompatibilityError: If the wrapped acquisition and the joint success
+            probabilities return incompatible shapes or invalid scores.
+    """
+    from botorch.acquisition.acquisition import (
+        AcquisitionFunction as BoAcquisitionFunction,
+    )
+    from botorch.utils.transforms import t_batch_mode_transform
+
+    class _FeasibilityWeightedConfigurationAcquisition(BoAcquisitionFunction):
+        """Apply the DAG's path-level success probability to an acquisition gain."""
+
+        def __init__(self, model: Model) -> None:
+            super().__init__(model=model)
+            # BoTorch reads this before its first set_X_pending call in mixed batches.
+            self.X_pending = cast(Any, None)
+
+        @override
+        @cast(
+            "Callable[[Callable[..., Tensor]], Callable[..., Tensor]]",
+            t_batch_mode_transform(expected_q=None),
+        )
+        def forward(self, X: Tensor) -> Tensor:
+            import torch
+
+            candidates = X
+            pending_points = getattr(self, "X_pending", None)
+            if pending_points is not None:
+                pending = pending_points.to(X)
+                while pending.ndim < X.ndim:
+                    pending = pending.unsqueeze(0)
+                pending = pending.expand(*X.shape[:-2], *pending.shape[-2:])
+                candidates = torch.cat((pending, X), dim=-2)
+
+            _, path_success = model.draw_network_outcomes(
+                candidates,
+                n_mc_samples,
+                sampling_seed=sampling_seed,
+            )
+            joint_success_probability = path_success.prod(dim=-1).mean(dim=0)
+            raw_score = acquisition(X)
+            if raw_score.shape != joint_success_probability.shape:
+                raise IncompatibilityError(
+                    "Global acquisition scores and DAG success probabilities must "
+                    "have identical batch shapes."
+                )
+            from ..acquisition.base import _score_actions
+
+            return _score_actions(
+                raw_score,
+                joint_success_probability.to(raw_score),
+                1.0,
+                scale=score_scale,
+            )
+
+        @override
+        def set_X_pending(self, X_pending: Tensor | None = None) -> None:
+            acquisition.set_X_pending(X_pending)
+            super().set_X_pending(X_pending)
+
+    return _FeasibilityWeightedConfigurationAcquisition(model=acquisition.model)
 
 
 def make_comp_rep_acquisition(
@@ -1009,11 +1375,12 @@ def make_comp_rep_acquisition(
 
 
 def _validate_optimizer_arguments(
-    *, sampling_seed: int, num_restarts: int, raw_samples: int
+    *, sampling_seed: int, num_restarts: int, raw_samples: int, batch_size: int = 1
 ) -> None:
     """Validate the shared seed and optimization budget arguments."""
     for name, value, minimum in (
         ("sampling_seed", sampling_seed, 0),
+        ("batch_size", batch_size, 1),
         ("num_restarts", num_restarts, 1),
         ("raw_samples", raw_samples, 1),
     ):
@@ -1274,25 +1641,28 @@ class _ConfigurationCodeSpace:
                 )
 
 
-def _validated_candidate(candidate: Tensor, dimension: int) -> Tensor:
-    """Return one finite candidate row of the expected dimension.
+def _validated_candidate(
+    candidate: Tensor, dimension: int, *, batch_size: int = 1
+) -> Tensor:
+    """Return finite candidate rows of the expected dimension.
 
     Args:
-        candidate: Optimizer output with one candidate of ``dimension`` values.
+        candidate: Optimizer output containing ``batch_size`` candidates.
         dimension: The expected number of coordinates.
+        batch_size: The expected number of candidates.
 
     Returns:
-        The candidate as a ``(1, dimension)`` tensor.
+        The candidates as a ``(batch_size, dimension)`` tensor.
 
     Raises:
         IncompatibilityError: If the candidate is nonfinite or has another size.
     """
-    if candidate.numel() != dimension or not candidate.isfinite().all():
+    if candidate.numel() != batch_size * dimension or not candidate.isfinite().all():
         raise IncompatibilityError(
             "Configuration optimization returned an invalid candidate shape or "
             "nonfinite values."
         )
-    return candidate.reshape(1, -1)
+    return candidate.reshape(batch_size, dimension)
 
 
 def _make_code_space_acquisition(
@@ -1317,13 +1687,24 @@ def _make_code_space_acquisition(
     class _CodeSpaceAcquisition(BoAcquisitionFunction):
         """Decode code-space candidates before evaluating the acquisition."""
 
+        def __init__(self, model: Model) -> None:
+            super().__init__(model=model)
+            # BoTorch reads this before its first set_X_pending call in mixed batches.
+            self.X_pending = cast(Any, None)
+
         @override
         @cast(
             "Callable[[Callable[..., Tensor]], Callable[..., Tensor]]",
-            t_batch_mode_transform(expected_q=1),
+            t_batch_mode_transform(expected_q=None),
         )
         def forward(self, X: Tensor) -> Tensor:
-            return acquisition(code_space.decode(X[..., 0, :]).unsqueeze(-2))
+            return acquisition(code_space.decode(X))
+
+        @override
+        def set_X_pending(self, X_pending: Tensor | None = None) -> None:
+            pending = None if X_pending is None else code_space.decode(X_pending)
+            acquisition.set_X_pending(pending)
+            super().set_X_pending(X_pending)
 
     return _CodeSpaceAcquisition(model=acquisition.model)
 
@@ -1335,9 +1716,10 @@ def optimize_configuration_comp_rep(
     sampling_seed: int,
     num_restarts: int,
     raw_samples: int,
+    batch_size: int = 1,
     fixed: Mapping[str, Any] | None = None,
 ) -> tuple[Tensor, Tensor]:
-    """Optimize one candidate over a factorized numeric DAG parameter space.
+    """Optimize a batch over a factorized DAG parameter space.
 
     Discrete parameters are optimized in a code space with one integer
     coordinate per parameter. Every coordinate is decoded into the exact
@@ -1351,12 +1733,13 @@ def optimize_configuration_comp_rep(
         sampling_seed: The optimizer seed, independent from the MC sample seed.
         num_restarts: Positive number of continuous optimizer restarts.
         raw_samples: Number of raw initial candidates, at least ``num_restarts``.
+        batch_size: Number of configurations to optimize.
         fixed: Experimental parameter values to hold fixed. Continuous values
             must be finite and may lie outside the declared bounds; discrete
             values must be active levels.
 
     Returns:
-        One comp-rep row with shape ``(1, d)`` and its acquisition value.
+        Comp-rep rows with shape ``(batch_size, d)`` and an acquisition value.
         Validation and optimizer errors propagate unchanged.
 
     Raises:
@@ -1368,19 +1751,27 @@ def optimize_configuration_comp_rep(
         sampling_seed=sampling_seed,
         num_restarts=num_restarts,
         raw_samples=raw_samples,
+        batch_size=batch_size,
     )
 
     configuration_space = model.dag._configuration_space
     reference = next(model.parameters())
     code_space = _ConfigurationCodeSpace.from_layout(configuration_space, fixed=fixed)
     if code_space.dimension == 0:
-        codes = torch.empty((1, 0), dtype=reference.dtype, device=reference.device)
-        point = _validate_comp_rep_candidate(
-            code_space.decode(codes), configuration_space, fixed=code_space.pinned
+        codes = torch.empty(
+            (batch_size, 0), dtype=reference.dtype, device=reference.device
         )
-        value = acquisition(point.unsqueeze(-2))
+        point = _validate_comp_rep_candidate(
+            code_space.decode(codes),
+            configuration_space,
+            fixed=code_space.pinned,
+            batch_size=batch_size,
+        )
+        value = acquisition(point.unsqueeze(0))
         return point, value.reshape(-1)[0].detach()
-    _validate_optimizer_api(has_discrete_parameters=code_space.has_choices)
+    _validate_optimizer_api(
+        has_discrete_parameters=code_space.has_choices, batch_size=batch_size
+    )
 
     devices = (
         [
@@ -1406,59 +1797,76 @@ def optimize_configuration_comp_rep(
                 ),
                 discrete_dims=dict(code_space.discrete_dims) or None,
                 cat_dims=dict(code_space.cat_dims) or None,
-                q=1,
+                q=batch_size,
                 sequential=True,
                 num_restarts=num_restarts,
                 raw_samples=raw_samples,
                 options=dict(_MIXED_OPTIMIZER_SETTINGS),
                 fixed_features=None,
             )
-            if candidate is None or value is None:
+            if candidate is None:
                 raise IncompatibilityError(
                     "Configuration optimization did not return a candidate."
                 )
-            candidate = _validated_candidate(candidate, code_space.dimension)
+            candidate = _validated_candidate(
+                candidate, code_space.dimension, batch_size=batch_size
+            )
             code_space.validate_codes(candidate)
             point = code_space.decode(candidate)
         else:
             from botorch.optim import optimize_acqf
 
-            candidate, value = optimize_acqf(
-                acq_function=_make_code_space_acquisition(acquisition, code_space),
-                bounds=code_space.bounds_as_tensor(
+            optimizer_arguments = {
+                "acq_function": _make_code_space_acquisition(acquisition, code_space),
+                "bounds": code_space.bounds_as_tensor(
                     dtype=reference.dtype, device=reference.device
                 ),
-                q=1,
-                num_restarts=num_restarts,
-                raw_samples=raw_samples,
-                options={"maxiter": 200, "batch_limit": 1},
-            )
-            if candidate is None or value is None:
+                "q": batch_size,
+                "num_restarts": num_restarts,
+                "raw_samples": raw_samples,
+                "options": {"maxiter": 200, "batch_limit": 1},
+            }
+            if batch_size > 1:
+                optimizer_arguments["sequential"] = False
+            candidate, value = optimize_acqf(**cast(Any, optimizer_arguments))
+            if candidate is None:
                 raise IncompatibilityError(
                     "Configuration optimization did not return a candidate."
                 )
             point = code_space.decode(
-                _validated_candidate(candidate, code_space.dimension)
+                _validated_candidate(
+                    candidate, code_space.dimension, batch_size=batch_size
+                )
             )
 
     point = _validate_comp_rep_candidate(
-        point, configuration_space, fixed=code_space.pinned
+        point,
+        configuration_space,
+        fixed=code_space.pinned,
+        batch_size=batch_size,
     )
+    if value is None:
+        value = acquisition(point.unsqueeze(0))
     return point, value.reshape(-1)[0].detach()
 
 
 def _validate_comp_rep_candidate(
-    point: Tensor, space: _ConfigurationSpace, *, fixed: Collection[str] = ()
+    point: Tensor,
+    space: _ConfigurationSpace,
+    *,
+    fixed: Collection[str] = (),
+    batch_size: int = 1,
 ) -> Tensor:
-    """Validate a comp-rep candidate against the free-parameter layout bounds.
+    """Validate comp-rep candidates against the free-parameter layout bounds.
 
     Args:
-        point: The candidate to validate.
+        point: The candidate rows to validate.
         space: The complete computational layout.
         fixed: Parameter names pinned to known historical values.
+        batch_size: Number of candidate rows.
 
     Returns:
-        One detached valid candidate row.
+        Detached valid candidate rows.
 
     Raises:
         IncompatibilityError: If the candidate is invalid or free columns lie
@@ -1466,7 +1874,9 @@ def _validate_comp_rep_candidate(
     """
     import torch
 
-    point = _validated_candidate(point, len(space.comp_rep_columns)).detach()
+    point = _validated_candidate(
+        point, len(space.comp_rep_columns), batch_size=batch_size
+    ).detach()
 
     bounds = torch.as_tensor(
         space.bounds.to_numpy(copy=True), dtype=point.dtype, device=point.device
@@ -1595,6 +2005,18 @@ def configuration_from_comp_rep(
                     key=lambda candidate: abs(candidate - requested),
                 )
             row[parameter.name] = levels[index]
+        elif isinstance(parameter, DiscreteParameter):
+            levels = tuple(parameter.active_values)
+            representations = parameter.comp_df.loc[
+                list(levels), list(parameter.comp_rep_columns)
+            ].to_numpy(dtype=float, copy=True)
+            requested_representation = np.asarray(
+                [mapping[column] for column in parameter.comp_rep_columns], dtype=float
+            )
+            distances = np.linalg.norm(
+                representations - requested_representation, axis=-1
+            )
+            row[parameter.name] = levels[int(np.argmin(distances))]
         else:
             raise IncompatibilityError(
                 f"Cannot decode parameter '{parameter.name}' of type "
@@ -1610,43 +2032,51 @@ def optimize_configuration(
     sampling_seed: int,
     num_restarts: int,
     raw_samples: int,
+    batch_size: int = 1,
 ) -> pd.DataFrame:
-    """Optimize one EI candidate over a factorized numeric DAG parameter space.
+    """Optimize complete configurations over a factorized DAG parameter space.
 
     Args:
         model: The fitted multi-step network model.
-        acquisition: The standard BoTorch qEI/qLogEI object.
+        acquisition: The BoTorch acquisition defined over the complete DAG posterior.
         sampling_seed: The optimizer seed, independent from the MC sample seed.
         num_restarts: Positive number of continuous optimizer restarts.
         raw_samples: Number of raw initial candidates, at least ``num_restarts``.
+        batch_size: Number of configurations to optimize together.
 
     Returns:
-        One experimental-representation row in DAG parameter declaration order.
+        One row per configuration in DAG parameter declaration order.
         Validation and optimizer errors propagate unchanged.
     """
     _validate_optimizer_arguments(
         sampling_seed=sampling_seed,
         num_restarts=num_restarts,
         raw_samples=raw_samples,
+        batch_size=batch_size,
     )
 
     configuration_space = model.dag._configuration_space
     if not configuration_space.parameter_names:
-        return pd.DataFrame([{}], columns=configuration_space.parameter_names)
+        return pd.DataFrame(
+            [{} for _ in range(batch_size)], columns=configuration_space.parameter_names
+        )
     point, _ = optimize_configuration_comp_rep(
         model,
         acquisition,
         sampling_seed=sampling_seed,
         num_restarts=num_restarts,
         raw_samples=raw_samples,
+        batch_size=batch_size,
     )
-    values = point.reshape(-1).cpu().tolist()
-    configuration = dict(zip(configuration_space.comp_rep_columns, values, strict=True))
-    configuration = {
-        name: configuration[name] for name in configuration_space.parameter_names
-    }
-    configuration_space.validate(configuration)
-    return pd.DataFrame([configuration], columns=configuration_space.parameter_names)
+    configurations = pd.concat(
+        [configuration_from_comp_rep(configuration_space, row) for row in point],
+        ignore_index=True,
+    )
+    for configuration in cast(
+        list[dict[str, Any]], configurations.to_dict(orient="records")
+    ):
+        configuration_space.validate(configuration)
+    return configurations
 
 
 __all__ = [

@@ -178,14 +178,17 @@ def test_duplicate_outputs_are_rejected() -> None:
         MultiStepDAG(nodes=(root, leaf), objective=NumericalTarget("y").to_objective())
 
 
-def test_duplicate_parameter_names_are_rejected() -> None:
-    """An experimental column must identify exactly one tunable parameter."""
+def test_incompatible_duplicate_parameter_names_are_rejected() -> None:
+    """Repeated names cannot identify different experimental dimensions."""
     root = MultiStepNode(name="root", output="root_out", inputs=(_parameter("x"),))
     leaf = MultiStepNode(
-        name="leaf", output="leaf_out", inputs=(_parameter("x"),), parents=(root,)
+        name="leaf",
+        output="leaf_out",
+        inputs=(NumericalContinuousParameter("x", (0.0, 2.0)),),
+        parents=(root,),
     )
 
-    with pytest.raises(IncompatibilityError, match="Parameter names must be unique"):
+    with pytest.raises(IncompatibilityError, match="Parameter 'x'.*root.*leaf"):
         MultiStepDAG(
             nodes=(root, leaf),
             objective=NumericalTarget("leaf_out").to_objective(),

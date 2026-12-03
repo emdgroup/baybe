@@ -11,6 +11,7 @@ from pandas.testing import assert_frame_equal
 from baybe.exceptions import IncompatibilityError
 from baybe.multistep import MultiStepDAG, MultiStepModel, MultiStepNode
 from baybe.multistep.layout import _ConfigurationSpace
+from baybe.objectives.pareto import ParetoObjective
 from baybe.parameters.categorical import CategoricalParameter, TaskParameter
 from baybe.parameters.enum import CategoricalEncoding
 from baybe.parameters.numerical import (
@@ -115,6 +116,131 @@ def test_configuration_space_matches_small_product(mixed_dag):
     assert_frame_equal(layout.transform(frame), product.transform(frame))
     assert_frame_equal(layout.bounds, product.comp_rep_bounds)
     layout.validate(frame.iloc[0].to_dict())
+
+
+def test_identical_parameter_names_share_one_dag_dimension() -> None:
+    """Equivalent root inputs share a global dimension but remain node-local."""
+    first_parameter = CategoricalParameter("shared", ("a", "b"))
+    second_parameter = CategoricalParameter("shared", ("a", "b"))
+    first = MultiStepNode(name="first", output="first_out", inputs=(first_parameter,))
+    second = MultiStepNode(
+        name="second", output="second_out", inputs=(second_parameter,)
+    )
+    dag = MultiStepDAG(
+        nodes=(second, first),
+        objective=ParetoObjective(
+            targets=(NumericalTarget("second_out"), NumericalTarget("first_out"))
+        ),
+    )
+
+    layout = _ConfigurationSpace.from_dag(dag)
+    assert tuple(dag.parameter_by_name) == ("shared",)
+    assert dag.parameter_by_name["shared"] is second_parameter
+    assert layout.parameters == (second_parameter,)
+    assert layout.parameter_names == ("shared",)
+    assert layout.comp_rep_columns == ("shared_a", "shared_b")
+    assert second.inputs == (second_parameter,)
+    assert first.inputs == (first_parameter,)
+    assert second._own_parameter_layout.parameters == (second_parameter,)
+    assert first._own_parameter_layout.parameters == (first_parameter,)
+
+    transformed = layout.transform(pd.DataFrame({"shared": ["a", "b"]}))
+    assert transformed.columns.tolist() == ["shared_a", "shared_b"]
+    assert transformed.to_numpy().tolist() == [[1.0, 0.0], [0.0, 1.0]]
+
+    restored = MultiStepDAG.from_json(dag.to_json())
+    assert tuple(restored.parameter_by_name) == ("shared",)
+    assert restored._configuration_space.comp_rep_columns == (
+        "shared_a",
+        "shared_b",
+    )
+
+
+@pytest.mark.parametrize(
+    "second_parameter",
+    [
+        pytest.param(CategoricalParameter("shared", ("a", "c")), id="different-values"),
+        pytest.param(
+            CategoricalParameter(
+                "shared", ("a", "b"), encoding=CategoricalEncoding.INT
+            ),
+            id="different-encoding",
+        ),
+        pytest.param(
+            NumericalContinuousParameter("shared", (0.0, 1.0)),
+            id="different-type",
+        ),
+    ],
+)
+def test_incompatible_repeated_parameters_report_name_and_nodes(
+    second_parameter: CategoricalParameter | NumericalContinuousParameter,
+) -> None:
+    """Do not merge same-name definitions that differ in values or semantics."""
+    first = MultiStepNode(
+        name="first",
+        output="first_out",
+        inputs=(CategoricalParameter("shared", ("a", "b")),),
+    )
+    second = MultiStepNode(
+        name="second", output="second_out", inputs=(second_parameter,)
+    )
+
+    with pytest.raises(IncompatibilityError, match="Parameter 'shared'.*first.*second"):
+        MultiStepDAG(
+            nodes=(first, second),
+            objective=ParetoObjective(
+                targets=(NumericalTarget("first_out"), NumericalTarget("second_out"))
+            ),
+        )
+
+
+def test_continuous_parameter_bounds_must_match_exactly() -> None:
+    """Do not use Interval's approximate equality to merge parameter bounds."""
+    first = MultiStepNode(
+        name="first",
+        output="first_out",
+        inputs=(NumericalContinuousParameter("shared", (0.0, 1.0)),),
+    )
+    second = MultiStepNode(
+        name="second",
+        output="second_out",
+        inputs=(NumericalContinuousParameter("shared", (0.0, 1.0 + 1e-9)),),
+    )
+
+    with pytest.raises(IncompatibilityError, match="Parameter 'shared'.*first.*second"):
+        MultiStepDAG(
+            nodes=(first, second),
+            objective=ParetoObjective(
+                targets=(NumericalTarget("first_out"), NumericalTarget("second_out"))
+            ),
+        )
+
+
+def test_unique_parameter_order_remains_node_and_input_ordered() -> None:
+    """Unique names keep established experimental and computational ordering."""
+    continuous = NumericalContinuousParameter("amount", (0.0, 1.0))
+    categorical = CategoricalParameter("category", ("a", "b"))
+    first = MultiStepNode(name="first", output="first_out", inputs=(continuous,))
+    second = MultiStepNode(name="second", output="second_out", inputs=(categorical,))
+    dag = MultiStepDAG(
+        nodes=(first, second),
+        objective=ParetoObjective(
+            targets=(NumericalTarget("first_out"), NumericalTarget("second_out"))
+        ),
+    )
+
+    assert tuple(dag.parameter_by_name) == ("amount", "category")
+    assert dag._configuration_space.parameter_names == ("amount", "category")
+    assert dag.comp_rep_columns == ("category_a", "category_b", "amount")
+
+
+def test_strict_parameter_layout_still_rejects_duplicate_names() -> None:
+    """Deduplication is confined to the DAG boundary."""
+    first = NumericalContinuousParameter("shared", (0.0, 1.0))
+    second = NumericalContinuousParameter("shared", (0.0, 1.0))
+
+    with pytest.raises(IncompatibilityError, match="unique.*duplicates"):
+        _ConfigurationSpace.from_parameters((first, second))
 
 
 def test_sampling_is_factorized_and_seeded(mixed_dag):
