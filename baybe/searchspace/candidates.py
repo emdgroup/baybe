@@ -174,7 +174,9 @@ class ProductCandidates(CandidatesProtocol):
             raise InfiniteSpaceError(
                 "Cannot generate all candidates from an infinite space."
             )
-        return _make_filtered_cartesian_product(self.parameters, self.filters)
+        return _make_filtered_cartesian_product(
+            self.parameters, self.filters, backend=nw.Implementation.POLARS
+        )
 
 
 @define(frozen=True)

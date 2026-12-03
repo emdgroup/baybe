@@ -196,6 +196,7 @@ def test_product_candidates_generation(filters, expected):
             dict(zip((parameter.name for parameter in parameters), zip(*expected))),
             backend=active_settings.default_dataframe_backend,
         ),
+        check_row_order=False,
         check_dtypes=False,
     )
 
@@ -235,6 +236,7 @@ def _assert_candidate_rows(
     assert_nw_frame_equal(
         candidates._to_lazy().collect(backend=nw.get_native_namespace(expected_df)),
         expected_df,
+        check_row_order=False,
     )
 
 
