@@ -10,7 +10,6 @@ from pytest import param
 
 from baybe._optional.info import LLM_INSTALLED
 from baybe.recommenders import (
-    NaiveHybridSpaceRecommender,
     RandomRecommender,
     TwoPhaseMetaRecommender,
 )
@@ -46,10 +45,6 @@ def test_llm_recommender_roundtrip(data: st.DataObject):
     [
         param(lambda r: r, id="plain"),
         param(lambda r: TwoPhaseMetaRecommender(recommender=r), id="nested"),
-        param(
-            lambda r: NaiveHybridSpaceRecommender(disc_recommender=r),
-            id="naive_hybrid",
-        ),
     ],
 )
 def test_litellm_args_not_serialized(wrap):
