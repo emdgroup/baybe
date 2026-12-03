@@ -159,8 +159,10 @@ class SubspaceDiscrete(SerialMixin):
                 DeprecationWarning,
                 stacklevel=2,
             )
-            candidates = TableCandidates(
-                parameters, normalize_input_dtypes(exp_rep, parameters)
+            candidates = (
+                TableCandidates(parameters, normalize_input_dtypes(exp_rep, parameters))
+                if parameters
+                else EmptyCandidates()
             )
 
         # --- comp_rep ---

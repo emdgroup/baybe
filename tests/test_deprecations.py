@@ -1188,6 +1188,15 @@ def test_deprecated_parameters_exp_rep_conversion():
     assert actual == expected
 
 
+def test_deprecated_parameters_exp_rep_empty_conversion():
+    """Passing empty legacy inputs yields an empty discrete subspace."""
+    with pytest.warns(DeprecationWarning, match="parameters.*exp_rep"):
+        actual = SubspaceDiscrete(parameters=[], exp_rep=pd.DataFrame())
+
+    assert isinstance(actual.candidates, EmptyCandidates)
+    assert actual == SubspaceDiscrete.empty()
+
+
 @pytest.mark.parametrize(
     ("parameters", "exp_rep"),
     [
