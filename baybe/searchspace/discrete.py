@@ -816,7 +816,7 @@ class SubspaceDiscrete(SerialMixin):
 
     def count_candidates(self) -> int:
         """Count the candidates in the subspace."""
-        return self._get_candidates().select(nw.len()).collect().item()
+        return int(self._get_candidates().select(nw.len()).collect().item())
 
     def _get_candidates(self) -> nw.LazyFrame:
         """Return all candidate parameter configurations as a narwhals LazyFrame."""
