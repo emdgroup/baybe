@@ -833,10 +833,7 @@ class SubspaceDiscrete(SerialMixin):
         """Filter the discrete candidate set.
 
         Multiple filters are combined conjunctively (logical AND), mirroring
-        :meth:`narwhals.stable.v2.LazyFrame.filter`. Depending on the filter(s) and
-        the candidate representation involved, the result may be computed
-        symbolically (without materializing the underlying data) or may require
-        materialization.
+        :meth:`narwhals.stable.v2.LazyFrame.filter`.
 
         Args:
             *filters: One or more filter criteria.
