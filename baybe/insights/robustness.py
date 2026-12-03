@@ -454,7 +454,11 @@ class RobustnessInsight:
             self._searchspace.transform(candidates, allow_extra=True)
         )
         bounds = to_tensor(self._searchspace.comp_rep_bounds).to(candidates_comp)
-        outside = (candidates_comp < bounds[0]) | (candidates_comp > bounds[1])
+        outside = (
+            ~torch.isfinite(candidates_comp)
+            | (candidates_comp < bounds[0])
+            | (candidates_comp > bounds[1])
+        )
         if outside.any():
             columns = [
                 c
