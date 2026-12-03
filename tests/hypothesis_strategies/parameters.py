@@ -29,7 +29,10 @@ decorrelations = st.one_of(
 )
 """A strategy that generates decorrelation settings."""
 
-parameter_names = st.text(min_size=1)
+parameter_names = st.text(
+    alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"),
+    min_size=1,
+)
 """A strategy that generates parameter names."""
 
 categories = st.one_of(
