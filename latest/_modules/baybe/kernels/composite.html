@@ -362,6 +362,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1240,15 +1241,16 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">gc</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">reduce</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">operator</span><span class="w"> </span><span class="kn">import</span> <span class="n">add</span><span class="p">,</span> <span class="n">mul</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TYPE_CHECKING</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TYPE_CHECKING</span><span class="p">,</span> <span class="n">Any</span>
 
-<span class="kn">from</span><span class="w"> </span><span class="nn">attrs</span><span class="w"> </span><span class="kn">import</span> <span class="n">define</span><span class="p">,</span> <span class="n">evolve</span><span class="p">,</span> <span class="n">field</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">attrs</span><span class="w"> </span><span class="kn">import</span> <span class="n">Attribute</span><span class="p">,</span> <span class="n">define</span><span class="p">,</span> <span class="n">evolve</span><span class="p">,</span> <span class="n">field</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">attrs.converters</span><span class="w"> </span><span class="kn">import</span> <span class="n">optional</span> <span class="k">as</span> <span class="n">optional_c</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">attrs.validators</span><span class="w"> </span><span class="kn">import</span> <span class="n">deep_iterable</span><span class="p">,</span> <span class="n">gt</span><span class="p">,</span> <span class="n">instance_of</span><span class="p">,</span> <span class="n">min_len</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">attrs.validators</span><span class="w"> </span><span class="kn">import</span> <span class="n">and_</span><span class="p">,</span> <span class="n">deep_iterable</span><span class="p">,</span> <span class="n">gt</span><span class="p">,</span> <span class="n">instance_of</span><span class="p">,</span> <span class="n">min_len</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">attrs.validators</span><span class="w"> </span><span class="kn">import</span> <span class="n">optional</span> <span class="k">as</span> <span class="n">optional_v</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing_extensions</span><span class="w"> </span><span class="kn">import</span> <span class="n">override</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.kernels.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">CompositeKernel</span><span class="p">,</span> <span class="n">Kernel</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">baybe.kernels.basic</span><span class="w"> </span><span class="kn">import</span> <span class="n">_VanishingKernel</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.priors.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">Prior</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.settings</span><span class="w"> </span><span class="kn">import</span> <span class="n">active_settings</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.utils.basic</span><span class="w"> </span><span class="kn">import</span> <span class="n">to_tuple</span>
@@ -1258,10 +1260,27 @@
     <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.searchspace.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">SearchSpace</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_not_all_vanishing</span><span class="p">(</span>  <span class="c1"># noqa: DOC101, DOC103</span>
+    <span class="n">instance</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">attribute</span><span class="p">:</span> <span class="n">Attribute</span><span class="p">,</span> <span class="n">value</span><span class="p">:</span> <span class="n">Any</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Require at least one non-vanishing kernel in a composite.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ValueError: If all kernels vanish under kernel arithmetic.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="k">if</span> <span class="nb">all</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">_VanishingKernel</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">value</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">&quot;&#39;</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">instance</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">&#39; must contain at least one kernel that does &quot;</span>
+            <span class="sa">f</span><span class="s2">&quot;not vanish under kernel arithmetic.&quot;</span>
+        <span class="p">)</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_reduce_base_kernels</span><span class="p">(</span>
     <span class="n">kernel</span><span class="p">:</span> <span class="n">AdditiveKernel</span> <span class="o">|</span> <span class="n">ProductKernel</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">searchspace</span><span class="p">:</span> <span class="n">SearchSpace</span><span class="p">,</span> <span class="o">/</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Kernel</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;Remove a parameter from all base kernels of an additive or product kernel.</span>
+
+<span class="sd">    Vanishing base kernels are dropped along the way.</span>
 
 <span class="sd">    Args:</span>
 <span class="sd">        kernel: The additive or product kernel whose base kernels are to be reduced.</span>
@@ -1276,6 +1295,7 @@
         <span class="n">reduced</span>
         <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">kernel</span><span class="o">.</span><span class="n">base_kernels</span>
         <span class="k">if</span> <span class="p">(</span><span class="n">reduced</span> <span class="o">:=</span> <span class="n">k</span><span class="o">.</span><span class="n">_without_parameter</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">searchspace</span><span class="p">))</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">reduced</span><span class="p">,</span> <span class="n">_VanishingKernel</span><span class="p">)</span>
     <span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">remaining</span><span class="p">:</span>
         <span class="k">return</span> <span class="kc">None</span>
@@ -1310,6 +1330,19 @@
 
 <span class="sd">    If ``False``, the output scale is frozen at its initial value and excluded from</span>
 <span class="sd">    optimization.&quot;&quot;&quot;</span>
+
+    <span class="nd">@base_kernel</span><span class="o">.</span><span class="n">validator</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_validate_base_kernel</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">value</span><span class="p">:</span> <span class="n">Kernel</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>  <span class="c1"># noqa: DOC101, DOC103</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Reject a vanishing base kernel.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            ValueError: If the base kernel is a vanishing kernel.</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">_VanishingKernel</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">&quot;&#39;</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="vm">__class__</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">&#39; cannot wrap a vanishing kernel, hence &quot;</span>
+                <span class="sa">f</span><span class="s2">&quot;a vanishing kernel also cannot be scaled by a constant.&quot;</span>
+            <span class="p">)</span>
 
     <span class="nd">@override</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">_without_parameter</span><span class="p">(</span>
@@ -1349,7 +1382,8 @@
     <span class="n">base_kernels</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Kernel</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span>
         <span class="n">converter</span><span class="o">=</span><span class="n">to_tuple</span><span class="p">,</span>
         <span class="n">validator</span><span class="o">=</span><span class="n">deep_iterable</span><span class="p">(</span>
-            <span class="n">member_validator</span><span class="o">=</span><span class="n">instance_of</span><span class="p">(</span><span class="n">Kernel</span><span class="p">),</span> <span class="n">iterable_validator</span><span class="o">=</span><span class="n">min_len</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+            <span class="n">member_validator</span><span class="o">=</span><span class="n">instance_of</span><span class="p">(</span><span class="n">Kernel</span><span class="p">),</span>
+            <span class="n">iterable_validator</span><span class="o">=</span><span class="n">and_</span><span class="p">(</span><span class="n">min_len</span><span class="p">(</span><span class="mi">2</span><span class="p">),</span> <span class="n">_validate_not_all_vanishing</span><span class="p">),</span>
         <span class="p">),</span>
     <span class="p">)</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;The individual kernels to be summed.&quot;&quot;&quot;</span>
@@ -1371,7 +1405,14 @@
 <a class="viewcode-back" href="../../../_autosummary/baybe.kernels.composite.AdditiveKernel.html#baybe.kernels.composite.AdditiveKernel.to_gpytorch">[docs]</a>
     <span class="nd">@override</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">to_gpytorch</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
-        <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span><span class="n">add</span><span class="p">,</span> <span class="p">(</span><span class="n">k</span><span class="o">.</span><span class="n">to_gpytorch</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">base_kernels</span><span class="p">))</span></div>
+        <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span>
+            <span class="n">add</span><span class="p">,</span>
+            <span class="p">[</span>
+                <span class="n">k</span><span class="o">.</span><span class="n">to_gpytorch</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">base_kernels</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">_VanishingKernel</span><span class="p">)</span>
+            <span class="p">],</span>
+        <span class="p">)</span></div>
 </div>
 
 
@@ -1385,7 +1426,8 @@
     <span class="n">base_kernels</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Kernel</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span>
         <span class="n">converter</span><span class="o">=</span><span class="n">to_tuple</span><span class="p">,</span>
         <span class="n">validator</span><span class="o">=</span><span class="n">deep_iterable</span><span class="p">(</span>
-            <span class="n">member_validator</span><span class="o">=</span><span class="n">instance_of</span><span class="p">(</span><span class="n">Kernel</span><span class="p">),</span> <span class="n">iterable_validator</span><span class="o">=</span><span class="n">min_len</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+            <span class="n">member_validator</span><span class="o">=</span><span class="n">instance_of</span><span class="p">(</span><span class="n">Kernel</span><span class="p">),</span>
+            <span class="n">iterable_validator</span><span class="o">=</span><span class="n">and_</span><span class="p">(</span><span class="n">min_len</span><span class="p">(</span><span class="mi">2</span><span class="p">),</span> <span class="n">_validate_not_all_vanishing</span><span class="p">),</span>
         <span class="p">),</span>
     <span class="p">)</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;The individual kernels to be multiplied.&quot;&quot;&quot;</span>
@@ -1407,7 +1449,14 @@
 <a class="viewcode-back" href="../../../_autosummary/baybe.kernels.composite.ProductKernel.html#baybe.kernels.composite.ProductKernel.to_gpytorch">[docs]</a>
     <span class="nd">@override</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">to_gpytorch</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
-        <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span><span class="n">mul</span><span class="p">,</span> <span class="p">(</span><span class="n">k</span><span class="o">.</span><span class="n">to_gpytorch</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">base_kernels</span><span class="p">))</span></div>
+        <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span>
+            <span class="n">mul</span><span class="p">,</span>
+            <span class="p">[</span>
+                <span class="n">k</span><span class="o">.</span><span class="n">to_gpytorch</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">base_kernels</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">_VanishingKernel</span><span class="p">)</span>
+            <span class="p">],</span>
+        <span class="p">)</span></div>
 </div>
 
 

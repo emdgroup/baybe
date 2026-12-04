@@ -363,6 +363,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1449,14 +1450,14 @@ as follows.</p>
 </div>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Recommended experiments: 
            Solvent                Base         Ligand  Temperature  \
-71     Butyl Ester   Potassium acetate      BrettPhos        120.0   
-189  Butyornitrile  Potassium pivalate  (t-Bu)PhCPhos         90.0   
-34     Butyl Ester     Cesium pivalate  (t-Bu)PhCPhos        120.0   
+139  Butyornitrile     Cesium pivalate  (t-Bu)PhCPhos        105.0   
+303           DMAc  Potassium pivalate  (t-Bu)PhCPhos        120.0   
+281           DMAc   Potassium acetate      BrettPhos         90.0   
 
      Concentration  
-71           0.153  
-189          0.057  
-34           0.100  
+139          0.100  
+303          0.057  
+281          0.153  
 </pre></div>
 </div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">add_fake_measurements</span><span class="p">(</span><span class="n">recommendation</span><span class="p">,</span> <span class="n">campaign</span><span class="o">.</span><span class="n">targets</span><span class="p">)</span>
@@ -1466,14 +1467,14 @@ as follows.</p>
 </div>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Recommended experiments with fake measured values: 
            Solvent                Base         Ligand  Temperature  \
-71     Butyl Ester   Potassium acetate      BrettPhos        120.0   
-189  Butyornitrile  Potassium pivalate  (t-Bu)PhCPhos         90.0   
-34     Butyl Ester     Cesium pivalate  (t-Bu)PhCPhos        120.0   
+139  Butyornitrile     Cesium pivalate  (t-Bu)PhCPhos        105.0   
+303           DMAc  Potassium pivalate  (t-Bu)PhCPhos        120.0   
+281           DMAc   Potassium acetate      BrettPhos         90.0   
 
      Concentration      yield  
-71           0.153 -78.209392  
-189          0.057  44.337993  
-34           0.100 -64.120562  
+139          0.100 -79.804216  
+303          0.057 -84.909725  
+281          0.153  39.272924  
 </pre></div>
 </div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">campaign</span><span class="o">.</span><span class="n">add_measurements</span><span class="p">(</span><span class="n">recommendation</span><span class="p">)</span>

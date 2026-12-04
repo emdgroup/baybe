@@ -362,6 +362,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1255,6 +1256,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.utils.basic</span><span class="w"> </span><span class="kn">import</span> <span class="n">classproperty</span><span class="p">,</span> <span class="n">get_baseclasses</span><span class="p">,</span> <span class="n">match_attributes</span><span class="p">,</span> <span class="n">to_tuple</span>
 
 <span class="k">if</span> <span class="n">TYPE_CHECKING</span><span class="p">:</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.kernels.composite</span><span class="w"> </span><span class="kn">import</span> <span class="n">AdditiveKernel</span><span class="p">,</span> <span class="n">ProductKernel</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.searchspace.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">SearchSpace</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.surrogates.gaussian_process.components.kernel</span><span class="w"> </span><span class="kn">import</span> <span class="n">PlainKernelFactory</span>
 
@@ -1268,18 +1270,13 @@
     <span class="k">def</span><span class="w"> </span><span class="fm">__add__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">other</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Kernel</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">&quot;&quot;&quot;Create a sum kernel from two kernels.</span>
 
-<span class="sd">        Flattens nested sums so that ``(a + b) + c`` yields</span>
-<span class="sd">        ``AdditiveKernel([a, b, c])`` instead of</span>
-<span class="sd">        ``AdditiveKernel([AdditiveKernel([a, b]), c])``.</span>
+<span class="sd">        Nested additive kernels are flattened, so ``(a + b) + c`` yields</span>
+<span class="sd">        ``AdditiveKernel([a, b, c])``. Vanishing kernels are dropped.</span>
 <span class="sd">        &quot;&quot;&quot;</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">other</span><span class="p">,</span> <span class="n">Kernel</span><span class="p">):</span>
             <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.kernels.composite</span><span class="w"> </span><span class="kn">import</span> <span class="n">AdditiveKernel</span>
 
-            <span class="n">left</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">base_kernels</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">AdditiveKernel</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="bp">self</span><span class="p">,)</span>
-            <span class="n">right</span> <span class="o">=</span> <span class="p">(</span>
-                <span class="n">other</span><span class="o">.</span><span class="n">base_kernels</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">other</span><span class="p">,</span> <span class="n">AdditiveKernel</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="n">other</span><span class="p">,)</span>
-            <span class="p">)</span>
-            <span class="k">return</span> <span class="n">AdditiveKernel</span><span class="p">([</span><span class="o">*</span><span class="n">left</span><span class="p">,</span> <span class="o">*</span><span class="n">right</span><span class="p">])</span>
+            <span class="k">return</span> <span class="n">_compose</span><span class="p">(</span><span class="n">AdditiveKernel</span><span class="p">,</span> <span class="bp">self</span><span class="p">,</span> <span class="n">other</span><span class="p">)</span>
         <span class="k">return</span> <span class="bp">NotImplemented</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__radd__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">other</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Kernel</span><span class="p">:</span>
@@ -1292,19 +1289,17 @@
         <span class="k">return</span> <span class="bp">NotImplemented</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__mul__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">other</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Kernel</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">&quot;&quot;&quot;Create a product kernel or scale kernel.</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Create a product kernel from two kernels or scale a kernel.</span>
 
-<span class="sd">        When multiplied with another kernel, a product kernel is created. Nested</span>
-<span class="sd">        products are flattened so that ``(a * b) * c`` yields</span>
-<span class="sd">        ``ProductKernel([a, b, c])``. When multiplied with a numeric constant, a scale</span>
-<span class="sd">        kernel with a fixed (non-trainable) output scale is created.</span>
+<span class="sd">        Nested product kernels are flattened, so ``(a * b) * c`` yields</span>
+<span class="sd">        ``ProductKernel([a, b, c])``. Vanishing kernels are dropped. Multiplication by</span>
+<span class="sd">        a numeric constant creates a scale kernel with a fixed (non-trainable) output</span>
+<span class="sd">        scale.</span>
 <span class="sd">        &quot;&quot;&quot;</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">other</span><span class="p">,</span> <span class="n">Kernel</span><span class="p">):</span>
             <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.kernels.composite</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProductKernel</span>
 
-            <span class="n">left</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">base_kernels</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ProductKernel</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="bp">self</span><span class="p">,)</span>
-            <span class="n">right</span> <span class="o">=</span> <span class="n">other</span><span class="o">.</span><span class="n">base_kernels</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">other</span><span class="p">,</span> <span class="n">ProductKernel</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="n">other</span><span class="p">,)</span>
-            <span class="k">return</span> <span class="n">ProductKernel</span><span class="p">([</span><span class="o">*</span><span class="n">left</span><span class="p">,</span> <span class="o">*</span><span class="n">right</span><span class="p">])</span>
+            <span class="k">return</span> <span class="n">_compose</span><span class="p">(</span><span class="n">ProductKernel</span><span class="p">,</span> <span class="bp">self</span><span class="p">,</span> <span class="n">other</span><span class="p">)</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">other</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)):</span>
             <span class="k">if</span> <span class="n">other</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
                 <span class="k">return</span> <span class="bp">self</span>
@@ -1554,6 +1549,45 @@
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]:</span>
         <span class="k">return</span> <span class="kc">None</span><span class="p">,</span> <span class="kc">None</span></div>
 
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_compose</span><span class="p">(</span>
+    <span class="n">composite_cls</span><span class="p">:</span> <span class="nb">type</span><span class="p">[</span><span class="n">AdditiveKernel</span> <span class="o">|</span> <span class="n">ProductKernel</span><span class="p">],</span> <span class="n">left</span><span class="p">:</span> <span class="n">Kernel</span><span class="p">,</span> <span class="n">right</span><span class="p">:</span> <span class="n">Kernel</span><span class="p">,</span> <span class="o">/</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Kernel</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Combine two kernels into a flattened composite, dropping vanishing kernels.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        composite_cls: The composite kernel class representing the operation.</span>
+<span class="sd">        left: The left operand.</span>
+<span class="sd">        right: The right operand.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        The composite kernel, the sole remaining kernel, or a vanishing kernel if all</span>
+<span class="sd">        kernels vanish.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.kernels.basic</span><span class="w"> </span><span class="kn">import</span> <span class="n">_VanishingKernel</span>
+
+    <span class="n">kernels</span> <span class="o">=</span> <span class="p">[</span>
+        <span class="n">k</span>
+        <span class="k">for</span> <span class="n">operand</span> <span class="ow">in</span> <span class="p">(</span><span class="n">left</span><span class="p">,</span> <span class="n">right</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="n">operand</span><span class="o">.</span><span class="n">base_kernels</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">operand</span><span class="p">,</span> <span class="n">composite_cls</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="n">operand</span><span class="p">,)</span>
+        <span class="p">)</span>
+    <span class="p">]</span>
+    <span class="n">members</span> <span class="o">=</span> <span class="p">[</span><span class="n">k</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">kernels</span> <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">_VanishingKernel</span><span class="p">)]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">members</span><span class="p">:</span>
+        <span class="c1"># Merge the scopes of the vanishing operands, where None means all parameters</span>
+        <span class="n">scopes</span> <span class="o">=</span> <span class="p">[</span><span class="n">k</span><span class="o">.</span><span class="n">parameter_names</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">kernels</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">_VanishingKernel</span><span class="p">)]</span>
+        <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">s</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">scopes</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">_VanishingKernel</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">_VanishingKernel</span><span class="p">(</span>
+            <span class="n">parameter_names</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span>
+                <span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="n">n</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">scopes</span> <span class="k">if</span> <span class="n">s</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">s</span><span class="p">)</span>
+            <span class="p">)</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">members</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">members</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">return</span> <span class="n">composite_cls</span><span class="p">(</span><span class="n">members</span><span class="p">)</span>
 
 
 <span class="c1"># Collect leftover original slotted classes processed by `attrs.define`</span>

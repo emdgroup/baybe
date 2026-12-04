@@ -362,6 +362,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1253,7 +1254,6 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.serialization.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">_TYPE_FIELD</span><span class="p">,</span> <span class="n">add_type</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.serialization.mixin</span><span class="w"> </span><span class="kn">import</span> <span class="n">SerialMixin</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.surrogates.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">PosteriorStatistic</span><span class="p">,</span> <span class="n">SurrogateProtocol</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">baybe.surrogates.gaussian_process.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">GaussianProcessSurrogate</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.utils.basic</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_all_instance</span>
 
 <span class="k">if</span> <span class="n">TYPE_CHECKING</span><span class="p">:</span>
@@ -1370,13 +1370,13 @@
     <span class="nd">@override</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">to_botorch</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ModelList</span><span class="p">:</span>
         <span class="kn">from</span><span class="w"> </span><span class="nn">botorch.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">ModelList</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">botorch.models.gpytorch</span><span class="w"> </span><span class="kn">import</span> <span class="n">GPyTorchModel</span>
         <span class="kn">from</span><span class="w"> </span><span class="nn">botorch.models.model_list_gp_regression</span><span class="w"> </span><span class="kn">import</span> <span class="n">ModelListGP</span>
 
-        <span class="n">surrogates</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_surrogates_flat</span>
-        <span class="k">if</span> <span class="n">is_all_instance</span><span class="p">(</span><span class="n">surrogates</span><span class="p">,</span> <span class="n">GaussianProcessSurrogate</span><span class="p">):</span>
-            <span class="k">return</span> <span class="n">ModelListGP</span><span class="p">(</span><span class="o">*</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">to_botorch</span><span class="p">()</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">surrogates</span><span class="p">))</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">ModelList</span><span class="p">(</span><span class="o">*</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">to_botorch</span><span class="p">()</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">surrogates</span><span class="p">))</span></div>
+        <span class="n">models</span> <span class="o">=</span> <span class="p">[</span><span class="n">s</span><span class="o">.</span><span class="n">to_botorch</span><span class="p">()</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_surrogates_flat</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">is_all_instance</span><span class="p">(</span><span class="n">models</span><span class="p">,</span> <span class="n">GPyTorchModel</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">ModelListGP</span><span class="p">(</span><span class="o">*</span><span class="n">models</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">ModelList</span><span class="p">(</span><span class="o">*</span><span class="n">models</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="CompositeSurrogate.posterior">

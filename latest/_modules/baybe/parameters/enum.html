@@ -362,6 +362,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1431,9 +1432,21 @@
     <span class="n">INDEX_KERNEL</span> <span class="o">=</span> <span class="s2">&quot;INDEX_KERNEL&quot;</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;:class:`gpytorch.kernels.IndexKernel` for arbitrary correlations.&quot;&quot;&quot;</span>
 
+    <span class="n">NAIVE</span> <span class="o">=</span> <span class="s2">&quot;NAIVE&quot;</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Naive pooling of all tasks into a single-task model.&quot;&quot;&quot;</span>
+
     <span class="n">POSITIVE_INDEX_KERNEL</span> <span class="o">=</span> <span class="s2">&quot;POSITIVE_INDEX_KERNEL&quot;</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;:class:`botorch.models.kernels.positive_index.PositiveIndexKernel` for positive</span>
-<span class="sd">    correlations.&quot;&quot;&quot;</span></div>
+<span class="sd">    correlations.&quot;&quot;&quot;</span>
+
+    <span class="n">RGPE</span> <span class="o">=</span> <span class="s2">&quot;RGPE&quot;</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;A rank-weighted ensemble of per-task Gaussian processes :cite:p:`Feurer2018`.</span>
+
+<span class="sd">    Fits one Gaussian process per task and weights them by how well they rank the</span>
+<span class="sd">    target data. Requires exactly one active task and data for at least one source</span>
+<span class="sd">    task. Acquisition functions that rely on fantasized observations are not</span>
+<span class="sd">    supported.</span>
+<span class="sd">    &quot;&quot;&quot;</span></div>
 
 </pre></div>
         </article>

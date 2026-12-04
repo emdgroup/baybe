@@ -363,6 +363,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1253,8 +1254,14 @@
 <tr class="row-odd"><td><p><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.INDEX_KERNEL" title="baybe.parameters.enum.TransferLearningMode.INDEX_KERNEL"><code class="xref py py-obj docutils literal notranslate"><span class="pre">INDEX_KERNEL</span></code></a></p></td>
 <td><p><a class="reference external" href="https://docs.gpytorch.ai/en/stable/kernels.html#gpytorch.kernels.IndexKernel" title="(in GPyTorch v1.15.2)"><code class="xref py py-class docutils literal notranslate"><span class="pre">gpytorch.kernels.IndexKernel</span></code></a> for arbitrary correlations.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL" title="baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL"><code class="xref py py-obj docutils literal notranslate"><span class="pre">POSITIVE_INDEX_KERNEL</span></code></a></p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.NAIVE" title="baybe.parameters.enum.TransferLearningMode.NAIVE"><code class="xref py py-obj docutils literal notranslate"><span class="pre">NAIVE</span></code></a></p></td>
+<td><p>Naive pooling of all tasks into a single-task model.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL" title="baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL"><code class="xref py py-obj docutils literal notranslate"><span class="pre">POSITIVE_INDEX_KERNEL</span></code></a></p></td>
 <td><p><a class="reference external" href="https://botorch.readthedocs.io/en/latest/models.html#botorch.models.kernels.positive_index.PositiveIndexKernel" title="(in BoTorch v0.1.dev50+g12c754c29)"><code class="xref py py-class docutils literal notranslate"><span class="pre">botorch.models.kernels.positive_index.PositiveIndexKernel</span></code></a> for positive correlations.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.RGPE" title="baybe.parameters.enum.TransferLearningMode.RGPE"><code class="xref py py-obj docutils literal notranslate"><span class="pre">RGPE</span></code></a></p></td>
+<td><p>A rank-weighted ensemble of per-task Gaussian processes <span id="id1">[<a class="reference internal" href="../misc/references.html#id3" title="Matthias Feurer, Benjamin Letham, and Eytan Bakshy. Scalable meta-learning for Bayesian optimization using ranking-weighted Gaussian process ensembles. In ICML 2018 AutoML Workshop. 2018.">FLB18</a>]</span>.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1266,10 +1273,26 @@
 </dd></dl>
 
 <dl class="py attribute">
+<dt class="sig sig-object py" id="baybe.parameters.enum.TransferLearningMode.NAIVE">
+<span class="sig-name descname"><span class="pre">NAIVE</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">'NAIVE'</span></em><a class="headerlink" href="#baybe.parameters.enum.TransferLearningMode.NAIVE" title="Link to this definition">¶</a></dt>
+<dd><p>Naive pooling of all tasks into a single-task model.</p>
+</dd></dl>
+
+<dl class="py attribute">
 <dt class="sig sig-object py" id="baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL">
 <span class="sig-name descname"><span class="pre">POSITIVE_INDEX_KERNEL</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">'POSITIVE_INDEX_KERNEL'</span></em><a class="headerlink" href="#baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL" title="Link to this definition">¶</a></dt>
 <dd><p><a class="reference external" href="https://botorch.readthedocs.io/en/latest/models.html#botorch.models.kernels.positive_index.PositiveIndexKernel" title="(in BoTorch v0.1.dev50+g12c754c29)"><code class="xref py py-class docutils literal notranslate"><span class="pre">botorch.models.kernels.positive_index.PositiveIndexKernel</span></code></a> for positive
 correlations.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="baybe.parameters.enum.TransferLearningMode.RGPE">
+<span class="sig-name descname"><span class="pre">RGPE</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">'RGPE'</span></em><a class="headerlink" href="#baybe.parameters.enum.TransferLearningMode.RGPE" title="Link to this definition">¶</a></dt>
+<dd><p>A rank-weighted ensemble of per-task Gaussian processes <span id="id2">[<a class="reference internal" href="../misc/references.html#id3" title="Matthias Feurer, Benjamin Letham, and Eytan Bakshy. Scalable meta-learning for Bayesian optimization using ranking-weighted Gaussian process ensembles. In ICML 2018 AutoML Workshop. 2018.">FLB18</a>]</span>.</p>
+<p>Fits one Gaussian process per task and weights them by how well they rank the
+target data. Requires exactly one active task and data for at least one source
+task. Acquisition functions that rely on fantasized observations are not
+supported.</p>
 </dd></dl>
 
 </dd></dl>
@@ -1334,7 +1357,9 @@ correlations.</p>
 <li><a class="reference internal" href="#">TransferLearningMode</a><ul>
 <li><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode"><code class="docutils literal notranslate"><span class="pre">TransferLearningMode</span></code></a><ul>
 <li><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.INDEX_KERNEL"><code class="docutils literal notranslate"><span class="pre">TransferLearningMode.INDEX_KERNEL</span></code></a></li>
+<li><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.NAIVE"><code class="docutils literal notranslate"><span class="pre">TransferLearningMode.NAIVE</span></code></a></li>
 <li><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL"><code class="docutils literal notranslate"><span class="pre">TransferLearningMode.POSITIVE_INDEX_KERNEL</span></code></a></li>
+<li><a class="reference internal" href="#baybe.parameters.enum.TransferLearningMode.RGPE"><code class="docutils literal notranslate"><span class="pre">TransferLearningMode.RGPE</span></code></a></li>
 </ul>
 </li>
 </ul>

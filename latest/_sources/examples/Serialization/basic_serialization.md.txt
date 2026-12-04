@@ -297,8 +297,8 @@ print(recommendation_orig)
 
     Recommendation from original object:
        Granularity  Pressure[bar]  Temperature[degree_C]
-    81      medium           10.0             111.111111
-    39        fine            1.0             200.000000
+    44        fine            5.0             144.444444
+    89      medium           10.0             200.000000
 
 
 
@@ -309,6 +309,6 @@ print(recommendation_recreate)
 
     Recommendation from recreated object:
        Granularity  Pressure[bar]  Temperature[degree_C]
-    44        fine            5.0             144.444444
-    89      medium           10.0             200.000000
+    56        fine           10.0             166.666667
+    60      medium            1.0             100.000000
 

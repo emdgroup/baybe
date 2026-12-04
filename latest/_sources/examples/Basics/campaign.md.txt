@@ -119,9 +119,13 @@ print(recommendation)
     
     
     Recommended measurements with batch_size = 2: 
-               Solvent                Base     Ligand  Temperature  Concentration
-    200  Butyornitrile  Potassium pivalate  BrettPhos         90.0          0.153
-    63     Butyl Ester   Potassium acetate  BrettPhos         90.0          0.057
+             Solvent               Base                        Ligand  \
+    269         DMAc    Cesium pivalate  Di-tert-butylphenylphosphine   
+    71   Butyl Ester  Potassium acetate                     BrettPhos   
+    
+         Temperature  Concentration  
+    269        120.0          0.153  
+    71         120.0          0.153  
 
 
 Adding target values is done by creating a new column in the `recommendation`
@@ -139,13 +143,13 @@ print(recommendation)
     
     
     Recommended experiments with fake measured values: 
-               Solvent                Base     Ligand  Temperature  Concentration  \
-    200  Butyornitrile  Potassium pivalate  BrettPhos         90.0          0.153   
-    63     Butyl Ester   Potassium acetate  BrettPhos         90.0          0.057   
+             Solvent               Base                        Ligand  \
+    269         DMAc    Cesium pivalate  Di-tert-butylphenylphosphine   
+    71   Butyl Ester  Potassium acetate                     BrettPhos   
     
-             yield  
-    200  52.356846  
-    63   33.438136  
+         Temperature  Concentration      yield  
+    269        120.0          0.153  70.183425  
+    71         120.0          0.153 -90.631167  
 
 
 

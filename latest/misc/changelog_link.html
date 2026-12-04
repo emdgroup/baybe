@@ -363,6 +363,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1285,6 +1286,9 @@ constraint filtering</p></li>
 <h3>Added<a class="headerlink" href="#added" title="Link to this heading">¶</a></h3>
 <ul class="simple">
 <li><p>Direct (de-)serialization support for pure recommenders via <code class="docutils literal notranslate"><span class="pre">SerialMixin</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">TransferLearningMode.RGPE</span></code>, a rank-weighted Gaussian process ensemble for transfer
+learning, selectable via <code class="docutils literal notranslate"><span class="pre">override_transfer_learning_mode=&quot;RGPE&quot;</span></code> on a <code class="docutils literal notranslate"><span class="pre">TaskParameter</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">TransferLearningMode.NAIVE</span></code>, which pools all tasks into a single-task model</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">simplex_coefficients</span></code> keyword argument to <code class="docutils literal notranslate"><span class="pre">SubspaceDiscrete.from_simplex</span></code> for
 weighted simplex sum constraints</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">Symmetry</span></code> concept for expressing symmetries of the optimization problem, including

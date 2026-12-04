@@ -362,6 +362,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../../../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../../../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../../../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1381,10 +1382,8 @@
         <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
         <span class="kn">from</span><span class="w"> </span><span class="nn">gpytorch.likelihoods</span><span class="w"> </span><span class="kn">import</span> <span class="n">GaussianLikelihood</span>
 
-        <span class="n">effective_dims</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span>
-            <span class="n">searchspace</span><span class="o">.</span><span class="n">get_comp_rep_parameter_indices</span><span class="p">(</span>
-                <span class="k">lambda</span> <span class="n">p</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">_kind</span> <span class="o">&amp;</span> <span class="n">_ParameterKind</span><span class="o">.</span><span class="n">REGULAR</span><span class="p">)</span>
-            <span class="p">)</span>
+        <span class="n">effective_dims</span> <span class="o">=</span> <span class="n">searchspace</span><span class="o">.</span><span class="n">_get_n_comp_rep_columns</span><span class="p">(</span>
+            <span class="k">lambda</span> <span class="n">p</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">_kind</span> <span class="o">&amp;</span> <span class="n">_ParameterKind</span><span class="o">.</span><span class="n">REGULAR</span><span class="p">)</span>
         <span class="p">)</span>
 
         <span class="n">switching_condition</span> <span class="o">=</span> <span class="n">_contains_encoding</span><span class="p">(</span>

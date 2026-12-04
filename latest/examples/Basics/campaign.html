@@ -363,6 +363,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1330,9 +1331,13 @@ objective.</p>
 </pre></div>
 </div>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Recommended measurements with batch_size = 2: 
-           Solvent                Base     Ligand  Temperature  Concentration
-200  Butyornitrile  Potassium pivalate  BrettPhos         90.0          0.153
-63     Butyl Ester   Potassium acetate  BrettPhos         90.0          0.057
+         Solvent               Base                        Ligand  \
+269         DMAc    Cesium pivalate  Di-tert-butylphenylphosphine   
+71   Butyl Ester  Potassium acetate                     BrettPhos   
+
+     Temperature  Concentration  
+269        120.0          0.153  
+71         120.0          0.153  
 </pre></div>
 </div>
 <p>Adding target values is done by creating a new column in the <code class="docutils literal notranslate"><span class="pre">recommendation</span></code>
@@ -1345,13 +1350,13 @@ We then update the campaign by adding the measurements.</p>
 </pre></div>
 </div>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Recommended experiments with fake measured values: 
-           Solvent                Base     Ligand  Temperature  Concentration  \
-200  Butyornitrile  Potassium pivalate  BrettPhos         90.0          0.153   
-63     Butyl Ester   Potassium acetate  BrettPhos         90.0          0.057   
+         Solvent               Base                        Ligand  \
+269         DMAc    Cesium pivalate  Di-tert-butylphenylphosphine   
+71   Butyl Ester  Potassium acetate                     BrettPhos   
 
-         yield  
-200  52.356846  
-63   33.438136  
+     Temperature  Concentration      yield  
+269        120.0          0.153  70.183425  
+71         120.0          0.153 -90.631167  
 </pre></div>
 </div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">campaign</span><span class="o">.</span><span class="n">add_measurements</span><span class="p">(</span><span class="n">recommendation</span><span class="p">)</span>

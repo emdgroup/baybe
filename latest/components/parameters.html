@@ -363,6 +363,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1554,7 +1555,14 @@ overrides and emit an <a class="reference internal" href="../_autosummary/baybe.
 not support kernel overrides; use
 <a class="reference internal" href="../_autosummary/baybe.parameters.categorical.TaskParameter.html#baybe.parameters.categorical.TaskParameter.override_transfer_learning_mode" title="baybe.parameters.categorical.TaskParameter.override_transfer_learning_mode"><code class="xref py py-attr docutils literal notranslate"><span class="pre">override_transfer_learning_mode</span></code></a>
 instead. Kernel overrides of other parameters can be combined with a transfer learning
-override of the task parameter, in which case their kernel factors are multiplied.</p>
+override of the task parameter, in which case their kernel factors are multiplied.
+In the <a class="reference internal" href="../_autosummary/baybe.parameters.enum.TransferLearningMode.html#baybe.parameters.enum.TransferLearningMode.NAIVE" title="baybe.parameters.enum.TransferLearningMode.NAIVE"><code class="xref py py-attr docutils literal notranslate"><span class="pre">NAIVE</span></code></a> and
+<a class="reference internal" href="../_autosummary/baybe.parameters.enum.TransferLearningMode.html#baybe.parameters.enum.TransferLearningMode.RGPE" title="baybe.parameters.enum.TransferLearningMode.RGPE"><code class="xref py py-attr docutils literal notranslate"><span class="pre">RGPE</span></code></a> modes, the task parameter
+contributes no kernel factor, and custom mean, likelihood and fit criterion factories
+receive the search space without the task parameter. In the
+<a class="reference internal" href="../_autosummary/baybe.parameters.enum.TransferLearningMode.html#baybe.parameters.enum.TransferLearningMode.RGPE" title="baybe.parameters.enum.TransferLearningMode.RGPE"><code class="xref py py-attr docutils literal notranslate"><span class="pre">RGPE</span></code></a> mode, each per-task Gaussian
+process gets its own copy of the mean, kernel and likelihood and is fitted with the
+specified fit criterion.</p>
 </section>
 </section>
 

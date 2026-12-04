@@ -363,6 +363,7 @@
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Transfer_Learning/Transfer_Learning.html">Transfer Learning</a><input aria-label="Toggle navigation of Transfer Learning" class="toctree-checkbox" id="toctree-checkbox-16" name="toctree-checkbox-16" role="switch" type="checkbox"/><label for="toctree-checkbox-16"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/basic_transfer_learning.html">Basic Transfer Learning</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../examples/Transfer_Learning/transfer_learning_modes.html">Transfer Learning Modes</a></li>
 </ul>
 </li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../examples/Multi_Armed_Bandit/Multi_Armed_Bandit.html">Multi Armed Bandit</a><input aria-label="Toggle navigation of Multi Armed Bandit" class="toctree-checkbox" id="toctree-checkbox-17" name="toctree-checkbox-17" role="switch" type="checkbox"/><label for="toctree-checkbox-17"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -1386,9 +1387,41 @@ different reactors are available, but new experiments should only be conducted i
 <p>Note that the transfer learning mechanism can be implement in many different ways,
 for example, using multiple models, shared architectures, special kernels in a single
 model, etc.
-Encoding the context information via a [TaskParameter] is not restricted to any of
-these methods, even though BayBE currently only implements a variant via kernels,
-specifically: the Intrinsic Coregionalization Model <span id="id1">[<a class="reference internal" href="../misc/references.html#id2" title="Edwin V Bonilla, Kian Chai, and Christopher Williams. Multi-task gaussian process prediction. In J. Platt, D. Koller, Y. Singer, and S. Roweis, editors, Advances in Neural Information Processing Systems, volume 20. Curran Associates, Inc., 2007.">BCW07</a>]</span>.</p>
+Encoding the context information via a <a class="reference internal" href="../_autosummary/baybe.parameters.categorical.TaskParameter.html#baybe.parameters.categorical.TaskParameter" title="baybe.parameters.categorical.TaskParameter"><span class="xref myst py py-class"><code class="docutils literal notranslate"><span class="pre">TaskParameter</span></code></span></a> is not restricted to any of
+these methods. BayBE currently offers the following variants, selectable via
+<a class="reference internal" href="../_autosummary/baybe.parameters.categorical.TaskParameter.html#baybe.parameters.categorical.TaskParameter.override_transfer_learning_mode" title="baybe.parameters.categorical.TaskParameter.override_transfer_learning_mode"><code class="xref py py-attr docutils literal notranslate"><span class="pre">override_transfer_learning_mode</span></code></a>:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Mode</p></th>
+<th class="head"><p>How the tasks are combined</p></th>
+<th class="head"><p>Requirements and limitations</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">None</span></code> (default)</p></td>
+<td><p>Decided by the kernel factory; BayBE’s default uses a positive index kernel</p></td>
+<td><p>–</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="../_autosummary/baybe.parameters.enum.TransferLearningMode.html#baybe.parameters.enum.TransferLearningMode.INDEX_KERNEL" title="baybe.parameters.enum.TransferLearningMode.INDEX_KERNEL"><code class="xref py py-attr docutils literal notranslate"><span class="pre">INDEX_KERNEL</span></code></a></p></td>
+<td><p>A single model with a kernel learning the task correlations (Intrinsic Coregionalization Model <span id="id1">[<a class="reference internal" href="../misc/references.html#id2" title="Edwin V Bonilla, Kian Chai, and Christopher Williams. Multi-task gaussian process prediction. In J. Platt, D. Koller, Y. Singer, and S. Roweis, editors, Advances in Neural Information Processing Systems, volume 20. Curran Associates, Inc., 2007.">BCW07</a>]</span>)</p></td>
+<td><p>–</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="../_autosummary/baybe.parameters.enum.TransferLearningMode.html#baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL" title="baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL"><code class="xref py py-attr docutils literal notranslate"><span class="pre">POSITIVE_INDEX_KERNEL</span></code></a></p></td>
+<td><p>As above, restricted to positive task correlations</p></td>
+<td><p>–</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="../_autosummary/baybe.parameters.enum.TransferLearningMode.html#baybe.parameters.enum.TransferLearningMode.NAIVE" title="baybe.parameters.enum.TransferLearningMode.NAIVE"><code class="xref py py-attr docutils literal notranslate"><span class="pre">NAIVE</span></code></a></p></td>
+<td><p>A single model pooling the data of all tasks, ignoring the task</p></td>
+<td><p>–</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="../_autosummary/baybe.parameters.enum.TransferLearningMode.html#baybe.parameters.enum.TransferLearningMode.RGPE" title="baybe.parameters.enum.TransferLearningMode.RGPE"><code class="xref py py-attr docutils literal notranslate"><span class="pre">RGPE</span></code></a></p></td>
+<td><p>One model per task, combined into an ensemble weighted by how well each model ranks the target data (rank-weighted Gaussian process ensemble <span id="id2">[<a class="reference internal" href="../misc/references.html#id3" title="Matthias Feurer, Benjamin Letham, and Eytan Bakshy. Scalable meta-learning for Bayesian optimization using ranking-weighted Gaussian process ensembles. In ICML 2018 AutoML Workshop. 2018.">FLB18</a>]</span>)</p></td>
+<td><p>Exactly one active task value; measurements for at least one other task; no acquisition functions relying on fantasized observations, such as <a class="reference internal" href="../_autosummary/baybe.acquisition.acqfs.qKnowledgeGradient.html#baybe.acquisition.acqfs.qKnowledgeGradient" title="baybe.acquisition.acqfs.qKnowledgeGradient"><code class="xref py py-class docutils literal notranslate"><span class="pre">qKnowledgeGradient</span></code></a> or <a class="reference internal" href="../_autosummary/baybe.acquisition.acqfs.qNegIntegratedPosteriorVariance.html#baybe.acquisition.acqfs.qNegIntegratedPosteriorVariance" title="baybe.acquisition.acqfs.qNegIntegratedPosteriorVariance"><code class="xref py py-class docutils literal notranslate"><span class="pre">qNegIntegratedPosteriorVariance</span></code></a></p></td>
+</tr>
+</tbody>
+</table>
+</div>
 </div>
 </section>
 <section id="seeing-transfer-learning-in-action">
@@ -1404,6 +1437,8 @@ evaluating a negated noisy variant of the same function.</p>
 on the optimization:</p>
 <img alt="../_images/basic_transfer_learning_light.svg" class="only-light align-center" src="../_images/basic_transfer_learning_light.svg" />
 <img alt="../_images/basic_transfer_learning_dark.svg" class="only-dark align-center" src="../_images/basic_transfer_learning_dark.svg" />
+<p>A comparison of transfer learning modes on historic campaigns of unknown relevance can
+be found <a class="reference internal" href="../examples/Transfer_Learning/transfer_learning_modes.html"><span class="doc std std-doc">here</span></a>.</p>
 </section>
 </section>
 
