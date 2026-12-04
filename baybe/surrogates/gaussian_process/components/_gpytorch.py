@@ -182,6 +182,12 @@ class DependencyGatedKernel(Kernel):
     The activity of a dependency is determined by matching the input columns of its
     causing parameter against known encodings.
 
+    Note:
+        Shapes and indices use the following symbols: ``n`` and ``m`` are the numbers
+        of inputs in ``x1`` and ``x2``, ``c`` is the number of input columns, ``D`` is
+        the number of dependencies (indexed by ``d``), and ``v`` is the number of known
+        values of a causing parameter.
+
     Args:
         base_kernel: The kernel to be gated.
         affected_columns: The input columns of the affected parameters of each
@@ -247,16 +253,29 @@ class DependencyGatedKernel(Kernel):
     def _get_patterns(self, x: Tensor) -> Tensor:
         """Get the activity pattern index of each input.
 
+        The pattern of an input is a bit vector stored as an integer: bit ``d`` is
+        ``1`` if dependency ``d`` is active for the input and ``0`` otherwise. With
+        ``D`` dependencies, the integers ``0`` to ``2 ** D - 1`` thus enumerate all
+        combinations of active and inactive dependencies. The patterns are used in
+        :meth:`forward` to only correlate inputs with identical patterns.
+
         Args:
-            x: The inputs.
+            x: The inputs, of shape ``(..., n, c)``.
 
         Returns:
-            The pattern index of each input, where bit ``d`` indicates whether
-            dependency ``d`` is active.
+            The pattern index of each input, of shape ``(..., n)``.
 
         Example:
             With two dependencies of which only the second one is active for an
             input, the pattern index of that input is ``0b10``.
+
+            With three dependencies of which the first and the third are active, the
+            pattern is built by setting one bit per active dependency:
+
+            * Start: ``0b000`` (0)
+            * Dependency 0 active: ``|= 1 << 0`` sets bit 0, giving ``0b001`` (1)
+            * Dependency 1 inactive: ``|= 0 << 1`` changes nothing: ``0b001`` (1)
+            * Dependency 2 active: ``|= 1 << 2`` sets bit 2, giving ``0b101`` (5)
 
         Raises:
             ValueError: If an input contains an unknown encoding of a causing
@@ -265,6 +284,8 @@ class DependencyGatedKernel(Kernel):
         patterns = torch.zeros(x.shape[:-1], dtype=torch.long, device=x.device)
         for d, columns in enumerate(self.causing_columns):
             encodings = getattr(self, f"encodings_{d}").to(x)
+            # Compare each input with each of the v known values on the causing
+            # columns, giving shape (..., n, v)
             matches = torch.isclose(
                 x[..., None, columns], encodings, rtol=0.0, atol=self.atol
             ).all(-1)
@@ -274,7 +295,8 @@ class DependencyGatedKernel(Kernel):
                     "symmetry that does not match any of the parameter's values."
                 )
             active = (matches & getattr(self, f"activities_{d}")).any(-1)
-            patterns = patterns + (active.long() << d)
+            # Set bit d if dependency d is active (``1 << d`` has only bit d set)
+            patterns |= active.long() << d
         return patterns
 
     def _fix_inactive(self, x: Tensor, pattern: int) -> Tensor:
@@ -284,6 +306,14 @@ class DependencyGatedKernel(Kernel):
             For pattern ``0b01`` (dependency 0 active, dependency 1 inactive), the
             affected columns of dependency 1 are set to :attr:`fill_value`, while those
             of dependency 0 keep their values.
+
+            For pattern ``0b101`` (5), bit ``d`` is read by shifting it to the last
+            position and masking out all other bits:
+
+            * ``d = 0``: ``0b101 >> 0 = 0b101``, ``& 1`` gives ``1`` (active)
+            * ``d = 1``: ``0b101 >> 1 = 0b010``, ``& 1`` gives ``0`` (inactive,
+              affected columns fixed)
+            * ``d = 2``: ``0b101 >> 2 = 0b001``, ``& 1`` gives ``1`` (active)
 
         Args:
             x: The input.
@@ -295,7 +325,8 @@ class DependencyGatedKernel(Kernel):
         """
         x = x.clone()
         for d, columns in enumerate(self.affected_columns):
-            if not pattern >> d & 1:
+            # Read bit d: shift it to the last position, then mask out all other bits
+            if not (pattern >> d) & 1:
                 x[..., columns] = self.fill_value
         return x
 
@@ -326,6 +357,8 @@ class DependencyGatedKernel(Kernel):
             return reduce(
                 lambda s, t: s + t, (k * ((p1 == p) & (p2 == p)) for k, p in values)
             )
+        # Outer AND of the two masks: keep only pairs of inputs that both have
+        # pattern p, shapes (..., n, 1) & (..., 1, m) -> (..., n, m)
         return reduce(
             lambda s, t: s + t,
             (
