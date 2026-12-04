@@ -5,6 +5,7 @@ import pytest
 from pytest import param
 
 from baybe.constraints.discrete import DiscreteCustomConstraint
+from baybe.settings import Settings
 from tests.constraints.discrete.utils import (
     assert_filter,
     assert_partial_rejected,
@@ -75,7 +76,8 @@ def test_custom_constraint(exclude, expected_rows, backend):
         validator=validator,
         exclude=exclude,
     )
-    assert_filter(constraint, _CUSTOM_DATA, expected_rows, backend)
+    with Settings(default_dataframe_backend=backend):
+        assert_filter(constraint, _CUSTOM_DATA, expected_rows, backend)
 
 
 def test_custom_constraint_partial_rejected(backend):

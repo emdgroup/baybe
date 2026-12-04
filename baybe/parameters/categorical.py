@@ -2,7 +2,7 @@
 
 import gc
 from functools import cached_property
-from typing import assert_never
+from typing import Any, assert_never
 
 import narwhals.stable.v2 as nw
 from attr.converters import optional as optional_c
@@ -55,6 +55,14 @@ class CategoricalParameter(_EncodedDiscreteParameter):
         default=CategoricalEncoding.OHE, converter=CategoricalEncoding, kw_only=True
     )
     """The encoding used the generate the parameters computational representation."""
+
+    @_values.validator
+    def _validate_values(self, _: Any, values: tuple[str | bool, ...]) -> None:
+        if not (
+            all(isinstance(value, str) for value in values)
+            or all(isinstance(value, bool) for value in values)
+        ):
+            raise ValueError("Values must be either all strings or all Booleans.")
 
     @override
     @property

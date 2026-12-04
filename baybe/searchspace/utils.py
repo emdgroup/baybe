@@ -7,12 +7,15 @@ from typing import TYPE_CHECKING, TypeVar
 
 import narwhals.stable.v2 as nw
 import numpy as np
+from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
 from baybe.parameters.base import DiscreteParameter
+from baybe.settings import active_settings
 from baybe.utils.dataframe import (
     Filter,
     _apply_filter,
+    _df_with_backend,
     _filter_dataframe,
     _infer_backend,
     _partition_filters,
@@ -20,6 +23,7 @@ from baybe.utils.dataframe import (
 
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import IntoDataFrame, IntoFrame
+    from narwhals.typing import EagerAllowed, IntoBackend
 
 _T = TypeVar("_T")
 
@@ -181,6 +185,7 @@ def _make_filtered_cartesian_product(
     filters: Sequence[Filter],
     initial_df: IntoFrame | None = None,
     *,
+    backend: EagerAllowed | None = None,
     incremental: bool = True,
 ) -> nw.LazyFrame:
     """Create a filtered Cartesian product.
@@ -192,7 +197,9 @@ def _make_filtered_cartesian_product(
         parameters: The discrete parameters to combine.
         filters: The filters to apply to the product.
         initial_df: An optional starting frame, whose columns are cross-joined with the
-            parameter values.
+            parameter values. Lazy frames must already use the construction backend.
+        backend: An optional backend to use while constructing the product. If omitted,
+            the backend is inferred from the initial frame or active settings.
         incremental: If ``True``, apply constraints as soon as they can be evaluated.
             Set to ``False`` to build the full Cartesian product before filtering.
 
@@ -202,9 +209,18 @@ def _make_filtered_cartesian_product(
     Raises:
         ValueError: If the initial dataframe contains a column with the same name as
             one of the parameters.
+        TypeError: If a lazy initial dataframe requires cross-backend conversion.
     """
+    # Resolve backends
+    construction_backend: IntoBackend = backend or _infer_backend(initial_df)
+    return_backend = active_settings.default_dataframe_backend
+
+    # Prepare the optional starting frame
+    initial_columns: list[str] = []
     if initial_df is not None:
-        initial_column_names = set(nw.from_native(initial_df).columns)
+        initial_frame = nw.from_native(initial_df)
+        initial_columns = initial_frame.columns
+        initial_column_names = set(initial_columns)
         parameter_names = {parameter.name for parameter in parameters}
         if overlap := initial_column_names.intersection(parameter_names):
             raise ValueError(
@@ -212,18 +228,49 @@ def _make_filtered_cartesian_product(
                 f"parameter names, but these names overlap: {sorted(overlap)}."
             )
 
-    backend = _infer_backend(initial_df)
+        if initial_frame.implementation != nw.Implementation.from_backend(
+            construction_backend
+        ):
+            if isinstance(initial_frame, nw.LazyFrame):
+                raise TypeError(
+                    "Changing the backend of a lazy initial dataframe is not "
+                    "supported because conversion would require collecting it."
+                )
+            initial_frame = _df_with_backend(initial_frame, construction_backend)
+    else:
+        initial_frame = None
+
+    # Normalize dataframe filters
+    if backend is not None:
+        filters = [
+            _df_with_backend(
+                # TODO: https://github.com/narwhals-dev/narwhals/issues/4064
+                # pyrefly: ignore[no-matching-overload]
+                nw.from_native(filter_, eager_only=True),
+                backend,
+            )
+            if is_into_dataframe(filter_)
+            else filter_
+            for filter_ in filters
+        ]
+
+    # Prepare one frame per parameter
     constraints = [f for f in filters if isinstance(f, DiscreteFilteringConstraint)]
     ordered_parameters = optimize_parameter_order(parameters, constraints)
     frames = [
-        nw.from_dict({parameter.name: parameter.active_values}, backend=backend).lazy()
+        nw.from_dict(
+            {parameter.name: parameter.active_values}, backend=construction_backend
+        ).lazy()
         for parameter in ordered_parameters
     ]
-    if initial_df is not None:
-        frames.insert(0, nw.from_native(initial_df).lazy())
-    if not frames:
-        return nw.from_dict({}, backend=backend).lazy()
 
+    if initial_frame is not None:
+        frames.insert(0, initial_frame.lazy())
+
+    if not frames:
+        return nw.from_dict({}, backend=return_backend).lazy()
+
+    # Construct the product and apply filters
     product = frames[0]
     if not incremental:
         for frame in frames[1:]:
@@ -256,10 +303,10 @@ def _make_filtered_cartesian_product(
 
     # Restore the original column order after parameter reordering
     if parameters:
-        initial_columns = (
-            nw.from_native(initial_df).columns if initial_df is not None else []
-        )
         columns = [*initial_columns, *(parameter.name for parameter in parameters)]
         product = product.select(columns)
 
+    # Return the product in the configured backend
+    if nw.Implementation.from_backend(construction_backend) != return_backend:
+        return _df_with_backend(product.collect(), return_backend).lazy()
     return product

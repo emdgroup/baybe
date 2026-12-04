@@ -700,6 +700,17 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
                     f"uses '{lf_backend.__name__}'. Convert the filter dataframe "
                     f"to the matching backend before passing it."
                 )
+
+            # TODO: https://github.com/emdgroup/baybe/issues/974
+            left_schema = lf.collect_schema()
+            filter_casts = {
+                column: left_schema[column]
+                for column in other.columns
+                if column in left_schema and left_schema[column] != other.schema[column]
+            }
+            if filter_casts:
+                other = other.cast(filter_casts)
+
             return lf.join(other.lazy(), on=other.columns, how="semi")
 
         case _:
@@ -926,10 +937,23 @@ def _df_with_backend(obj: _SeriesOrFrameT, backend: IntoBackend, /) -> _SeriesOr
     if incoming == target:
         return obj
 
+    if {incoming, target} == {nw.Implementation.PANDAS, nw.Implementation.POLARS}:
+        import polars as pl
+
+        native_obj = obj.to_native()
+        if incoming == nw.Implementation.POLARS:
+            converted = native_obj.to_pandas()
+        else:
+            converted = pl.from_pandas(native_obj, rechunk=False, nan_to_null=True)
+
+        if isinstance(obj, nw.Series):
+            return nw.from_native(converted, series_only=True)
+        return nw.from_native(converted)
+
     if isinstance(obj, nw.Series):
         name = obj.name
-        return nw.from_dict(obj.to_frame().to_dict(), backend=backend)[name]  # type: ignore[return-value]
-    return nw.from_dict(obj.to_dict(), backend=backend)  # type: ignore[return-value]
+        return nw.from_dict(obj.to_frame().to_dict(), backend=backend)[name]
+    return nw.from_dict(obj.to_dict(), backend=backend)
 
 
 def _df_equals(
