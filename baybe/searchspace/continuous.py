@@ -761,7 +761,8 @@ class SubspaceContinuous(SerialMixin):
             ValueError: If a single string is passed instead of a collection of names.
 
         Returns:
-            The named parameters.
+            The named parameters, in the order of the subspace parameters
+            (independent of the order of the given names).
         """
         if isinstance(names, str):
             raise ValueError(

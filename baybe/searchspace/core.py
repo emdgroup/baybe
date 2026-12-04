@@ -547,7 +547,8 @@ class SearchSpace(SerialMixin):
             names: Collection of parameter names.
 
         Returns:
-            The named parameters.
+            The named parameters, in the order of the search space parameters
+            (independent of the order of the given names).
         """
         return self.discrete.get_parameters_by_name(
             names
