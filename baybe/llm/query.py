@@ -5,16 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
-from baybe._llm._validation import check_reserved_keys
-from baybe._llm.exceptions import (
-    LLMMalformedResponseError,
-    LLMResponseError,
-    LLMTruncatedResponseError,
-)
-from baybe.exceptions import (
+from baybe.llm._validation import check_reserved_keys
+from baybe.llm.exceptions import (
     LLMAuthenticationError,
     LLMCallError,
+    LLMMalformedResponseError,
     LLMRecoveryFailedError,
+    LLMResponseError,
+    LLMTruncatedResponseError,
 )
 
 _T = TypeVar("_T")

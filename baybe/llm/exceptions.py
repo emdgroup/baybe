@@ -7,10 +7,11 @@ from collections.abc import Collection
 
 from typing_extensions import override
 
-from baybe.constraints.discrete import DiscreteBatchConstraint
-from baybe.exceptions import LLMError
-
 ##### Warnings #####
+
+
+class LLMResponseWarning(UserWarning):
+    """A language model response did not fully meet the request."""
 
 
 class LLMSensitiveArgumentWarning(UserWarning):
@@ -18,6 +19,26 @@ class LLMSensitiveArgumentWarning(UserWarning):
 
 
 ##### Exceptions #####
+
+
+class LLMError(Exception):
+    """A language model interaction failed."""
+
+
+class LLMCallError(LLMError):
+    """The call to the language model failed before producing a response.
+
+    Raised for failures such as network errors, rate limiting, timeouts, or an
+    unknown model identifier, where no response is returned to process.
+    """
+
+
+class LLMAuthenticationError(LLMCallError):
+    """Authentication with the language model provider failed."""
+
+
+class LLMRecoveryFailedError(LLMError):
+    """No usable response was produced, even after the recovery attempt."""
 
 
 class LLMResponseError(LLMError, ABC):
@@ -90,16 +111,24 @@ class LLMUnknownParameterError(LLMResponseError):
 class LLMBatchConstraintValidationError(LLMResponseError):
     """A language model response violated a batch constraint of the search space."""
 
-    def __init__(self, message: str, /, *, parameters: Collection[str]) -> None:
+    def __init__(
+        self,
+        message: str,
+        /,
+        *,
+        parameters: Collection[str],
+        constraint_name: str,
+    ) -> None:
         super().__init__(message)
         self.parameters = parameters
+        self.constraint_name = constraint_name
 
     @property
     @override
     def recovery_instruction(self) -> str:
         return (
             f"Your previous response violated the "
-            f"'{DiscreteBatchConstraint.__name__}' constraint on parameters "
+            f"'{self.constraint_name}' constraint on parameters "
             f"{list(self.parameters)}. Ensure all recommendations satisfy this "
             f"constraint."
         )

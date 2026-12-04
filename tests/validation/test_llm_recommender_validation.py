@@ -5,8 +5,8 @@ import warnings
 import pytest
 from pytest import param
 
-from baybe._llm.exceptions import LLMSensitiveArgumentWarning
 from baybe._optional.info import LLM_INSTALLED
+from baybe.llm.exceptions import LLMSensitiveArgumentWarning
 from baybe.recommenders import (
     RandomRecommender,
     SequentialMetaRecommender,

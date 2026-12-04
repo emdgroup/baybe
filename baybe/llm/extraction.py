@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 import cattrs
 from cattrs.strategies import configure_union_passthrough
 
-from baybe._llm.exceptions import LLMMalformedResponseError
+from baybe.llm.exceptions import LLMMalformedResponseError
 
 _T = TypeVar("_T")
 

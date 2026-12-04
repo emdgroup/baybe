@@ -2,18 +2,18 @@
 
 import pytest
 
-from baybe._llm.exceptions import (
+from baybe.constraints.continuous import ContinuousLinearConstraint
+from baybe.constraints.discrete import DiscreteBatchConstraint
+from baybe.llm.exceptions import (
     LLMBatchConstraintValidationError,
     LLMBatchSizeError,
     LLMDuplicateRecommendationsError,
     LLMIneligiblePointsError,
     LLMMalformedResponseError,
+    LLMResponseWarning,
     LLMUnknownParameterError,
 )
-from baybe._llm.extraction import extract_payload
-from baybe.constraints.continuous import ContinuousLinearConstraint
-from baybe.constraints.discrete import DiscreteBatchConstraint
-from baybe.exceptions import LLMResponseWarning
+from baybe.llm.extraction import extract_payload
 from baybe.parameters import (
     CategoricalParameter,
     NumericalContinuousParameter,

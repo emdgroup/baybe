@@ -4,8 +4,8 @@ from collections.abc import Collection
 
 import hypothesis.strategies as st
 
-from baybe._llm._validation import RESERVED_LITELLM_KEYS, find_secret_like_keys
 from baybe._optional.info import LLM_INSTALLED
+from baybe.llm._validation import RESERVED_LITELLM_KEYS, find_secret_like_keys
 from baybe.recommenders.naive import NaiveHybridSpaceRecommender
 from baybe.recommenders.pure.base import PureRecommender
 from baybe.recommenders.pure.bayesian.base import BayesianRecommender

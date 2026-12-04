@@ -8,16 +8,17 @@ import pytest
 from pytest import param
 
 from baybe import Campaign
-from baybe._llm.exceptions import (
-    LLMBatchSizeError,
-    LLMMalformedResponseError,
-    LLMSensitiveArgumentWarning,
-)
 from baybe._optional.info import LLM_INSTALLED
 from baybe.constraints import (
     DiscreteCustomConstraint,
 )
-from baybe.exceptions import IncompatibilityError, LLMRecoveryFailedError
+from baybe.exceptions import IncompatibilityError
+from baybe.llm.exceptions import (
+    LLMBatchSizeError,
+    LLMMalformedResponseError,
+    LLMRecoveryFailedError,
+    LLMSensitiveArgumentWarning,
+)
 from baybe.objectives import SingleTargetObjective
 from baybe.recommenders.pure.llm._prompts import make_prompt
 from baybe.recommenders.pure.llm.llm import LLMRecommender

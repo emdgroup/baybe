@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from baybe._llm.exceptions import LLMSensitiveArgumentWarning
+from baybe.llm.exceptions import LLMSensitiveArgumentWarning
 
 if TYPE_CHECKING:
     from attrs import Attribute

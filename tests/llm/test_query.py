@@ -7,14 +7,15 @@ from unittest.mock import Mock, call, patch
 import pytest
 from pytest import param
 
-from baybe._llm.exceptions import LLMMalformedResponseError, LLMTruncatedResponseError
-from baybe._llm.query import query_model, query_model_with_recovery
 from baybe._optional.info import LLM_INSTALLED
-from baybe.exceptions import (
+from baybe.llm.exceptions import (
     LLMAuthenticationError,
     LLMCallError,
+    LLMMalformedResponseError,
     LLMRecoveryFailedError,
+    LLMTruncatedResponseError,
 )
+from baybe.llm.query import query_model, query_model_with_recovery
 from tests.llm._mock import PATCH_TARGET, mock_response
 
 if not LLM_INSTALLED:

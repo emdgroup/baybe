@@ -3,8 +3,8 @@
 import pytest
 from hypothesis import given
 
-from baybe._llm.exceptions import LLMSensitiveArgumentWarning
 from baybe._optional.info import LLM_INSTALLED
+from baybe.llm.exceptions import LLMSensitiveArgumentWarning
 from baybe.recommenders.pure.base import PureRecommender
 from baybe.recommenders.pure.llm.llm import LLMRecommender
 from tests.hypothesis_strategies.recommenders import pure_recommenders
