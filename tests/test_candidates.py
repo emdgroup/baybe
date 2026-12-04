@@ -19,7 +19,7 @@ from baybe.parameters import (
 )
 from baybe.searchspace.candidates import (
     CandidatesProtocol,
-    EmptyCandidates,
+    NullCandidates,
     ProductCandidates,
     TableCandidates,
 )
@@ -37,9 +37,9 @@ c_sub = DiscreteSelectionConstraint(
 edf = pd.DataFrame()
 
 
-def test_empty_candidates():
-    """EmptyCandidates has no parameters, is finite, and yields an empty lazy frame."""
-    candidates = EmptyCandidates()
+def test_null_candidates():
+    """NullCandidates has no parameters, is finite, and yields an empty lazy frame."""
+    candidates = NullCandidates()
     candidates_ldf = candidates._to_lazy()
     candidates_df = candidates_ldf.collect()
 
@@ -238,9 +238,9 @@ def _assert_candidate_rows(
     )
 
 
-def test_empty_candidates_filter():
-    """Filtering empty candidates returns the sentinel itself."""
-    candidates = EmptyCandidates()
+def test_null_candidates_filter():
+    """Filtering null candidates returns the sentinel itself."""
+    candidates = NullCandidates()
 
     assert candidates.filter(nw.col("disc") == 1) is candidates
     assert candidates.filter(nw.col("disc") == 1, complement=True) is candidates
@@ -355,10 +355,10 @@ def test_candidates_filter_invalid(candidates, filter_, complement):
         pytest.param([True, False], id="boolean_mask"),
     ],
 )
-def test_empty_candidates_filter_invalid(filter_):
+def test_null_candidates_filter_invalid(filter_):
     """Unsupported filter criteria raise a TypeError instead of being ignored."""
     with pytest.raises(TypeError, match="as 'filters'"):
-        EmptyCandidates().filter(filter_)
+        NullCandidates().filter(filter_)
 
 
 @pytest.mark.parametrize(

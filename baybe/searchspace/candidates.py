@@ -90,7 +90,7 @@ def _filter_candidates(
 
 
 @define(frozen=True)
-class EmptyCandidates(CandidatesProtocol):
+class NullCandidates(CandidatesProtocol):
     """Sentinel class representing an empty candidate set with no parameters."""
 
     @override

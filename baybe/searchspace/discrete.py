@@ -29,7 +29,7 @@ from baybe.parameters.base import DiscreteParameter
 from baybe.parameters.utils import get_parameters_from_dataframe
 from baybe.searchspace.candidates import (
     CandidatesProtocol,
-    EmptyCandidates,
+    NullCandidates,
     ProductCandidates,
     TableCandidates,
     _get_invalid_configurations,
@@ -162,7 +162,7 @@ class SubspaceDiscrete(SerialMixin):
             candidates = (
                 TableCandidates(parameters, normalize_input_dtypes(exp_rep, parameters))
                 if parameters
-                else EmptyCandidates()
+                else NullCandidates()
             )
 
         # --- comp_rep ---
@@ -237,7 +237,7 @@ class SubspaceDiscrete(SerialMixin):
     @classmethod
     def empty(cls) -> Self:
         """Create an empty discrete subspace."""
-        return cls(candidates=EmptyCandidates())
+        return cls(candidates=NullCandidates())
 
     @classmethod
     def from_parameter(cls, parameter: DiscreteParameter) -> Self:
@@ -281,7 +281,7 @@ class SubspaceDiscrete(SerialMixin):
             # we validate here using the existing utility to reject non-empty constraint
             # sets with the usual error message
             validate_constraints(filtering_constraints, parameters)
-            candidates = EmptyCandidates()
+            candidates = NullCandidates()
 
         return cls(
             candidates=candidates,
@@ -1008,7 +1008,7 @@ def _structure_subspace_discrete(specs: dict, cls: type) -> SubspaceDiscrete:
         )
         exp_rep_df = converter.structure(specs.pop("exp_rep"), pd.DataFrame)
         candidates = (
-            TableCandidates(parameters, exp_rep_df) if parameters else EmptyCandidates()
+            TableCandidates(parameters, exp_rep_df) if parameters else NullCandidates()
         )
         specs["candidates"] = converter.unstructure(
             candidates,
