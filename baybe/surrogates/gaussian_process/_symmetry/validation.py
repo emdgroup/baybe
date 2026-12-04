@@ -57,17 +57,24 @@ def validate_symmetries(symmetries: Collection[Symmetry], /) -> None:
     # over reflections (in this order). Each wrapper yields a valid kernel, but the
     # invariances only combine if the roles of the involved parameters are compatible:
     #
-    # | Combination                            | Allowed | Reason                     |
-    # |----------------------------------------|---------|----------------------------|
-    # | Parameter permuted/mirrored repeatedly | No      | Transformations interfere  |
-    # | Mirrored causing parameter             | No      | Reflection flips activity  |
-    # | Causing parameter affected (chain)     | No      | Inactive value still counts|
-    # | Permuted/mirrored affected parameter   | Yes     | Fixed when inactive        |
-    # | Parameter in several dependencies      | Yes     | Fixed if any is inactive   |
-    # | Dependencies changed by a permutation  | No      | Gated kernel not invariant |
+    # | Combination                          | Allowed | Kind                       |
+    # |--------------------------------------|---------|----------------------------|
+    # | Parameter permuted/mirrored by       | No      | Implementation limitation  |
+    # | several symmetries                   |         |                            |
+    # | Mirrored causing parameter           | No      | Fundamental, unless the    |
+    # |                                      |         | condition is symmetric     |
+    # | Causing parameter affected by        | No      | Implementation limitation  |
+    # | another dependency (chain)           |         |                            |
+    # | Permuted/mirrored affected parameter | Yes     | -                          |
+    # | Parameter in several dependencies    | Yes     | -                          |
+    # | Dependencies not closed under a      | No      | Fundamental                |
+    # | permutation                          |         |                            |
+    # | Permutation group > 5 positions      | No      | Implementation limitation  |
     #
-    # The last rule requires that renaming the parameters of a dependency according to
-    # any permutation yields another existing dependency with an identical condition.
+    # The reasons are explained in the "Invariant Kernels" section of the user guide on
+    # symmetries. The closedness rule requires that renaming the parameters of a
+    # dependency according to any permutation yields another existing dependency with
+    # an identical condition.
     # This enables slot-based mixtures: Permuting the groups
     # [["Solvent_1", "Solvent_2"], ["Fraction_1", "Fraction_2"]] together with the
     # dependencies "Fraction_i > 0 -> Solvent_i" for all slots i is valid, since

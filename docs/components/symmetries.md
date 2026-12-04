@@ -123,19 +123,30 @@ hyperparameters, and $D$ dependencies require $2^D$ kernel evaluations. The
 {attr}`~baybe.symmetries.dependency.DependencySymmetry.n_discretization_points` setting
 is only relevant for data augmentation.
 
+Symmetries can only be combined if the roles of the involved parameters are
+compatible:
+
+| Combination | Allowed | Reason | Kind |
+|:--|:--|:--|:--|
+| Parameter permuted or mirrored by several symmetries | No | The kernel sums are nested, so the outer sum would have to cover the joint group for the inner invariance to survive | Implementation limitation |
+| Mirrored causing parameter | No | A reflection can move a causing value between the active and inactive range | Fundamental, unless the condition is mirror-symmetric |
+| Causing parameter affected by another dependency (chain) | No | An inactive causing value would still determine downstream activity, which would require propagating activity along the chain | Implementation limitation |
+| Permuted or mirrored affected parameter | Yes | Fixed to a constant when inactive, so the transformation has no effect there | – |
+| Parameter affected by several dependencies | Yes | Fixed if any of them is inactive | – |
+| Dependencies not closed under a permutation | No | Invariance under a permutation π with dependency d implies dependency π(d), so the dependencies would contradict the permutation | Fundamental (must be stated explicitly) |
+| Permutation group with more than five positions | No | The kernel sums over all n! permutations | Implementation limitation (cost) |
+
+Closedness under permutations enables slot-based mixtures, where the substance labels
+and amounts of all slots are permuted together and each label only matters if the
+amount of its slot is positive. Combinations that are not supported can still be
+handled via [data augmentation](#data-augmentation).
+
 ```{admonition} Requirements and Limitations
 :class: warning
-* Symmetries can only be combined if their parameter roles are compatible: A parameter
-  can be permuted or mirrored by at most one symmetry, a mirrored parameter cannot
-  cause a dependency, a causing parameter cannot be affected by another dependency,
-  and permuting the parameters of a dependency must yield another existing dependency
-  with an identical condition. The latter enables slot-based mixtures, where the
-  substance labels and amounts of all slots are permuted together and each label only
-  matters if the amount of its slot is positive.
+* Symmetries can only be combined as described in the table above.
 * Symmetries can only involve regular parameters, e.g. no
   {class}`~baybe.parameters.categorical.TaskParameter`.
-* Permutation groups can have at most five positions. The costs of several symmetries
-  multiply.
+* The costs of several symmetries multiply.
 * The kernel must be able to treat permuted parameters alike. For instance, permuted
   parameters with different kernel overrides or a kernel restricted to only some of
   them raise an error.
