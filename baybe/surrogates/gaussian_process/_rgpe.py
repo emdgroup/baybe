@@ -15,6 +15,7 @@ from botorch.models.transforms.outcome import Standardize
 from botorch.models.utils import gpt_posterior_settings
 from botorch.posteriors import GPyTorchPosterior
 from gpytorch.distributions import MultivariateNormal
+from gpytorch.likelihoods import GaussianLikelihood
 from torch import Tensor
 from torch.nn import ModuleList
 from typing_extensions import Self, override
@@ -25,7 +26,6 @@ if TYPE_CHECKING:
     from botorch.acquisition.objective import PosteriorTransform
     from botorch.models import SingleTaskGP
     from botorch.posteriors import Posterior
-    from gpytorch.likelihoods import GaussianLikelihood
     from linear_operator.operators import LinearOperator
 
     from baybe.searchspace import SearchSpace
@@ -113,7 +113,8 @@ def _sample_loocv_predictions(model: SingleTaskGP, n_samples: int, /) -> Tensor:
         # Double precision is used throughout, since the rank-one correction is prone
         # to cancellation errors
         prior = model.forward(train_x)
-        noisy_prior = cast("MultivariateNormal", model.likelihood(prior, [train_x]))
+        noisy_prior = model.likelihood(prior, [train_x])
+        assert isinstance(noisy_prior, MultivariateNormal)
         mean = prior.mean.double()
         kernel = (
             cast("LinearOperator", prior.lazy_covariance_matrix).to_dense().double()
@@ -456,8 +457,9 @@ class RGPEModel(Model):
                 )
             else:
                 # The likelihood noise lives in the standardized target space
-                target = self._members[self.target_index]
-                noise = cast("GaussianLikelihood", target.likelihood).noise
+                likelihood = self._members[self.target_index].likelihood
+                assert isinstance(likelihood, GaussianLikelihood)  # ensured by the GP fit
+                noise = likelihood.noise
             covariance = covariance + noise * torch.eye(
                 covariance.shape[-1], dtype=covariance.dtype, device=covariance.device
             )
@@ -473,7 +475,8 @@ class RGPEModel(Model):
 def _compute_outcome_noise(model: SingleTaskGP, /) -> Tensor:
     """Compute a member's observation noise in original outcome units."""
     # The likelihood noise lives in the member's standardized output space
-    likelihood = cast("GaussianLikelihood", model.likelihood)
+    likelihood = model.likelihood
+    assert isinstance(likelihood, GaussianLikelihood)  # ensured by the GP fit
     outcome_transform = model.outcome_transform
     assert isinstance(outcome_transform, Standardize)  # ensured by the GP fit
     return likelihood.noise * outcome_transform.stdvs.squeeze(-1) ** 2
