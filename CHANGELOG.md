@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
-- `symmetries` attribute of `GaussianProcessSurrogate` (also accepted by
+- `symmetries` attribute to `GaussianProcessSurrogate` (also accepted by
   `GaussianProcessSurrogate.from_preset`) for enforcing symmetries via invariant
   kernels, making the model predictions exactly invariant
 - `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
