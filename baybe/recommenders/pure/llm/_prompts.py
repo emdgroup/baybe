@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, TypedDict
 
 import pandas as pd
 
-from baybe._llm.exceptions import LLMResponseError
-from baybe._llm.rendering import render_template, to_json_lines, to_prompt_dict
+from baybe.llm._rendering import render_template, to_json_lines, to_prompt_dict
+from baybe.llm.exceptions import LLMResponseError
 from baybe.recommenders.pure.llm._schema import _response_format
 from baybe.searchspace import SearchSpace
 from baybe.transformations.base import Transformation

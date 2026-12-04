@@ -3,59 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
-from baybe._llm.exceptions import (
+from baybe.llm._validation import check_reserved_keys
+from baybe.llm.exceptions import (
+    LLMAuthenticationError,
+    LLMCallError,
     LLMMalformedResponseError,
+    LLMRecoveryFailedError,
     LLMResponseError,
     LLMTruncatedResponseError,
 )
-from baybe.exceptions import (
-    LLMAuthenticationError,
-    LLMCallError,
-    LLMRecoveryFailedError,
-)
-
-if TYPE_CHECKING:
-    from attrs import Attribute
 
 _T = TypeVar("_T")
-
-RESERVED_LITELLM_KEYS = frozenset({"model", "messages", "stream"})
-"""LiteLLM arguments controlled by BayBE that must not be overridden by users.
-
-The model and messages are set explicitly, and the response must not be streamed since
-it is parsed as a whole.
-"""
-
-
-def _check_reserved_keys(args: Mapping[str, Any], name: str, /) -> None:
-    """Reject LiteLLM arguments that BayBE controls itself.
-
-    Args:
-        args: The LiteLLM arguments to check.
-        name: The name of the argument mapping, used in the error message.
-
-    Raises:
-        ValueError: If at least one reserved key is present.
-    """
-    if conflicts := RESERVED_LITELLM_KEYS & set(args):
-        raise ValueError(
-            f"'{name}' must not contain keys that are controlled by "
-            f"BayBE itself: {sorted(conflicts)}."
-        )
-
-
-def validate_litellm_args(  # noqa: DOC101, DOC103
-    _: Any, attribute: Attribute, value: Any
-) -> None:
-    """Validate that LiteLLM arguments do not contain reserved keys."""
-    _check_reserved_keys(value, attribute.alias or attribute.name)
 
 
 def query_model(
     prompt: str,
     /,
+    *,
     model: str,
     litellm_args: Mapping[str, Any] | None = None,
 ) -> str:
@@ -70,7 +36,8 @@ def query_model(
         The raw text content of the model response.
 
     Raises:
-        ValueError: If ``litellm_args`` contains a reserved key.
+        ValueError: If ``litellm_args`` contains a reserved key or the arguments
+            passed to LiteLLM are invalid.
         LLMAuthenticationError: If authentication with the provider fails.
         LLMCallError: If the call fails for another reason (e.g. network, rate
             limiting, timeout, unknown model) before a response is produced.
@@ -79,7 +46,7 @@ def query_model(
         LLMTruncatedResponseError: If the response was cut off by the output token
             limit.
     """
-    _check_reserved_keys(litellm_args or {}, "litellm_args")
+    check_reserved_keys(litellm_args or {}, "litellm_args")
 
     from baybe._optional.llm import AuthenticationError, completion
 
@@ -95,14 +62,21 @@ def query_model(
             f"({type(e).__name__}): {e}. Check the API credentials for model "
             f"'{model}' (e.g. the provider's API key environment variable)."
         ) from e
+    except (TypeError, ValueError) as e:
+        raise ValueError(
+            f"Invalid argument to the language model call "
+            f"({type(e).__name__}): {e}. Check the model identifier '{model}' "
+            f"and the provided LiteLLM arguments."
+        ) from e
     except Exception as e:
         raise LLMCallError(
             f"The call to the language model failed ({type(e).__name__}): {e}. "
-            f"Check your network connection and the model identifier '{model}'."
+            f"Check your network connection, the model identifier '{model}', and "
+            f"the provided LiteLLM arguments."
         ) from e
 
     # NOTE: `completion()` is typed to also return a stream, which lacks `.choices`.
-    #   `query_model` rejects streaming via `RESERVED_LITELLM_KEYS` above, and the
+    #   `query_model` rejects streaming via `check_reserved_keys`, and the
     #   `except` below guards against any other unexpected response type at runtime.
     try:
         choices = response.choices  # pyrefly: ignore[missing-attribute]
@@ -139,25 +113,35 @@ def query_model_with_recovery(
 ) -> _T:
     """Query a language model and recover once from an unusable response.
 
-    The query is repeated exactly once if the first response cannot be used. Call
-    errors are never retried.
+    The query is repeated exactly once if the first response cannot be used. An
+    :class:`~baybe.llm.exceptions.LLMResponseError` raised by either ``query`` or
+    ``parse`` starts the recovery attempt; all other exceptions propagate unchanged.
+    Call errors are never retried.
+
+    Prompts are plain strings, so the callbacks do not support system prompts or
+    multi-turn conversations.
 
     Args:
         prompt: The initial prompt to send to the language model.
-        query: Callable that sends a prompt to the language model and returns the
-            raw response text.
+        query: Callable that sends a prompt to the language model and returns the raw
+            response text. It may signal an unusable response by raising
+            :class:`~baybe.llm.exceptions.LLMResponseError`.
         parse: Callable that turns a raw response into a parsed result and signals an
-            unusable response by raising :class:`LLMResponseError`.
+            unusable response by raising
+            :class:`~baybe.llm.exceptions.LLMResponseError`.
         make_recovery_prompt: Callable that builds the corrective prompt from the
-            error and the previous raw response. The response is ``None`` if the
-            query itself raised.
+            error and the previous raw response. The response is ``None`` if the query
+            itself raised. The returned prompt must be self-contained: model calls are
+            stateless, so it needs to repeat the original context in addition to
+            ``error.recovery_instruction``.
 
     Returns:
         The parsed result of the first usable response.
 
     Raises:
         LLMRecoveryFailedError: If both the initial and the recovery response are
-            unusable.
+            unusable. The recovery error is chained as the cause; the initial error is
+            included in the message.
     """
     content: str | None = None
     try:

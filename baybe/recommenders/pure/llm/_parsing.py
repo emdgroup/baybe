@@ -7,15 +7,15 @@ from typing import cast
 
 import pandas as pd
 
-from baybe._llm.exceptions import (
+from baybe.llm.exceptions import (
     LLMBatchConstraintValidationError,
     LLMBatchSizeError,
     LLMDuplicateRecommendationsError,
     LLMIneligiblePointsError,
+    LLMResponseWarning,
     LLMUnknownParameterError,
 )
-from baybe._llm.extraction import extract_payload
-from baybe.exceptions import LLMResponseWarning
+from baybe.llm.extraction import extract_payload
 from baybe.recommenders.pure.llm._schema import Response
 from baybe.searchspace import SearchSpace
 from baybe.utils.dataframe import normalize_input_dtypes
@@ -132,6 +132,7 @@ def parse_llm_response(
                 f"batch must share the same value, but received "
                 f"{list(unique_values)}.",
                 parameters=constraint.parameters,
+                constraint_name=type(constraint).__name__,
             )
 
     if (n_duplicates := int(df.duplicated().sum())) > 0:

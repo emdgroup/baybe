@@ -114,3 +114,26 @@ add_parameter_noise(measurements, campaign.parameters)
 
 # Now continue the loop, e.g. by adding the measurements...
 ```
+
+## LLM Utilities
+
+The public ``baybe.llm`` package provides reusable building blocks for custom LLM
+workflows. For the recommender's user-facing behavior, see the
+{ref}`LLM recommender <llm_recommender>` section.
+
+* {func}`~baybe.llm.query.query_model`: sends a single prompt through LiteLLM and
+  returns the raw text. Call failures raise
+  {class}`~baybe.llm.exceptions.LLMCallError` or
+  {class}`~baybe.llm.exceptions.LLMAuthenticationError`; unusable responses raise
+  {class}`~baybe.llm.exceptions.LLMResponseError` subclasses.
+* {func}`~baybe.llm.query.query_model_with_recovery`: runs a query/parse cycle and
+  retries exactly once if either step raises an
+  {class}`~baybe.llm.exceptions.LLMResponseError`. Call errors are not retried, and a
+  second unusable response raises
+  {class}`~baybe.llm.exceptions.LLMRecoveryFailedError`.
+* {func}`~baybe.llm.extraction.extract_payload`: extracts the last JSON object
+  matching an ``attrs`` schema from free-form model output. Primitive values are
+  validated strictly, without implicit type coercion.
+
+All LLM exceptions and warnings are public in {mod}`baybe.llm.exceptions`; see the API
+reference for the full hierarchy and the recovery-instruction contract.

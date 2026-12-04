@@ -5,8 +5,8 @@ import gc
 import pytest
 from attrs import define
 
-from baybe._llm.exceptions import LLMMalformedResponseError
-from baybe._llm.extraction import extract_payload
+from baybe.llm.exceptions import LLMMalformedResponseError
+from baybe.llm.extraction import extract_payload
 
 
 @define
@@ -18,6 +18,13 @@ class _Item:
 @define
 class _Payload:
     items: list[_Item]
+
+
+@define
+class _TypedPayload:
+    count: int
+    ratio: float
+    enabled: bool
 
 
 _PAYLOAD = '{"items": [{"name": "a", "count": 1}]}'
@@ -72,6 +79,22 @@ def test_extract_payload(response):
 def test_extract_payload_ignores_extra_keys(response):
     """Extra keys beyond the schema are ignored."""
     assert extract_payload(response, _Payload) == _Payload([_Item("a", 1)])
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param('{"count": "1", "ratio": 1.0, "enabled": true}', id="string_int"),
+        pytest.param('{"count": 1, "ratio": 1, "enabled": true}', id="int_for_float"),
+        pytest.param(
+            '{"count": 1, "ratio": 1.0, "enabled": "false"}', id="string_bool"
+        ),
+    ],
+)
+def test_extract_payload_rejects_inexact_primitive_types(response):
+    """Primitive values that do not match the schema types are rejected."""
+    with pytest.raises(LLMMalformedResponseError):
+        extract_payload(response, _TypedPayload)
 
 
 @pytest.mark.parametrize(
