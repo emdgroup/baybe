@@ -174,10 +174,14 @@ class ProductCandidates(CandidatesProtocol):
                     inverted = ~filter_.fill_null(False)
                     return evolve(self, filters=self.filters + (inverted,))
 
-        # TODO: Complementing a conjunction of multiple filtering constraints amounts
-        #   to a disjunction (De Morgan), which is not yet expressible as a single
-        #   `DiscreteFilteringConstraint`. A `DiscreteOrConstraint` combinator or
-        #   similar could close this gap; until then, fall back to a lazy table.
+        if len(filters) > 1:
+            # TODO: Support complemented filter combinations via a composite
+            #  constraint. For row-wise filters, this is a disjunction (De Morgan).
+            raise NotImplementedError(
+                "Complementing multiple filters is not supported for product "
+                "candidates."
+            )
+
         return _filter_candidates(self, *filters, complement=complement)
 
     @override

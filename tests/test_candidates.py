@@ -308,8 +308,16 @@ def fixture_candidates(request):
         ),
     ],
 )
-def test_candidates_filter(candidates, filters, complement, expected):
-    """Filtering yields the same rows for all candidate representations."""
+def test_candidates_filter(candidates, filters, complement, expected, request):
+    """Supported filtering yields the same rows for all candidate representations."""
+    if isinstance(candidates, ProductCandidates) and complement and len(filters) > 1:
+        request.node.add_marker(
+            pytest.mark.xfail(
+                reason="Product candidates cannot yet complement multiple filters.",
+                raises=NotImplementedError,
+                strict=True,
+            )
+        )
     filtered = candidates.filter(*filters, complement=complement)
     _assert_candidate_rows(filtered, expected[complement])
 
@@ -380,7 +388,7 @@ def test_table_candidates_filter_invalid_expression(dataframe_factory, filter_):
 
 
 def test_product_candidates_filter_representation():
-    """ProductCandidates remains symbolic except for multi-filter complements."""
+    """Supported constraint and expression filters remain symbolic."""
     candidates = ProductCandidates([p_disc, p_disc2])
     expr = nw.col("disc") == 1
 
@@ -388,4 +396,3 @@ def test_product_candidates_filter_representation():
     assert isinstance(candidates.filter(expr, complement=True), ProductCandidates)
     assert isinstance(candidates.filter(c_sum), ProductCandidates)
     assert isinstance(candidates.filter(c_sum, complement=True), ProductCandidates)
-    assert isinstance(candidates.filter(expr, c_sum, complement=True), TableCandidates)
