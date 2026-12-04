@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
+from baybe._llm._validation import check_reserved_keys
 from baybe._llm.exceptions import (
     LLMMalformedResponseError,
     LLMResponseError,
@@ -16,41 +17,7 @@ from baybe.exceptions import (
     LLMRecoveryFailedError,
 )
 
-if TYPE_CHECKING:
-    from attrs import Attribute
-
 _T = TypeVar("_T")
-
-RESERVED_LITELLM_KEYS = frozenset({"model", "messages", "stream"})
-"""LiteLLM arguments controlled by BayBE that must not be overridden by users.
-
-The model and messages are set explicitly, and the response must not be streamed since
-it is parsed as a whole.
-"""
-
-
-def _check_reserved_keys(args: Mapping[str, Any], name: str, /) -> None:
-    """Reject LiteLLM arguments that BayBE controls itself.
-
-    Args:
-        args: The LiteLLM arguments to check.
-        name: The name of the argument mapping, used in the error message.
-
-    Raises:
-        ValueError: If at least one reserved key is present.
-    """
-    if conflicts := RESERVED_LITELLM_KEYS & set(args):
-        raise ValueError(
-            f"'{name}' must not contain keys that are controlled by "
-            f"BayBE itself: {sorted(conflicts)}."
-        )
-
-
-def validate_litellm_args(  # noqa: DOC101, DOC103
-    _: Any, attribute: Attribute, value: Any
-) -> None:
-    """Validate that LiteLLM arguments do not contain reserved keys."""
-    _check_reserved_keys(value, attribute.alias or attribute.name)
 
 
 def query_model(
@@ -81,7 +48,7 @@ def query_model(
         LLMTruncatedResponseError: If the response was cut off by the output token
             limit.
     """
-    _check_reserved_keys(litellm_args or {}, "litellm_args")
+    check_reserved_keys(litellm_args or {}, "litellm_args")
 
     from baybe._optional.llm import AuthenticationError, completion
 
@@ -111,7 +78,7 @@ def query_model(
         ) from e
 
     # NOTE: `completion()` is typed to also return a stream, which lacks `.choices`.
-    #   `query_model` rejects streaming via `RESERVED_LITELLM_KEYS` above, and the
+    #   `query_model` rejects streaming via `check_reserved_keys`, and the
     #   `except` below guards against any other unexpected response type at runtime.
     try:
         choices = response.choices  # pyrefly: ignore[missing-attribute]

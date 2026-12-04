@@ -8,7 +8,11 @@ import pytest
 from pytest import param
 
 from baybe import Campaign
-from baybe._llm.exceptions import LLMBatchSizeError, LLMMalformedResponseError
+from baybe._llm.exceptions import (
+    LLMBatchSizeError,
+    LLMMalformedResponseError,
+    LLMSensitiveArgumentWarning,
+)
 from baybe._optional.info import LLM_INSTALLED
 from baybe.constraints import (
     DiscreteCustomConstraint,
@@ -104,11 +108,12 @@ def test_completion_arguments_forwarded():
 
 def test_litellm_arg_values_hidden():
     """String representations show the names of LiteLLM args but not their values."""
-    recommender = LLMRecommender(
-        model="test/model",
-        experiment_description="Test.",
-        litellm_args={"api_key": "secret"},
-    )
+    with pytest.warns(LLMSensitiveArgumentWarning):
+        recommender = LLMRecommender(
+            model="test/model",
+            experiment_description="Test.",
+            litellm_args={"api_key": "secret"},
+        )
     assert "api_key" in str(recommender)
     assert "secret" not in str(recommender)
     assert "secret" not in repr(recommender)
