@@ -94,12 +94,11 @@ class PermutationInvariantKernel(Kernel):
         index_maps: For each permutation, the input column used for each column.
     """
 
-    index_maps: Tensor
-    """For each permutation, the input column used for each column."""
-
     def __init__(self, base_kernel: Kernel, index_maps: Sequence[Sequence[int]]):
         super().__init__()
         self.base_kernel = base_kernel
+        # For each permutation, the input column used for each column
+        self.index_maps: Tensor
         self.register_buffer("index_maps", torch.tensor(index_maps))
 
     @override
@@ -398,11 +397,10 @@ class TiedEntries(Module):
             holding its value.
     """
 
-    index: Tensor
-    """For each entry of the expanded tensor, the entry of the reduced tensor."""
-
     def __init__(self, index: Sequence[int]):
         super().__init__()
+        # For each entry of the expanded tensor, the entry of the reduced tensor
+        self.index: Tensor
         self.register_buffer("index", torch.tensor(index))
 
     @override
