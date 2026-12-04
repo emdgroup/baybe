@@ -18,6 +18,7 @@ from narwhals.stable.v2.dependencies import is_into_dataframe
 from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT, IntoSeries
 from typing_extensions import override
 
+from baybe.constraints._dataframe import _DataFrameConstraint
 from baybe.constraints.base import DiscreteFilteringConstraint
 from baybe.exceptions import (
     DeprecationError,
@@ -34,7 +35,6 @@ from baybe.recommenders.meta.base import MetaRecommender
 from baybe.recommenders.meta.sequential import TwoPhaseMetaRecommender
 from baybe.recommenders.pure.bayesian.base import BayesianRecommender
 from baybe.recommenders.pure.nonpredictive.base import NonPredictiveRecommender
-from baybe.searchspace.candidates import TableCandidates
 from baybe.searchspace.core import (
     SearchSpace,
     SearchSpaceType,
@@ -51,7 +51,6 @@ from baybe.utils.conversion import to_string
 from baybe.utils.dataframe import (
     _df_equals,
     _df_with_backend,
-    _fuzzy_anti_join,
     _infer_backend,
 )
 from baybe.utils.validation import (
@@ -718,13 +717,13 @@ class Campaign(SerialMixin):
                     for p in discrete.parameters
                     if isinstance(p, NumericalDiscreteParameter)
                 }
-                filtered = _fuzzy_anti_join(
-                    discrete.get_candidates(), self.measurements, tolerances
+                measurements = nw.from_native(self.measurements, eager_only=True)
+                constraint = _DataFrameConstraint.from_dataframe(
+                    measurements.select(discrete.parameter_names),
+                    exclude=True,
+                    tolerances=tolerances,
                 )
-                discrete = evolve(
-                    discrete,
-                    candidates=TableCandidates(discrete.parameters, filtered),
-                )
+                discrete = discrete.filter(constraint)
 
             searchspace = evolve(self.searchspace, discrete=discrete)
         else:

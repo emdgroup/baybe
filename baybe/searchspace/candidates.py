@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import gc
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import Protocol, assert_never, runtime_checkable
 
 import narwhals.stable.v2 as nw
 from attr.validators import deep_iterable, instance_of, min_len
 from attrs import Attribute, cmp_using, define, evolve, field
+from narwhals.stable.v2.dependencies import is_into_dataframe
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
+from baybe.constraints._dataframe import _DataFrameConstraint
 from baybe.constraints.base import DiscreteFilteringConstraint
 from baybe.exceptions import InfiniteSpaceError
 from baybe.parameters.base import DiscreteParameter
@@ -24,12 +26,10 @@ from baybe.utils.dataframe import (
     Filter,
     _df_equals,
     _filter_dataframe,
+    _to_narwhals_frame,
     _validate_filter_types,
 )
 from baybe.utils.validation import validate_parameter_input
-
-if TYPE_CHECKING:
-    from narwhals.stable.v2.typing import IntoFrame
 
 
 @runtime_checkable
@@ -87,15 +87,6 @@ def _filter_candidates(
     _validate_filter_types(*filters)
     filtered = _filter_dataframe(candidates._to_lazy(), *filters, complement=complement)
     return TableCandidates(candidates.parameters, filtered)
-
-
-def _to_narwhals_frame(dataframe: IntoFrame | _NarwhalsFrame, /) -> _NarwhalsFrame:
-    """Convert a native frame to a Narwhals frame (with narwhals frame passthrough)."""
-    if isinstance(dataframe, (nw.DataFrame, nw.LazyFrame)):
-        frame = dataframe
-    else:
-        frame = nw.from_native(dataframe)
-    return nw.maybe_reset_index(frame)
 
 
 @define(frozen=True)
@@ -161,28 +152,37 @@ class ProductCandidates(CandidatesProtocol):
         if not complement:
             return evolve(self, filters=self.filters + tuple(filters))
 
+        if not filters:
+            # TODO: https://github.com/narwhals-dev/narwhals/issues/4118
+            empty = nw.col(self.parameters[0].name).is_null() & False
+            return evolve(self, filters=self.filters + (empty,))
+
         if len(filters) == 1:
+            filter_ = filters[0]
+            _validate_filter_types(filter_)
             # IMPROVE: Potentially it makes sense to introduce a `negate_filter`
             #    function or even turn the filter type union into an own type declaring
             #    the corresponding methods.
             inverted: DiscreteFilteringConstraint | nw.Expr
-            match filter_ := filters[0]:
+            match filter_:
                 case DiscreteFilteringConstraint():
                     inverted = evolve(filter_, exclude=not filter_.exclude)
-                    return evolve(self, filters=self.filters + (inverted,))
                 case nw.Expr():
                     inverted = ~filter_.fill_null(False)
-                    return evolve(self, filters=self.filters + (inverted,))
+                case _ if is_into_dataframe(filter_):
+                    inverted = _DataFrameConstraint.from_dataframe(
+                        filter_, exclude=True
+                    )
+                case _:
+                    # TODO[typing]: https://github.com/narwhals-dev/narwhals/issues/4064
+                    assert_never(filter_)  # type: ignore
+            return evolve(self, filters=self.filters + (inverted,))
 
-        if len(filters) > 1:
-            # TODO: Support complemented filter combinations via a composite
-            #  constraint. For row-wise filters, this is a disjunction (De Morgan).
-            raise NotImplementedError(
-                "Complementing multiple filters is not supported for product "
-                "candidates."
-            )
-
-        return _filter_candidates(self, *filters, complement=complement)
+        # TODO: Support complemented filter combinations via a composite
+        #  constraint. For row-wise filters, this is a disjunction (De Morgan).
+        raise NotImplementedError(
+            "Complementing multiple filters is not supported for product candidates."
+        )
 
     @override
     def _to_lazy(self) -> nw.LazyFrame:
