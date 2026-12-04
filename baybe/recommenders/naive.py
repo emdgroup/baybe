@@ -32,6 +32,9 @@ class NaiveHybridSpaceRecommender(PureRecommender):
     compatibility: ClassVar[SearchSpaceType] = SearchSpaceType.HYBRID
     # See base class.
 
+    supports_pending_experiments: ClassVar[bool] = True
+    # See base class.
+
     # Object variables
     # TODO This used to be a Union of BayesianRecommender and NonPredictiveRecommender.
     # Due to serialization issues, this was changed to PureRecommender in general.

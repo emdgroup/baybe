@@ -1,6 +1,6 @@
 """Conversion utilities."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from typing import Any, TypeVar
 
@@ -40,6 +40,22 @@ def nonstring_to_tuple(x: Sequence[_T], self: type, field: Attribute) -> tuple[_
             f"must be a sequence but cannot be a string."
         )
     return tuple(x)
+
+
+def to_float_dict(value: Mapping[_T, float], /) -> dict[_T, float]:
+    """Copy a mapping into a dictionary while converting its values to floats.
+
+    Args:
+        value: The mapping to be converted.
+
+    Returns:
+        A new dictionary with the same keys and the values converted to floats.
+
+    Example:
+        >>> to_float_dict({"a": 1, "b": True})
+        {'a': 1.0, 'b': 1.0}
+    """
+    return {key: float(val) for key, val in dict(value).items()}
 
 
 def sort_tuple(values: tuple[_T, ...]) -> tuple[_T, ...]:
