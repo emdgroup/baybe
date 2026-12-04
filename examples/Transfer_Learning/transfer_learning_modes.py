@@ -5,8 +5,8 @@
 # whose relevance for the current campaign is unknown. We show that:
 # * optimizing without historic data easily gets stuck in a local optimum,
 # * pooling all data into a single model is misled by an unrelated campaign,
-# * assuming positively correlated campaigns requires several measurements of the
-#   current campaign to overcome the bias introduced by an unrelated campaign,
+# * assuming positively correlated campaigns is hampered by the bias introduced by
+#   an unrelated campaign,
 # * the rank-weighted ensemble identifies the useful campaign from just a few
 #   measurements of the current campaign.
 
@@ -32,7 +32,7 @@ from examples.utils import create_example_plots
 active_settings.random_seed = 1337
 
 SMOKE_TEST = "SMOKE_TEST" in os.environ
-N_MC_ITERATIONS = 2 if SMOKE_TEST else 30
+N_MC_ITERATIONS = 2 if SMOKE_TEST else 50
 N_DOE_ITERATIONS = 2 if SMOKE_TEST else 12
 N_SOURCE_POINTS = 25  # number of measurements available per historic campaign
 
@@ -57,8 +57,8 @@ def peak(center: float, width: float) -> np.ndarray:
 
 
 true_yields = {
-    "Target": 0.7 * peak(0.25, 0.12) + peak(0.75, 0.05),
-    "Similar": 0.7 * peak(0.27, 0.12) + peak(0.77, 0.05),
+    "Target": 0.6 * peak(0.25, 0.12) + peak(0.75, 0.035),
+    "Similar": 0.6 * peak(0.265, 0.12) + peak(0.765, 0.035),
     "Decoy": 0.7 * peak(0.59, 0.06),
 }
 yields = {
@@ -160,9 +160,9 @@ create_example_plots(ax=ax, base_name="transfer_learning_modes")
 #   substrate and blurs the valley next to the global optimum.
 # * {attr}`~baybe.parameters.enum.TransferLearningMode.POSITIVE_INDEX_KERNEL` assumes
 #   that all campaigns are positively correlated. This does not hold for the decoy,
-#   whose yield peaks where the current substrate performs worst. The model needs
-#   several measurements of the current substrate to overcome this positive
-#   correlation bias.
+#   whose yield peaks where the current substrate performs worst. Even after several
+#   measurements of the current substrate, the model does not always overcome this
+#   positive correlation bias.
 # * {attr}`~baybe.parameters.enum.TransferLearningMode.RGPE` fits one Gaussian process
 #   per campaign and weights them by how well they rank the measurements of the current
 #   substrate. This ranking quickly reveals that the similar campaign is a useful proxy
