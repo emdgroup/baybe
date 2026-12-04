@@ -99,7 +99,7 @@ def _make_kernels(searchspace, symmetries):
     gp = GaussianProcessSurrogate()
     transform = gp._make_input_transform(context)
     kernel = make_symmetric_kernel(
-        symmetries, searchspace, transform, gp._resolve_kernel(context)
+        gp._resolve_kernel(context), symmetries, searchspace, transform
     )
     return kernel, gp._resolve_kernel(context), transform
 
