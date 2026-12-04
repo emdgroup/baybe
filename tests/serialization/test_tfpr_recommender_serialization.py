@@ -1,23 +1,10 @@
 """TFPR recommender serialization tests."""
 
-import hypothesis.strategies as st
 import pytest
-from hypothesis import given
 from pytest import param
 
-from baybe.recommenders import TFPRRecommender, TwoPhaseMetaRecommender
+from baybe.recommenders import TFPRRecommender
 from baybe.serialization import converter
-from tests.hypothesis_strategies.recommenders import tfpr_recommenders
-from tests.serialization.utils import assert_roundtrip_consistency
-
-
-@given(data=st.data())
-def test_tfpr_recommender_roundtrip(data: st.DataObject):
-    """A serialization roundtrip yields an equivalent object."""
-    recommender = data.draw(tfpr_recommenders())
-    # NOTE: Pure recommenders do not provide a JSON interface on their own, so the
-    #   roundtrip is performed via a meta recommender
-    assert_roundtrip_consistency(TwoPhaseMetaRecommender(recommender=recommender))
 
 
 def test_transient_objective_not_serialized():

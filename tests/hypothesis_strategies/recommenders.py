@@ -1,6 +1,6 @@
 """Hypothesis strategies for recommenders."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 
 import hypothesis.strategies as st
 
@@ -43,19 +43,9 @@ def llm_recommenders(draw: st.DrawFn):
 
 
 @st.composite
-def tfpr_recommenders(draw: st.DrawFn, target_names: Sequence[str] | None = None):
-    """Generate :class:`baybe.recommenders.pure.tfpr.TFPRRecommender`.
-
-    Args:
-        draw: Hypothesis draw object.
-        target_names: Optional names of the targets for which the private ranking
-            settings are drawn. If ``None``, the target names are drawn.
-
-    Returns:
-        The drawn recommender.
-    """
-    if target_names is None:
-        target_names = draw(st.lists(target_name_strategy, min_size=2, unique=True))
+def tfpr_recommenders(draw: st.DrawFn):
+    """Generate ``TFPRRecommender`` instances with varied settings."""
+    target_names = draw(st.lists(target_name_strategy, min_size=2, unique=True))
     recommender = TFPRRecommender(
         optimism_lambda=draw(finite_floats(min_value=0.0, max_value=10.0)),
         top_fraction=draw(
@@ -129,6 +119,7 @@ _RECOMMENDERS_EXCLUDED_FROM_AUTOTEST = {LLMRecommender}
 _RECOMMENDER_STRATEGIES = {
     BotorchRecommender: botorch_recommenders,
     NaiveHybridSpaceRecommender: naive_hybrid_recommenders,
+    TFPRRecommender: tfpr_recommenders,
 }
 """Strategies for recommenders with non-trivial configurations.
 
