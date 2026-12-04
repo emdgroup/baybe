@@ -42,7 +42,10 @@ def make_symmetric_kernel(
 
     1. Dependencies: Inputs are only correlated if they share the same pattern of
        active and inactive dependencies, in which case the affected parameters of the
-       inactive dependencies are fixed to a constant.
+       inactive dependencies are fixed to a constant. Their actual values thus never
+       affect the kernel, which keeps it valid and invariant for any base kernel. The
+       effect of the constant itself is explained in
+       :class:`~baybe.surrogates.gaussian_process.components._gpytorch.DependencyGatedKernel`.
     2. Permutations: The hyperparameters of permuted positions are shared and the
        kernel is summed over all permutations of its second input.
     3. Mirrors: The kernel is summed over all reflections of both inputs.
