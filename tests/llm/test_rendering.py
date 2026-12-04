@@ -4,8 +4,8 @@ import pandas as pd
 import pytest
 from pytest import param
 
-from baybe._llm.rendering import _strip_empty, render_template, to_prompt_dict
 from baybe._optional.info import CHEM_INSTALLED, LLM_INSTALLED
+from baybe.llm._rendering import _strip_empty, render_template, to_prompt_dict
 from baybe.parameters import (
     CategoricalParameter,
     CustomDiscreteParameter,

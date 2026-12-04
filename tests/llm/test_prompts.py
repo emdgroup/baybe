@@ -6,13 +6,13 @@ import pandas as pd
 import pytest
 from pytest import param
 
-from baybe._llm.exceptions import LLMMalformedResponseError
 from baybe._optional.info import JINJA2_INSTALLED, LLM_INSTALLED
 from baybe.constraints import (
     ContinuousLinearConstraint,
     DiscreteSelectionConstraint,
     SubSelectionCondition,
 )
+from baybe.llm.exceptions import LLMMalformedResponseError
 from baybe.objectives import (
     DesirabilityObjective,
     ParetoObjective,
