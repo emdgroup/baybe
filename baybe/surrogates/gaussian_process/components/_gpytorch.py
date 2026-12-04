@@ -174,9 +174,19 @@ class DependencyGatedKernel(Kernel):
     """A kernel ignoring the affected parameters of inactive dependencies.
 
     Each input is assigned an activity pattern, i.e. the combination of active and
-    inactive dependencies. Inputs with equal patterns are compared with the base kernel
-    after fixing the affected columns of all inactive dependencies to a constant,
-    inputs with different patterns are uncorrelated.
+    inactive dependencies. The kernel is evaluated in three steps:
+
+    1. In each input, the affected columns of its inactive dependencies are fixed to
+       a constant, so that their values do not matter.
+    2. The base kernel is evaluated once on all pairs of fixed inputs.
+    3. Pairs of inputs with different patterns are set to zero, i.e. uncorrelated.
+
+    Example:
+        For a dependency ``f > 0 -> s`` and the inputs ``a = (1, 0.3)``,
+        ``b = (0, 0.7)`` and ``c = (0, 0.2)``, the inputs ``b`` and ``c`` both become
+        ``(0, 0)``, so their different values of ``s`` are ignored and
+        ``k(b, c) = k(b, b)``. Input ``a`` has a different pattern than ``b`` and
+        ``c`` and is thus uncorrelated with both.
 
     Fixing the columns makes the kernel independent of the values of inactive
     parameters. For stationary base kernels, which only depend on differences of
@@ -304,13 +314,13 @@ class DependencyGatedKernel(Kernel):
             patterns |= active.long() << d
         return patterns
 
-    def _fix_inactive(self, x: Tensor, pattern: int) -> Tensor:
-        """Fix the affected columns of the inactive dependencies of a pattern.
+    def _fix_inactive(self, x: Tensor, patterns: Tensor) -> Tensor:
+        """Fix the affected columns of the inactive dependencies of each input.
 
         Example:
-            For pattern ``0b01`` (dependency 0 active, dependency 1 inactive), the
-            affected columns of dependency 1 are set to :attr:`fill_value`, while those
-            of dependency 0 keep their values.
+            For an input with pattern ``0b01`` (dependency 0 active, dependency 1
+            inactive), the affected columns of dependency 1 are set to
+            :attr:`fill_value`, while those of dependency 0 keep their values.
 
             For pattern ``0b101`` (5), bit ``d`` is read by shifting it to the last
             position and masking out all other bits:
@@ -321,18 +331,21 @@ class DependencyGatedKernel(Kernel):
             * ``d = 2``: ``0b101 >> 2 = 0b001``, ``& 1`` gives ``1`` (active)
 
         Args:
-            x: The input.
-            pattern: The activity pattern index.
+            x: The inputs, of shape ``(..., n, c)``.
+            patterns: The activity pattern of each input, of shape ``(..., n)``.
 
         Returns:
-            A copy of the input with the affected columns of the inactive dependencies
-            replaced.
+            A copy of the inputs with the affected columns of the inactive
+            dependencies of each input replaced.
         """
         x = x.clone()
         for d, columns in enumerate(self.affected_columns):
             # Read bit d: shift it to the last position, then mask out all other bits
-            if not (pattern >> d) & 1:
-                x[..., columns] = self.fill_value
+            active = ((patterns >> d) & 1).bool()
+            # Keep the values of inputs where dependency d is active, fix the others
+            x[..., columns] = torch.where(
+                active[..., None], x[..., columns], self.fill_value
+            )
         return x
 
     @override
@@ -345,32 +358,23 @@ class DependencyGatedKernel(Kernel):
         **params,
     ) -> Tensor | LinearOperator:
         p1, p2 = self._get_patterns(x1), self._get_patterns(x2)
-        values = (
-            (
-                self.base_kernel(
-                    self._fix_inactive(x1, p),
-                    self._fix_inactive(x2, p),
-                    diag,
-                    last_dim_is_batch,
-                    **params,
-                ),
-                p,
-            )
-            for p in range(2 ** len(self.affected_columns))
+
+        # Inputs with equal patterns get the same columns fixed, so a single kernel
+        # evaluation compares all of them correctly. Pairs with different patterns
+        # are compared on differently fixed inputs, but are zeroed out below.
+        k = self.base_kernel(
+            self._fix_inactive(x1, p1),
+            self._fix_inactive(x2, p2),
+            diag,
+            last_dim_is_batch,
+            **params,
         )
+
+        # Keep only pairs of inputs with equal patterns, i.e. inputs with different
+        # patterns are uncorrelated. Shapes: (..., n, 1) == (..., 1, m) -> (..., n, m)
         if diag:
-            return reduce(
-                lambda s, t: s + t, (k * ((p1 == p) & (p2 == p)) for k, p in values)
-            )
-        # Outer AND of the two masks: keep only pairs of inputs that both have
-        # pattern p, shapes (..., n, 1) & (..., 1, m) -> (..., n, m)
-        return reduce(
-            lambda s, t: s + t,
-            (
-                k.to_dense() * ((p1 == p)[..., :, None] & (p2 == p)[..., None, :])
-                for k, p in values
-            ),
-        )
+            return k * (p1 == p2)
+        return k.to_dense() * (p1[..., :, None] == p2[..., None, :])
 
 
 class TiedEntries(Module):
