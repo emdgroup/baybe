@@ -5,8 +5,8 @@ import gc
 import pytest
 from attrs import define
 
-from baybe._llm.exceptions import LLMMalformedResponseError
-from baybe._llm.extraction import extract_payload
+from baybe.llm.exceptions import LLMMalformedResponseError
+from baybe.llm.extraction import extract_payload
 
 
 @define

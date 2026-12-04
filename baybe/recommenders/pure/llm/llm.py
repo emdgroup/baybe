@@ -12,18 +12,18 @@ from attrs import define, field, fields
 from attrs.validators import deep_mapping, instance_of, min_len
 from typing_extensions import override
 
-from baybe._llm._validation import (
-    validate_litellm_args,
-    warn_about_sensitive_litellm_args,
-)
-from baybe._llm.exceptions import LLMResponseError
-from baybe._llm.query import query_model, query_model_with_recovery
 from baybe._optional.info import LLM_INSTALLED
 from baybe.exceptions import (
     IncompatibilityError,
     NotEnoughPointsLeftError,
     OptionalImportError,
 )
+from baybe.llm._validation import (
+    validate_litellm_args,
+    warn_about_sensitive_litellm_args,
+)
+from baybe.llm.exceptions import LLMResponseError
+from baybe.llm.query import query_model, query_model_with_recovery
 from baybe.objectives.base import Objective
 from baybe.recommenders.pure.base import PureRecommender
 from baybe.recommenders.pure.llm._parsing import parse_llm_response
@@ -85,7 +85,7 @@ class LLMRecommender(PureRecommender):
     The arguments are passed through to LiteLLM unchanged and may contain arbitrary
     values. Since they may include sensitive information, their values are not shown in
     string representations, and keys that look like credentials trigger an
-    :class:`~baybe._llm.exceptions.LLMSensitiveArgumentWarning`. Credential-like
+    :class:`~baybe.llm.exceptions.LLMSensitiveArgumentWarning`. Credential-like
     values are nevertheless stored in plain text when the object is serialized. Prefer
     configuring credentials via the environment variables that LiteLLM reads
     automatically based on the model prefix (e.g. ``OPENAI_API_KEY``,

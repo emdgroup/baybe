@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then switches to another recommender, the latter alternates between the two
 
 ### Changed
+- The private `baybe._llm` package is now the public `baybe.llm` package, exposing
+  `query_model`, `query_model_with_recovery`, `extract_payload`, and the consolidated
+  LLM exception and warning hierarchy
 - `LLMRecommender.litellm_args` now accepts arbitrary keys, warns about
   credential-like key names, and is included in serialization; the keys `model`,
   `messages`, and `stream` remain reserved
