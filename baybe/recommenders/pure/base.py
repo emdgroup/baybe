@@ -22,7 +22,8 @@ from baybe.searchspace import SearchSpace
 from baybe.searchspace.continuous import SubspaceContinuous
 from baybe.searchspace.core import SearchSpaceType
 from baybe.searchspace.discrete import SubspaceDiscrete
-from baybe.serialization.core import add_type, converter
+from baybe.serialization import SerialMixin
+from baybe.serialization.core import converter
 from baybe.utils.boolean import is_abstract
 from baybe.utils.validation import preprocess_dataframe, validate_object_names
 
@@ -36,7 +37,7 @@ _DEPRECATION_ERROR_MESSAGE = (
 #   to use `register_hooks`. Probably, we need to update our documentation and
 #   explain how to work around that before we re-enable slots.
 @define(slots=False)
-class PureRecommender(ABC, RecommenderProtocol):
+class PureRecommender(ABC, RecommenderProtocol, SerialMixin):
     """Abstract base class for all pure recommenders."""
 
     compatibility: ClassVar[SearchSpaceType]
@@ -310,25 +311,18 @@ class PureRecommender(ABC, RecommenderProtocol):
         return rec
 
 
-@converter.register_unstructure_hook_factory(lambda x: issubclass(x, PureRecommender))
+@converter.register_unstructure_hook_factory(
+    lambda x: issubclass(x, PureRecommender) and not is_abstract(x)
+)
 def _(cls: type[PureRecommender]) -> Callable[[PureRecommender], dict[str, Any]]:
     """Deprecation mechanism for allow_* flags."""  # noqa: D401
-
-    def drop_deprecated_flags(obj: PureRecommender, /) -> dict[str, Any]:
-        fn = make_dict_unstructure_fn(
-            cls,
-            converter,
-            _deprecated_allow_repeated_recommendations=cattrs.override(omit=True),
-            _deprecated_allow_recommending_already_measured=cattrs.override(omit=True),
-            _deprecated_allow_recommending_pending_experiments=cattrs.override(
-                omit=True
-            ),
-        )
-        if is_abstract(cls):
-            fn = add_type(fn)
-        return fn(obj)
-
-    return drop_deprecated_flags
+    return make_dict_unstructure_fn(
+        cls,
+        converter,
+        _deprecated_allow_repeated_recommendations=cattrs.override(omit=True),
+        _deprecated_allow_recommending_already_measured=cattrs.override(omit=True),
+        _deprecated_allow_recommending_pending_experiments=cattrs.override(omit=True),
+    )
 
 
 # Collect leftover original slotted classes processed by `attrs.define`
