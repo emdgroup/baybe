@@ -16,6 +16,7 @@ from botorch.models.utils import gpt_posterior_settings
 from botorch.posteriors import GPyTorchPosterior
 from gpytorch.distributions import MultivariateNormal
 from gpytorch.likelihoods import GaussianLikelihood
+from linear_operator.operators import LinearOperator
 from torch import Tensor
 from torch.nn import ModuleList
 from typing_extensions import Self, override
@@ -26,7 +27,6 @@ if TYPE_CHECKING:
     from botorch.acquisition.objective import PosteriorTransform
     from botorch.models import SingleTaskGP
     from botorch.posteriors import Posterior
-    from linear_operator.operators import LinearOperator
 
     from baybe.searchspace import SearchSpace
 
@@ -115,15 +115,11 @@ def _sample_loocv_predictions(model: SingleTaskGP, n_samples: int, /) -> Tensor:
         prior = model.forward(train_x)
         noisy_prior = model.likelihood(prior, [train_x])
         assert isinstance(noisy_prior, MultivariateNormal)
+        # GPyTorch's lazy properties are not understood by all type checkers
+        kernel, noisy_kernel = prior.covariance_matrix, noisy_prior.covariance_matrix
+        assert isinstance(kernel, Tensor) and isinstance(noisy_kernel, Tensor)
         mean = prior.mean.double()
-        kernel = (
-            cast("LinearOperator", prior.lazy_covariance_matrix).to_dense().double()
-        )
-        noisy_kernel = (
-            cast("LinearOperator", noisy_prior.lazy_covariance_matrix)
-            .to_dense()
-            .double()
-        )
+        kernel, noisy_kernel = kernel.double(), noisy_kernel.double()
         inverse = torch.cholesky_inverse(torch.linalg.cholesky(noisy_kernel))
 
         # Prior draws of the latent function and the observation noise
@@ -434,13 +430,13 @@ class RGPEModel(Model):
             with gpt_posterior_settings():
                 distributions = [m(m.transform_inputs(X)) for m in self._members]
         mean = reduce(add, (w * d.mean for w, d in zip(self.weights, distributions)))
-        covariance = reduce(
-            add,
-            (
-                cast("LinearOperator", d.lazy_covariance_matrix) * w**2
-                for w, d in zip(self.weights, distributions)
-            ),
-        )
+        covariances = []
+        for d in distributions:
+            # GPyTorch's lazy properties are not understood by all type checkers
+            assert isinstance(d, MultivariateNormal)
+            assert isinstance(lazy := d.lazy_covariance_matrix, LinearOperator)
+            covariances.append(lazy)
+        covariance = reduce(add, (c * w**2 for w, c in zip(self.weights, covariances)))
 
         if observation_noise is not False:
             if isinstance(observation_noise, Tensor):
@@ -458,7 +454,9 @@ class RGPEModel(Model):
             else:
                 # The likelihood noise lives in the standardized target space
                 likelihood = self._members[self.target_index].likelihood
-                assert isinstance(likelihood, GaussianLikelihood)  # ensured by the GP fit
+                assert isinstance(
+                    likelihood, GaussianLikelihood
+                )  # ensured by the GP fit
                 noise = likelihood.noise
             covariance = covariance + noise * torch.eye(
                 covariance.shape[-1], dtype=covariance.dtype, device=covariance.device
