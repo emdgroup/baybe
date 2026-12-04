@@ -1267,6 +1267,10 @@ the attribute immutable. Serialization is unaffected</p></li>
 <section id="fixed">
 <h3>Fixed<a class="headerlink" href="#fixed" title="Link to this heading">¶</a></h3>
 <ul class="simple">
+<li><p>Serialization of nested pure recommenders no longer silently drops
+subclass-specific settings when the enclosing field is annotated with an abstract
+recommender base. This also affected campaign serialization for configurations
+containing a <code class="docutils literal notranslate"><span class="pre">NaiveHybridSpaceRecommender</span></code> with non-default nested recommenders.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">DiscretePermutationInvarianceConstraint</span></code> no longer erroneously removes points where
 values of invariant points are degenerate</p></li>
 <li><p>Multi-output surrogate compatibility check in <code class="docutils literal notranslate"><span class="pre">Surrogate.fit</span></code> now correctly uses the
@@ -1280,6 +1284,7 @@ constraint filtering</p></li>
 <section id="added">
 <h3>Added<a class="headerlink" href="#added" title="Link to this heading">¶</a></h3>
 <ul class="simple">
+<li><p>Direct (de-)serialization support for pure recommenders via <code class="docutils literal notranslate"><span class="pre">SerialMixin</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">simplex_coefficients</span></code> keyword argument to <code class="docutils literal notranslate"><span class="pre">SubspaceDiscrete.from_simplex</span></code> for
 weighted simplex sum constraints</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">Symmetry</span></code> concept for expressing symmetries of the optimization problem, including

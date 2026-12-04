@@ -141,7 +141,7 @@ print(recommendation)
 
     Recommendation from campaign:
         Granularity  Pressure[bar]  Temperature[degree_C]    Solvent
-    271      medium            1.0             177.777778  Solvent D
+    192        fine            5.0             188.888889  Solvent A
 
 
 

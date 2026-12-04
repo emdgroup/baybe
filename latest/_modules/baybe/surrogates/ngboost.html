@@ -1340,7 +1340,7 @@
 
         <span class="c1"># Split into posterior mean and variance</span>
         <span class="n">mean</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">dists</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span>
-        <span class="n">var</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">dists</span><span class="o">.</span><span class="n">var</span><span class="p">)</span>
+        <span class="n">var</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">dists</span><span class="o">.</span><span class="n">dist</span><span class="o">.</span><span class="n">var</span><span class="p">())</span>
 
         <span class="k">return</span> <span class="n">mean</span><span class="p">,</span> <span class="n">var</span>
 

@@ -19,6 +19,10 @@ BotorchRecommender
    
       ~BotorchRecommender.acquisition_values
    
+      ~BotorchRecommender.from_dict
+   
+      ~BotorchRecommender.from_json
+   
       ~BotorchRecommender.get_acquisition_function
    
       ~BotorchRecommender.get_surrogate
@@ -26,6 +30,10 @@ BotorchRecommender
       ~BotorchRecommender.joint_acquisition_value
    
       ~BotorchRecommender.recommend
+   
+      ~BotorchRecommender.to_dict
+   
+      ~BotorchRecommender.to_json
    
    
    

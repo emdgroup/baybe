@@ -17,7 +17,15 @@ RandomRecommender
    
       ~RandomRecommender.__init__
    
+      ~RandomRecommender.from_dict
+   
+      ~RandomRecommender.from_json
+   
       ~RandomRecommender.recommend
+   
+      ~RandomRecommender.to_dict
+   
+      ~RandomRecommender.to_json
    
    
    

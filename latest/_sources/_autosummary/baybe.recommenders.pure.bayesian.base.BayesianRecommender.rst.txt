@@ -19,6 +19,10 @@ BayesianRecommender
    
       ~BayesianRecommender.acquisition_values
    
+      ~BayesianRecommender.from_dict
+   
+      ~BayesianRecommender.from_json
+   
       ~BayesianRecommender.get_acquisition_function
    
       ~BayesianRecommender.get_surrogate
@@ -26,6 +30,10 @@ BayesianRecommender
       ~BayesianRecommender.joint_acquisition_value
    
       ~BayesianRecommender.recommend
+   
+      ~BayesianRecommender.to_dict
+   
+      ~BayesianRecommender.to_json
    
    
    

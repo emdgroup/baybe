@@ -17,7 +17,15 @@ NaiveHybridSpaceRecommender
    
       ~NaiveHybridSpaceRecommender.__init__
    
+      ~NaiveHybridSpaceRecommender.from_dict
+   
+      ~NaiveHybridSpaceRecommender.from_json
+   
       ~NaiveHybridSpaceRecommender.recommend
+   
+      ~NaiveHybridSpaceRecommender.to_dict
+   
+      ~NaiveHybridSpaceRecommender.to_json
    
    
    

@@ -1257,7 +1257,8 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.searchspace.continuous</span><span class="w"> </span><span class="kn">import</span> <span class="n">SubspaceContinuous</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.searchspace.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">SearchSpaceType</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.searchspace.discrete</span><span class="w"> </span><span class="kn">import</span> <span class="n">SubspaceDiscrete</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">baybe.serialization.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">add_type</span><span class="p">,</span> <span class="n">converter</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">baybe.serialization</span><span class="w"> </span><span class="kn">import</span> <span class="n">SerialMixin</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">baybe.serialization.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">converter</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.utils.boolean</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_abstract</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">baybe.utils.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">preprocess_dataframe</span><span class="p">,</span> <span class="n">validate_object_names</span>
 
@@ -1273,7 +1274,7 @@
 <div class="viewcode-block" id="PureRecommender">
 <a class="viewcode-back" href="../../../../_autosummary/baybe.recommenders.pure.base.PureRecommender.html#baybe.recommenders.pure.base.PureRecommender">[docs]</a>
 <span class="nd">@define</span><span class="p">(</span><span class="n">slots</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-<span class="k">class</span><span class="w"> </span><span class="nc">PureRecommender</span><span class="p">(</span><span class="n">ABC</span><span class="p">,</span> <span class="n">RecommenderProtocol</span><span class="p">):</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">PureRecommender</span><span class="p">(</span><span class="n">ABC</span><span class="p">,</span> <span class="n">RecommenderProtocol</span><span class="p">,</span> <span class="n">SerialMixin</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;Abstract base class for all pure recommenders.&quot;&quot;&quot;</span>
 
     <span class="n">compatibility</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="n">SearchSpaceType</span><span class="p">]</span>
@@ -1551,25 +1552,18 @@
 
 
 
-<span class="nd">@converter</span><span class="o">.</span><span class="n">register_unstructure_hook_factory</span><span class="p">(</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="nb">issubclass</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">PureRecommender</span><span class="p">))</span>
+<span class="nd">@converter</span><span class="o">.</span><span class="n">register_unstructure_hook_factory</span><span class="p">(</span>
+    <span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="nb">issubclass</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">PureRecommender</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">is_abstract</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+<span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">_</span><span class="p">(</span><span class="bp">cls</span><span class="p">:</span> <span class="nb">type</span><span class="p">[</span><span class="n">PureRecommender</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">Callable</span><span class="p">[[</span><span class="n">PureRecommender</span><span class="p">],</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
 <span class="w">    </span><span class="sd">&quot;&quot;&quot;Deprecation mechanism for allow_* flags.&quot;&quot;&quot;</span>  <span class="c1"># noqa: D401</span>
-
-    <span class="k">def</span><span class="w"> </span><span class="nf">drop_deprecated_flags</span><span class="p">(</span><span class="n">obj</span><span class="p">:</span> <span class="n">PureRecommender</span><span class="p">,</span> <span class="o">/</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
-        <span class="n">fn</span> <span class="o">=</span> <span class="n">make_dict_unstructure_fn</span><span class="p">(</span>
-            <span class="bp">cls</span><span class="p">,</span>
-            <span class="n">converter</span><span class="p">,</span>
-            <span class="n">_deprecated_allow_repeated_recommendations</span><span class="o">=</span><span class="n">cattrs</span><span class="o">.</span><span class="n">override</span><span class="p">(</span><span class="n">omit</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span>
-            <span class="n">_deprecated_allow_recommending_already_measured</span><span class="o">=</span><span class="n">cattrs</span><span class="o">.</span><span class="n">override</span><span class="p">(</span><span class="n">omit</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span>
-            <span class="n">_deprecated_allow_recommending_pending_experiments</span><span class="o">=</span><span class="n">cattrs</span><span class="o">.</span><span class="n">override</span><span class="p">(</span>
-                <span class="n">omit</span><span class="o">=</span><span class="kc">True</span>
-            <span class="p">),</span>
-        <span class="p">)</span>
-        <span class="k">if</span> <span class="n">is_abstract</span><span class="p">(</span><span class="bp">cls</span><span class="p">):</span>
-            <span class="n">fn</span> <span class="o">=</span> <span class="n">add_type</span><span class="p">(</span><span class="n">fn</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">fn</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span>
-
-    <span class="k">return</span> <span class="n">drop_deprecated_flags</span>
+    <span class="k">return</span> <span class="n">make_dict_unstructure_fn</span><span class="p">(</span>
+        <span class="bp">cls</span><span class="p">,</span>
+        <span class="n">converter</span><span class="p">,</span>
+        <span class="n">_deprecated_allow_repeated_recommendations</span><span class="o">=</span><span class="n">cattrs</span><span class="o">.</span><span class="n">override</span><span class="p">(</span><span class="n">omit</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span>
+        <span class="n">_deprecated_allow_recommending_already_measured</span><span class="o">=</span><span class="n">cattrs</span><span class="o">.</span><span class="n">override</span><span class="p">(</span><span class="n">omit</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span>
+        <span class="n">_deprecated_allow_recommending_pending_experiments</span><span class="o">=</span><span class="n">cattrs</span><span class="o">.</span><span class="n">override</span><span class="p">(</span><span class="n">omit</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span>
+    <span class="p">)</span>
 
 
 <span class="c1"># Collect leftover original slotted classes processed by `attrs.define`</span>

@@ -17,7 +17,15 @@ FPSRecommender
    
       ~FPSRecommender.__init__
    
+      ~FPSRecommender.from_dict
+   
+      ~FPSRecommender.from_json
+   
       ~FPSRecommender.recommend
+   
+      ~FPSRecommender.to_dict
+   
+      ~FPSRecommender.to_json
    
    
    
