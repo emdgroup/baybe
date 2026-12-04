@@ -243,7 +243,7 @@ def test_null_candidates_filter():
     candidates = NullCandidates()
 
     assert candidates.filter(nw.col("disc") == 1) is candidates
-    assert candidates.filter(nw.col("disc") == 1, complement=True) is candidates
+    assert candidates.filter(nw.col("disc") == 1, exclude=True) is candidates
 
 
 @pytest.fixture(
@@ -266,7 +266,7 @@ def fixture_candidates(request):
     return request.param
 
 
-@pytest.mark.parametrize("complement", [False, True], ids=["keep", "complement"])
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize(
     ("filters", "expected"),
     [
@@ -308,9 +308,9 @@ def fixture_candidates(request):
         ),
     ],
 )
-def test_candidates_filter(candidates, filters, complement, expected, request):
+def test_candidates_filter(candidates, filters, exclude, expected, request):
     """Supported filtering yields the same rows for all candidate representations."""
-    if isinstance(candidates, ProductCandidates) and complement and len(filters) > 1:
+    if isinstance(candidates, ProductCandidates) and exclude and len(filters) > 1:
         request.node.add_marker(
             pytest.mark.xfail(
                 reason="Product candidates cannot yet complement multiple filters.",
@@ -318,8 +318,8 @@ def test_candidates_filter(candidates, filters, complement, expected, request):
                 strict=True,
             )
         )
-    filtered = candidates.filter(*filters, complement=complement)
-    _assert_candidate_rows(filtered, expected[complement])
+    filtered = candidates.filter(*filters, exclude=exclude)
+    _assert_candidate_rows(filtered, expected[exclude])
 
 
 @Settings(default_dataframe_backend="pandas")
@@ -333,7 +333,7 @@ def test_candidates_filter_dataframe(candidates):
     _assert_candidate_rows(filtered, {"disc": [1.0, 2.0], "disc2": [0.0, 10.0]})
 
 
-@pytest.mark.parametrize("complement", [False, True], ids=["keep", "complement"])
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize(
     "filter_",
     [
@@ -341,10 +341,10 @@ def test_candidates_filter_dataframe(candidates):
         pytest.param([True, False], id="boolean_mask"),
     ],
 )
-def test_candidates_filter_invalid(candidates, filter_, complement):
+def test_candidates_filter_invalid(candidates, filter_, exclude):
     """Unsupported filter criteria raise a TypeError."""
     with pytest.raises(TypeError, match="filter"):
-        candidates.filter(filter_, complement=complement)
+        candidates.filter(filter_, exclude=exclude)
 
 
 @pytest.mark.parametrize(
@@ -393,6 +393,6 @@ def test_product_candidates_filter_representation():
     expr = nw.col("disc") == 1
 
     assert isinstance(candidates.filter(expr), ProductCandidates)
-    assert isinstance(candidates.filter(expr, complement=True), ProductCandidates)
+    assert isinstance(candidates.filter(expr, exclude=True), ProductCandidates)
     assert isinstance(candidates.filter(c_sum), ProductCandidates)
-    assert isinstance(candidates.filter(c_sum, complement=True), ProductCandidates)
+    assert isinstance(candidates.filter(c_sum, exclude=True), ProductCandidates)

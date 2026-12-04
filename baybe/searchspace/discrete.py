@@ -829,7 +829,7 @@ class SubspaceDiscrete(SerialMixin):
         """Return all candidate parameter configurations."""
         return self._get_candidates().to_native()
 
-    def filter(self, *filters: Filter, complement: bool = False) -> Self:
+    def filter(self, *filters: Filter, exclude: bool = False) -> Self:
         """Filter the discrete candidate set.
 
         Multiple filters are combined conjunctively (logical AND), mirroring
@@ -837,14 +837,14 @@ class SubspaceDiscrete(SerialMixin):
 
         Args:
             *filters: One or more filter criteria.
-            complement: If ``False``, the rows matching all given filters are kept.
-                If ``True``, the complement set is kept instead.
+            exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+                keep only the matching rows.
 
         Returns:
             A new subspace whose candidate set is narrowed accordingly.
         """
         return evolve(
-            self, candidates=self.candidates.filter(*filters, complement=complement)
+            self, candidates=self.candidates.filter(*filters, exclude=exclude)
         )
 
     def _get_invalid_configurations(self, df: IntoDataFrameT, /) -> IntoDataFrameT:

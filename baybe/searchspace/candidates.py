@@ -48,7 +48,7 @@ class CandidatesProtocol(Protocol):
     def is_finite(self) -> bool:
         """Indicates whether the candidate set is finite or infinite."""
 
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
         """Filter the candidate set.
 
         Multiple filters are combined conjunctively (logical AND), mirroring
@@ -56,8 +56,8 @@ class CandidatesProtocol(Protocol):
 
         Args:
             *filters: One or more filter criteria.
-            complement: If ``False``, the rows matching all given filters are kept.
-                If ``True``, the complement set is kept instead.
+            exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+                keep only the matching rows.
 
         Returns:
             A new candidate representation narrowed by the given filters.
@@ -68,7 +68,7 @@ class CandidatesProtocol(Protocol):
 
 
 def _filter_candidates(
-    candidates: CandidatesProtocol, *filters: Filter, complement: bool
+    candidates: CandidatesProtocol, *filters: Filter, exclude: bool
 ) -> TableCandidates:
     """Filter a candidate set into a new lazy :class:`TableCandidates`.
 
@@ -78,14 +78,14 @@ def _filter_candidates(
     Args:
         candidates: The candidate representation to be filtered.
         *filters: One or more filter criteria.
-        complement: If ``False``, the rows matching all given filters are kept.
-            If ``True``, the complement set is kept instead.
+        exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+            keep only the matching rows.
 
     Returns:
         A new :class:`TableCandidates` object holding the filtered lazy frame.
     """
     _validate_filter_types(*filters)
-    filtered = _filter_dataframe(candidates._to_lazy(), *filters, complement=complement)
+    filtered = _filter_dataframe(candidates._to_lazy(), *filters, exclude=exclude)
     return TableCandidates(candidates.parameters, filtered)
 
 
@@ -104,7 +104,7 @@ class NullCandidates(CandidatesProtocol):
         return True
 
     @override
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
         _validate_filter_types(*filters)
         return self
 
@@ -148,8 +148,8 @@ class ProductCandidates(CandidatesProtocol):
         return all(p.is_finite for p in self.parameters)
 
     @override
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
-        if not complement:
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
+        if not exclude:
             return evolve(self, filters=self.filters + tuple(filters))
 
         if not filters:
@@ -268,8 +268,8 @@ class TableCandidates(CandidatesProtocol):
         return True
 
     @override
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
-        return _filter_candidates(self, *filters, complement=complement)
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
+        return _filter_candidates(self, *filters, exclude=exclude)
 
     @override
     def _to_lazy(self) -> nw.LazyFrame:

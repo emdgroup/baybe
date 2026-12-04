@@ -721,7 +721,7 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
 
 
 def _filter_dataframe(
-    lf: nw.LazyFrame, /, *filters: Filter, complement: bool = False
+    lf: nw.LazyFrame, /, *filters: Filter, exclude: bool = False
 ) -> nw.LazyFrame:
     """Filter a lazyframe based on one or more filter criteria.
 
@@ -732,15 +732,15 @@ def _filter_dataframe(
     Args:
         lf: The lazyframe to be filtered.
         *filters: One or more filter criteria.
-        complement: If ``False``, the rows matching all given filters are kept.
-            If ``True``, the complement set is kept instead.
+        exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+            keep only the matching rows.
 
     Returns:
         The filtered lazyframe.
     """
     commutative, non_commutative = _partition_filters(filters)
     matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
-    if not complement:
+    if not exclude:
         return matched
     return lf.join(matched, on=lf.columns, how="anti")
 

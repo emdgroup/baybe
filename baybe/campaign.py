@@ -503,7 +503,7 @@ class Campaign(SerialMixin):
 
         self.clear_cache()
 
-        filtered = self.searchspace.discrete.filter(*filters, complement=complement)
+        filtered = self.searchspace.discrete.filter(*filters, exclude=complement)
         points_nw = nw.maybe_reset_index(filtered._get_candidates().collect())
 
         if not dry_run:
@@ -692,23 +692,21 @@ class Campaign(SerialMixin):
 
             # Drop excluded experiments
             if not self._excluded_experiments.is_empty():
-                discrete = discrete.filter(self._excluded_experiments, complement=True)
+                discrete = discrete.filter(self._excluded_experiments, exclude=True)
 
             # Drop already recommended experiments
             if (
                 not self.allow_recommending_already_recommended
                 and not self._recommended_experiments.is_empty()
             ):
-                discrete = discrete.filter(
-                    self._recommended_experiments, complement=True
-                )
+                discrete = discrete.filter(self._recommended_experiments, exclude=True)
 
             # Drop pending experiments
             if (
                 not self.allow_recommending_pending_experiments
                 and pending_experiments is not None
             ):
-                discrete = discrete.filter(pending_experiments, complement=True)
+                discrete = discrete.filter(pending_experiments, exclude=True)
 
             # Drop already measured experiments
             if not self.allow_recommending_already_measured and self._measurements:
