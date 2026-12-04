@@ -77,14 +77,29 @@ class _DataFrameConstraint(DiscreteFilteringConstraint):
         )
 
     @override
+    def _can_evaluate(self, available: set[str], /) -> bool:
+        return self._required_parameters <= available or (
+            not self.exclude and bool(self._required_parameters & available)
+        )
+
+    @override
     def _filter(self, df: FrameT, /) -> FrameT:
-        if missing := self._required_parameters - set(df.collect_schema().names()):
+        available = set(df.collect_schema().names())
+        if not self._can_evaluate(available):
+            missing = self._required_parameters - available
             raise ValueError(
                 f"'{self.__class__.__name__}' requires columns {missing}, "
                 f"which are missing from the provided dataframe."
             )
+        columns = [name for name in self.dataframe.columns if name in available]
+        tolerances = {
+            name: self.tolerances[name] for name in columns if name in self.tolerances
+        }
         return _filter_by_dataframe(
-            df, self.dataframe, exclude=self.exclude, tolerances=self.tolerances
+            df,
+            self.dataframe.select(columns),
+            exclude=self.exclude,
+            tolerances=tolerances,
         )
 
 

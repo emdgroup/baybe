@@ -89,12 +89,45 @@ def test_dataframe_constraint(exclude, expected_rows, backend):
     assert_filter(constraint, _DATAFRAME_DATA, expected_rows, backend)
 
 
-def test_dataframe_constraint_partial_rejected(backend):
-    """Dataframe constraints defer until all parameters are available."""
+@pytest.mark.parametrize(
+    ("exclude", "data"),
+    [
+        param(False, [{"C": 1.0}], id="keep-no-matching-columns"),
+        param(True, [{"C": 1.0}], id="exclude-no-matching-columns"),
+        param(True, [{"A": 1.0}], id="exclude-partial"),
+    ],
+)
+def test_dataframe_constraint_partial_rejected(exclude, data, backend):
+    """Reject partial filtering when it cannot safely narrow candidates."""
     constraint = _DataFrameConstraint.from_dataframe(
-        nw.from_dict({"A": [1]}, backend=backend)
+        nw.from_dict({"A": [1.0], "B": [2.0]}, backend=backend), exclude=exclude
     )
-    assert_partial_rejected(constraint, [{"B": 1}], backend)
+    assert_partial_rejected(constraint, data, backend)
+
+
+@pytest.mark.parametrize(
+    ("tolerances", "expected_indices"),
+    [
+        param(None, [0, 2], id="exact"),
+        param({"A": 0.25}, [0, 1, 2], id="fuzzy-available"),
+        param({"B": 0.25}, [0, 2], id="fuzzy-unavailable"),
+        param({"A": 0.25, "B": 0.25}, [0, 1, 2], id="fuzzy-both"),
+    ],
+)
+def test_dataframe_constraint_partial_accepted(tolerances, expected_indices, backend):
+    """Keeping matches safely filters using the available dataframe columns."""
+    constraint = _DataFrameConstraint.from_dataframe(
+        nw.from_dict({"A": [0.0, 1.0], "B": [10.0, 20.0]}, backend=backend),
+        tolerances=tolerances,
+    )
+    data = [
+        {"A": 0.0, "C": "a"},
+        {"A": 0.2, "C": "b"},
+        {"A": 1.0, "C": "c"},
+        {"A": 2.0, "C": "d"},
+    ]
+    assert constraint._can_evaluate({"A", "C"})
+    assert_filter(constraint, data, [data[i] for i in expected_indices], backend)
 
 
 _FUZZY_DATA = [
