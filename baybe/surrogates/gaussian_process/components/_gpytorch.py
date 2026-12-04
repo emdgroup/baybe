@@ -406,10 +406,10 @@ class TiedEntries(Module):
         self.register_buffer("index", torch.tensor(index))
 
     @override
-    def forward(self, reduced: Tensor) -> Tensor:
+    def forward(self, reduced: Tensor, /) -> Tensor:
         return reduced[..., self.index]
 
-    def right_inverse(self, expanded: Tensor) -> Tensor:
+    def right_inverse(self, expanded: Tensor, /) -> Tensor:
         """Project an expanded tensor onto tied values by averaging the tied entries.
 
         Torch calls this method whenever a tensor of the expanded shape is written to
