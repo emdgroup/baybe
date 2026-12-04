@@ -11,6 +11,7 @@ import pandas as pd
 
 from baybe._llm.exceptions import LLMResponseError
 from baybe._llm.rendering import render_template, to_json_lines, to_prompt_dict
+from baybe.constraints._dataframe import _DataFrameConstraint
 from baybe.constraints.base import Constraint, DiscreteConstraint
 from baybe.recommenders.pure.llm._schema import _response_format
 from baybe.searchspace import SearchSpace
@@ -254,6 +255,10 @@ def make_prompt(
             raise NotImplementedError(
                 f"Prompt construction requires that all candidate filters "
                 f"are of type '{DiscreteConstraint.__name__}'."
+            )
+        if any(isinstance(f, _DataFrameConstraint) for f in filters):
+            raise NotImplementedError(
+                "Prompt construction does not support dataframe constraints."
             )
         filtering_constraints = filters
     else:
