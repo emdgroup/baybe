@@ -16,10 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
   the attribute immutable. Serialization is unaffected
-- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
-  own affected parameters
 
 ### Fixed
+- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
+  own affected parameters
 - Serialization of nested pure recommenders no longer silently drops
   subclass-specific settings when the enclosing field is annotated with an abstract
   recommender base. This also affected campaign serialization for configurations
