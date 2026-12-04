@@ -168,10 +168,25 @@ def test_symmetric_kernel_properties(parameter_names, symmetries):
         assert torch.allclose(kernel(x, x, diag=True), K.diagonal(dim1=-2, dim2=-1))
 
 
-def test_tied_hyperparameters_keep_bounds():
-    """Hyperparameters tied for permutation invariance keep their bounds."""
-    searchspace = SearchSpace.from_product([_PARAMETERS[n] for n in ["x1", "x2"]])
-    kernel, _, _ = _make_kernels(searchspace, [_PERMUTATION])
+@pytest.mark.parametrize(
+    ("parameter_names", "symmetry", "index"),
+    [
+        param(["x1", "x2"], _PERMUTATION, [0, 0], id="numerical"),
+        param(
+            ["s1", "s2", "f1", "f2"],
+            PermutationSymmetry([["s1", "s2"], ["f1", "f2"]]),
+            # Columns: f1, f2, s1_a, s1_b, s1_c, s2_a, s2_b, s2_c
+            [0, 0, 1, 2, 3, 1, 2, 3],
+            id="lockstep_onehot",
+        ),
+    ],
+)
+def test_tied_hyperparameters(parameter_names, symmetry, index):
+    """Lengthscales of exchanged columns are tied and keep their bounds."""
+    searchspace = SearchSpace.from_product([_PARAMETERS[n] for n in parameter_names])
+    kernel, _, _ = _make_kernels(searchspace, [symmetry])
+    tying = kernel.base_kernel.parametrizations.raw_lengthscale[0]
+    assert tying.index.tolist() == index
     _, bounds = get_parameters_and_bounds(kernel)
     assert bounds["base_kernel.parametrizations.raw_lengthscale.original"][0] > 0
 

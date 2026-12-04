@@ -203,11 +203,10 @@ def _tie_permuted_hyperparameters(
 ) -> None:
     """Share the hyperparameters of permuted positions within a kernel (in place).
 
-    Kernels acting on a single permuted parameter use the parameters of the
-    structurally identical kernel acting on the corresponding first-slot parameter.
-    Kernels acting on all positions of permuted parameters jointly (e.g. an ARD kernel)
-    tie their per-dimension parameters entry-wise. Kernels for which neither applies
-    are left unchanged.
+    Two mechanisms are applied, depending on how kernels cover the permuted slots:
+    kernels acting on a single slot are shared across slots
+    (see :func:`_share_slot_kernels`), and kernels acting on several slots jointly
+    tie their per-dimension parameters (see :func:`_tie_joint_dimensions`).
 
     Example:
         For the default ARD Matérn kernel over ``x1``, ``x2`` and ``z`` with ``x1`` and
@@ -220,19 +219,62 @@ def _tie_permuted_hyperparameters(
         slots: For each permutation symmetry, the column indices by group and slot.
         n_columns: The total number of computational columns.
     """
+    kernels = list(iter_gpytorch_kernel_tree(kernel, n_columns))
+    groups = [group for symmetry_slots in slots for group in symmetry_slots]
+    _share_slot_kernels(kernels, groups)
+    _tie_joint_dimensions(kernels, groups)
+
+
+def _share_slot_kernels(
+    kernels: Sequence[tuple[GPyTorchKernel, tuple[int, ...]]],
+    groups: Sequence[Sequence[tuple[int, ...]]],
+    /,
+) -> None:
+    """Let the kernels of each slot use the parameters of the first slot's kernels.
+
+    Example:
+        If ``x1`` and ``x2`` are permuted and each is modeled by its own
+        ``RBFKernel``, the kernel of ``x2`` afterward uses the ``raw_lengthscale``
+        tensor of the kernel of ``x1``.
+
+    Args:
+        kernels: The kernels of the tree together with the columns they act on.
+        groups: The column indices of each slot, for each permutation group.
+    """
+    for group in groups:
+        # The kernels acting exactly on the columns of each slot
+        per_slot = [[k for k, c in kernels if c == columns] for columns in group]
+        sources, *others = per_slot
+        for targets in others:
+            # Kernels can only be paired if each slot has the same number of them
+            if len(targets) != len(sources):
+                continue
+            for source, target in zip(sources, targets):
+                _share_parameters(source, target)
+
+
+def _tie_joint_dimensions(
+    kernels: Sequence[tuple[GPyTorchKernel, tuple[int, ...]]],
+    groups: Sequence[Sequence[tuple[int, ...]]],
+    /,
+) -> None:
+    """Tie the per-dimension parameters of kernels acting on several slots.
+
+    Example:
+        For the slots ``s1 = (0, 1)``, ``s2 = (2, 3)``, ``f1 = (4,)`` and
+        ``f2 = (5,)`` of the groups ``[s1, s2]`` and ``[f1, f2]``, an ARD kernel on
+        the columns ``(0, ..., 6)`` gets the keys
+        ``{0,2} {1,3} {0,2} {1,3} {4,5} {4,5} {6}`` and thus the index
+        ``[0, 1, 0, 1, 2, 2, 3]``, i.e. its lengthscales become
+        ``[a, b, a, b, c, c, d]`` with four learned values.
+
+    Args:
+        kernels: The kernels of the tree together with the columns they act on.
+        groups: The column indices of each slot, for each permutation group.
+    """
     from torch.nn.utils import parametrize
 
     from baybe.surrogates.gaussian_process.components._gpytorch import TiedEntries
-
-    kernels = list(iter_gpytorch_kernel_tree(kernel, n_columns))
-    groups = [group for symmetry_slots in slots for group in symmetry_slots]
-
-    for group in groups:
-        per_slot = [[k for k, c in kernels if c == columns] for columns in group]
-        for targets in per_slot[1:]:
-            if len(targets) == len(per_slot[0]):
-                for source, target in zip(per_slot[0], targets):
-                    _share_parameters(source, target)
 
     # Each column is mapped to the set of columns it is exchanged with
     exchanged = {
@@ -242,10 +284,15 @@ def _tie_permuted_hyperparameters(
         for column in position
     }
     for module, columns in kernels:
+        # Columns with the same key must share their per-dimension parameters
         keys = [exchanged.get(c, frozenset({c})) for c in columns]
-        if len(set(keys)) == len(keys) or not all(k <= set(columns) for k in keys):
+        has_tied_columns = len(set(keys)) < len(keys)
+        covers_all_partners = all(k <= set(columns) for k in keys)
+        if not (has_tied_columns and covers_all_partners):
             continue
-        index = [list(dict.fromkeys(keys)).index(k) for k in keys]
+        # Number the distinct keys in order of first appearance
+        distinct_keys = list(dict.fromkeys(keys))
+        index = [distinct_keys.index(k) for k in keys]
         for name in _PER_DIMENSION_PARAMETERS:
             parameter = module._parameters.get(name)
             if parameter is None or parameter.shape[-1] != len(columns):
