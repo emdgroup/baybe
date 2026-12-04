@@ -101,10 +101,20 @@ The recommender is available via the ``llm`` extra and sends requests through
 identifier (see the [provider list](https://docs.litellm.ai/docs/providers)).
 Credentials are best provided via the environment variables LiteLLM expects (e.g.
 ``OPENAI_API_KEY``). Additional arguments such as ``temperature`` go into the
-{attr}`~baybe.recommenders.pure.llm.llm.LLMRecommender.litellm_args`, which may
-contain credentials and are therefore never serialized: provide them again after
-loading a serialized recommender. The keys ``model``, ``messages`` and ``stream`` are
-rejected.
+{attr}`~baybe.recommenders.pure.llm.llm.LLMRecommender.litellm_args`. The keys
+``model``, ``messages`` and ``stream`` are rejected.
+
+```{admonition} LiteLLM Arguments Are Serialized
+:class: warning
+Every entry in
+{attr}`~baybe.recommenders.pure.llm.llm.LLMRecommender.litellm_args` is included in
+the serialized recommender and can be read back in plain text from the resulting JSON
+or dictionary. In particular, **do not put API keys, tokens, passwords, or other
+credentials in `litellm_args`** — provide them through the provider's environment
+variables instead. Key names that look credential-like trigger an
+{class}`~baybe.llm.exceptions.LLMSensitiveArgumentWarning`, but this is only a
+best-effort warning; it does not remove or mask the values.
+```
 
 ```python
 from baybe.recommenders import LLMRecommender
@@ -129,9 +139,9 @@ with your data-handling policies.
 
 If a response cannot be turned into valid recommendations, one recovery attempt is
 made with a corrective prompt; if that fails too,
-{class}`~baybe.exceptions.LLMRecoveryFailedError` is raised. Call errors are not
-retried: {class}`~baybe.exceptions.LLMAuthenticationError` if the provider rejects
-authentication, {class}`~baybe.exceptions.LLMCallError` otherwise.
+{class}`~baybe.llm.exceptions.LLMRecoveryFailedError` is raised. Call errors are not
+retried: {class}`~baybe.llm.exceptions.LLMAuthenticationError` if the provider rejects
+authentication, {class}`~baybe.llm.exceptions.LLMCallError` otherwise.
 
 ```{admonition} Limitations
 :class: warning
