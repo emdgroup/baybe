@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gc
 import math
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Self
 
 import narwhals.stable.v2 as nw
@@ -65,7 +64,7 @@ class _DataFrameConstraint(DiscreteFilteringConstraint):
         /,
         *,
         exclude: bool = False,
-        tolerances: Mapping[str, float] | None = None,
+        tolerances: dict[str, float] | None = None,
     ) -> Self:
         """Create a constraint from an eager dataframe."""
         frame = nw.from_native(dataframe, eager_only=True)
@@ -73,7 +72,7 @@ class _DataFrameConstraint(DiscreteFilteringConstraint):
             parameters=tuple(frame.columns),
             dataframe=frame,
             exclude=exclude,
-            tolerances={} if tolerances is None else tolerances,
+            tolerances=tolerances or {},  # type: ignore[arg-type]  # mypy inference
         )
 
     @override
