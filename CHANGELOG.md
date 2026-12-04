@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then switches to another recommender, the latter alternates between the two
 
 ### Changed
+- `LLMRecommender.litellm_args` now accepts arbitrary keys, warns about
+  credential-like key names, and is included in serialization; the keys `model`,
+  `messages`, and `stream` remain reserved
 - `BOTORCH` GP preset now includes `BetaPrior(2.5, 1.5)` for the task covariance
   kernel in multi-task scenarios, matching BoTorch's `MultiTaskGP` defaults introduced
   in version `0.18.0`

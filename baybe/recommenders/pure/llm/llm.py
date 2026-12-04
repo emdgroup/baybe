@@ -12,12 +12,12 @@ from attrs import define, field, fields
 from attrs.validators import deep_mapping, instance_of, min_len
 from typing_extensions import override
 
-from baybe._llm.exceptions import LLMResponseError
-from baybe._llm.query import (
-    query_model,
-    query_model_with_recovery,
+from baybe._llm._validation import (
     validate_litellm_args,
+    warn_about_sensitive_litellm_args,
 )
+from baybe._llm.exceptions import LLMResponseError
+from baybe._llm.query import query_model, query_model_with_recovery
 from baybe._optional.info import LLM_INSTALLED
 from baybe.exceptions import (
     IncompatibilityError,
@@ -74,22 +74,22 @@ class LLMRecommender(PureRecommender):
         repr=False,
         validator=(
             deep_mapping(
+                mapping_validator=instance_of(dict),
                 key_validator=instance_of(str),
-                # Values are intentionally unconstrained: LiteLLM accepts
-                # heterogeneous argument types (str, int, float, bool, nested
-                # dicts, ...).
-                value_validator=lambda *_: None,
             ),
             validate_litellm_args,
         ),
     )
     """Additional arguments to pass to LiteLLM (e.g. ``temperature``, ``max_tokens``).
 
-    Since these arguments may contain sensitive information, their values are neither
-    shown in string representations nor serialized, i.e. they need to be provided
-    again after deserialization. Nevertheless, prefer configuring API credentials via
-    the environment variables that LiteLLM reads automatically based on the model
-    prefix (e.g. ``OPENAI_API_KEY``, ``ANTHROPIC_API_KEY``).
+    The arguments are passed through to LiteLLM unchanged and may contain arbitrary
+    values. Since they may include sensitive information, their values are not shown in
+    string representations, and keys that look like credentials trigger an
+    :class:`~baybe._llm.exceptions.LLMSensitiveArgumentWarning`. Credential-like
+    values are nevertheless stored in plain text when the object is serialized. Prefer
+    configuring credentials via the environment variables that LiteLLM reads
+    automatically based on the model prefix (e.g. ``OPENAI_API_KEY``,
+    ``ANTHROPIC_API_KEY``).
     """
 
     # Stashed context necessary for prompt building
@@ -275,26 +275,18 @@ class LLMRecommender(PureRecommender):
         return to_string(self.__class__.__name__, *flds)
 
 
-_unstructure_with_litellm_args = converter.get_unstructure_hook(LLMRecommender)
+_unstructure_llm_recommender = converter.get_unstructure_hook(LLMRecommender)
 
 
-def _unstructure_without_litellm_args(obj: LLMRecommender, /) -> dict[str, Any]:
-    """Unstructure an LLM recommender without its LiteLLM arguments."""
-    attribute = fields(LLMRecommender).litellm_args
-    if obj.litellm_args:
-        warnings.warn(
-            f"The '{attribute.alias}' of '{obj.__class__.__name__}' "
-            f"({sorted(obj.litellm_args)}) are not serialized since they may contain "
-            f"sensitive information. Provide them again after deserialization.",
-            UserWarning,
-        )
-    specs = _unstructure_with_litellm_args(obj)
-    del specs[attribute.alias]
-    return specs
+def _unstructure_with_sensitive_arg_warning(obj: LLMRecommender, /) -> dict[str, Any]:
+    """Unstructure an LLM recommender, warning about sensitive LiteLLM arguments."""
+    warn_about_sensitive_litellm_args(obj.litellm_args)
+    return _unstructure_llm_recommender(obj)
 
 
-# The LiteLLM arguments may contain credentials and are hence never serialized
-converter.register_unstructure_hook(LLMRecommender, _unstructure_without_litellm_args)
+converter.register_unstructure_hook(
+    LLMRecommender, _unstructure_with_sensitive_arg_warning
+)
 
 # Collect leftover original slotted classes processed by `attrs.define`
 gc.collect()
