@@ -178,6 +178,12 @@ class DependencyGatedKernel(Kernel):
     after fixing the affected columns of all inactive dependencies to a constant,
     inputs with different patterns are uncorrelated.
 
+    Fixing the columns makes the kernel independent of the values of inactive
+    parameters. For stationary base kernels, which only depend on differences of
+    their inputs, this is equivalent to dropping these columns. For nonstationary
+    base kernels, the constant :attr:`fill_value` still enters the kernel value and
+    can thus affect the correlation between inputs of the same pattern.
+
     The activity of a dependency is determined by matching the input columns of its
     causing parameter against known encodings.
 
