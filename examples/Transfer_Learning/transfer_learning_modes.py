@@ -61,9 +61,8 @@ true_yields = {
     "Similar": 0.7 * peak(0.27, 0.12) + peak(0.77, 0.05),
     "Decoy": 0.7 * peak(0.59, 0.06),
 }
-rng = np.random.default_rng(0)
 yields = {
-    name: np.clip(values + rng.normal(0, 0.05, len(temperatures)), 0, 1)
+    name: np.clip(values + np.random.normal(0, 0.05, len(temperatures)), 0, 1)
     for name, values in true_yields.items()
 }
 
