@@ -30,6 +30,7 @@ from baybe.acquisition.utils import convert_acqf
 from baybe.exceptions import (
     IncompatibilityError,
     IncompatibleAcquisitionFunctionError,
+    ModelNotTrainedError,
     UnidentifiedSubclassError,
 )
 from baybe.parameters.base import DiscreteParameter, Parameter
@@ -377,6 +378,12 @@ class _ConfigurationSpace:
 
         Returns:
             The immutable fit-context layout.
+
+        Raises:
+            IncompatibilityError: If parameters or the computational-representation
+                projection are unsupported or inconsistent.
+            TypeError: If ``comp_rep_columns`` is not a sequence.
+            ValueError: If a computational-representation column name is invalid.
         """
         parameters = tuple(parameters)
         _validate_parameter_definitions(parameters)
@@ -1119,6 +1126,7 @@ def make_configuration_acquisition(
     sampling_seed: int,
     n_mc_samples: int,
     batch_size: int = 1,
+    feasibility_scope: Literal["node", "dag"] = "node",
     allow_general: bool = True,
 ) -> BoAcquisitionFunction:
     """Construct a stock acquisition over complete DAG configurations.
@@ -1134,6 +1142,8 @@ def make_configuration_acquisition(
         sampling_seed: Nonnegative integer seed for the fixed MC sample set.
         n_mc_samples: Positive integer number of acquisition samples.
         batch_size: Number of configurations optimized together.
+        feasibility_scope: Use the existing per-node path probability (``"node"``)
+            or the optional classifier for complete DAG configurations (``"dag"``).
         allow_general: Whether acquisitions other than qEI/qLogEI may be used.
 
     Returns:
@@ -1145,6 +1155,8 @@ def make_configuration_acquisition(
             invalid.
         IncompatibleAcquisitionFunctionError: If the acquisition or BoTorch API is
             unsupported.
+        ModelNotTrainedError: If DAG-scoped feasibility is requested before the
+            global classifier has been fitted.
         TypeError: If seed or sample count is not a genuine integer.
         ValueError: If seed or sample count is outside its valid range.
     """
@@ -1156,6 +1168,7 @@ def make_configuration_acquisition(
         _make_acquisition_model_adapter,
     )
 
+    dag = model.dag
     if isinstance(sampling_seed, bool) or not isinstance(sampling_seed, int):
         raise TypeError("sampling_seed must be a non-negative integer.")
     if sampling_seed < 0:
@@ -1168,6 +1181,20 @@ def make_configuration_acquisition(
         raise TypeError("batch_size must be a positive integer.")
     if batch_size < 1:
         raise ValueError("batch_size must be a positive integer.")
+    if feasibility_scope not in ("node", "dag"):
+        raise IncompatibilityError("feasibility_scope must be either 'node' or 'dag'.")
+    if (
+        feasibility_scope == "dag"
+        and any(node.feasibility_conditions for node in dag.nodes)
+        and (
+            model._dag_feasibility_model is None
+            or model._dag_feasibility_model._model is None
+        )
+    ):
+        raise ModelNotTrainedError(
+            "The global DAG feasibility classifier must be fitted before creating "
+            "a DAG-scoped configuration acquisition."
+        )
     if references.empty:
         raise IncompatibilityError(
             "Configuration acquisition requires at least one complete successful "
@@ -1175,7 +1202,6 @@ def make_configuration_acquisition(
             "reference."
         )
 
-    dag = model.dag
     configuration_space = dag._configuration_space
     required_columns = {
         *configuration_space.parameter_names,
@@ -1294,6 +1320,7 @@ def make_configuration_acquisition(
             _resolve_score_scale(acquisition),
             n_mc_samples=n_mc_samples,
             sampling_seed=_derive_seed(sampling_seed, "global-feasibility"),
+            feasibility_scope=feasibility_scope,
         )
     return botorch_acquisition
 
@@ -1373,6 +1400,7 @@ def _make_feasibility_weighted_configuration_acquisition(
     *,
     n_mc_samples: int,
     sampling_seed: int,
+    feasibility_scope: Literal["node", "dag"] = "node",
 ) -> BoAcquisitionFunction:
     """Weight one full-DAG acquisition by joint candidate-batch success.
 
@@ -1382,13 +1410,11 @@ def _make_feasibility_weighted_configuration_acquisition(
         score_scale: The representation of the acquisition's nonnegative gain.
         n_mc_samples: Number of network paths used to estimate success probability.
         sampling_seed: Seed for reproducible network paths.
+        feasibility_scope: Whether to compose per-node predictions or use the
+            classifier trained on complete DAG entries.
 
     Returns:
         A BoTorch acquisition that applies one joint success weight to each q-batch.
-
-    Raises:
-        IncompatibilityError: If the wrapped acquisition and the joint success
-            probabilities return incompatible shapes or invalid scores.
     """
     from botorch.acquisition.acquisition import (
         AcquisitionFunction as BoAcquisitionFunction,
@@ -1411,6 +1437,11 @@ def _make_feasibility_weighted_configuration_acquisition(
         def forward(self, X: Tensor) -> Tensor:
             import torch
 
+            if feasibility_scope not in ("node", "dag"):
+                raise IncompatibilityError(
+                    "feasibility_scope must be either 'node' or 'dag'."
+                )
+
             candidates = X
             pending_points = getattr(self, "X_pending", None)
             if pending_points is not None:
@@ -1420,12 +1451,16 @@ def _make_feasibility_weighted_configuration_acquisition(
                 pending = pending.expand(*X.shape[:-2], *pending.shape[-2:])
                 candidates = torch.cat((pending, X), dim=-2)
 
-            _, path_success = model.draw_network_outcomes(
-                candidates,
-                n_mc_samples,
-                sampling_seed=sampling_seed,
-            )
-            joint_success_probability = path_success.prod(dim=-1).mean(dim=0)
+            if feasibility_scope == "dag":
+                dag_success = model._predict_dag_feasibility_tensor(candidates)
+                joint_success_probability = dag_success.prod(dim=-1)
+            else:
+                _, path_success = model.draw_network_outcomes(
+                    candidates,
+                    n_mc_samples,
+                    sampling_seed=sampling_seed,
+                )
+                joint_success_probability = path_success.prod(dim=-1).mean(dim=0)
             raw_score = acquisition(X)
             if raw_score.shape != joint_success_probability.shape:
                 raise IncompatibilityError(

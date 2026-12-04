@@ -143,12 +143,31 @@ def _extract_feasibility_values(
     """
     labels: list[Any] = []
     for row in measurements.to_dict(orient="records"):
+        label: Any
         try:
             label = _condition_success(node, cast(Mapping[str, Any], row), conditions)
         except IncompleteMeasurementsError:
             label = pd.NA
         labels.append(label)
     return pd.Series(labels, index=measurements.index, name=FEASIBILITY_LABEL)
+
+
+def _combine_feasibility_labels(labels: Iterable[Any]) -> Any:
+    """Combine nullable node labels into one nullable DAG-success label.
+
+    Args:
+        labels: The known or unknown success labels of observed DAG nodes.
+
+    Returns:
+        ``False`` if any node failed, ``True`` if every supplied label is known to
+        pass, and ``pd.NA`` otherwise.
+    """
+    values = tuple(labels)
+    if any(not pd.isna(value) and not bool(value) for value in values):
+        return False
+    if values and all(not pd.isna(value) and bool(value) for value in values):
+        return True
+    return pd.NA
 
 
 def _freeze_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -1285,6 +1304,7 @@ class MultiStepData(SerialMixin):
                 **_get_output_values(node_object, measurement),
                 **measurement.condition_values,
             }
+            label: Any
             try:
                 label = _condition_success(node_object, values)
             except IncompleteMeasurementsError:
@@ -1305,6 +1325,128 @@ class MultiStepData(SerialMixin):
                     EXPERIMENT_GROUP: experiment_group,
                 }
             )
+        return pd.DataFrame(rows, columns=columns)
+
+    def dag_feasibility_training_data(self, dag: MultiStepDAG) -> pd.DataFrame:
+        """Return one complete-configuration row and joint label per experiment.
+
+        A known failure at any node labels the DAG entry as failed, even if the
+        process stopped before later nodes were measured. A positive label requires
+        a successful observation of every DAG node. Incomplete entries retain an
+        unknown label. Entries are included only when their full parameter
+        configuration is available, either from a reserved configuration or from
+        the measurements themselves.
+
+        Args:
+            dag: The DAG topology.
+
+        Returns:
+            A frame with DAG parameter columns, nullable global success labels, and
+            stable measurement and experiment-group identities. The frame is empty
+            when no node has feasibility conditions or no experiment has a complete
+            parameter configuration.
+
+        Raises:
+            IncompatibilityError: If a measurement refers to an unknown node, an
+                experiment contains duplicate node observations, or a complete
+                configuration is invalid.
+        """
+        parameter_names = dag._configuration_space.parameter_names
+        columns = [
+            *parameter_names,
+            FEASIBILITY_LABEL,
+            MEASUREMENT_ID,
+            EXPERIMENT_ID,
+            EXPERIMENT_GROUP,
+        ]
+        if not any(node.feasibility_conditions for node in dag.nodes):
+            return pd.DataFrame(columns=columns)
+
+        measurements_by_experiment: dict[str, list[NodeMeasurement]] = {}
+        measurement_ids_by_experiment: dict[str, int] = {}
+        for measurement_id, measurement in enumerate(self.measurements):
+            if measurement.experiment_id is not None:
+                measurements_by_experiment.setdefault(
+                    measurement.experiment_id, []
+                ).append(measurement)
+                measurement_ids_by_experiment.setdefault(
+                    measurement.experiment_id, measurement_id
+                )
+
+        experiment_ids = tuple(
+            dict.fromkeys((*self._contexts, *measurements_by_experiment))
+        )
+        rows: list[dict[str, Any]] = []
+        for experiment_id in experiment_ids:
+            experiment_measurements = measurements_by_experiment.get(experiment_id, [])
+            if not experiment_measurements:
+                continue
+
+            measurements_by_node: dict[str, NodeMeasurement] = {}
+            for measurement in experiment_measurements:
+                _get_node(dag, measurement.node)
+                if measurement.node in measurements_by_node:
+                    raise IncompatibilityError(
+                        f"Experiment '{experiment_id}' contains more than one "
+                        f"observation of node '{measurement.node}'."
+                    )
+                measurements_by_node[measurement.node] = measurement
+
+            experiment = self._contexts.get(experiment_id)
+            stored_configuration = (
+                None
+                if experiment is None or experiment.configuration is None
+                else dict(experiment.configuration)
+            )
+            if stored_configuration is None:
+                configuration: dict[str, Any] = {}
+                is_consistent = True
+                for measurement in experiment_measurements:
+                    node = _get_node(dag, measurement.node)
+                    for parameter in node.inputs:
+                        name = parameter.name
+                        if name not in measurement.inputs:
+                            continue
+                        value = measurement.inputs[name]
+                        if name in configuration:
+                            try:
+                                matches = bool(configuration[name] == value)
+                            except (TypeError, ValueError):
+                                matches = False
+                            if not matches:
+                                is_consistent = False
+                                break
+                        else:
+                            configuration[name] = value
+                    if not is_consistent:
+                        break
+                if not is_consistent or set(configuration) != set(parameter_names):
+                    continue
+            else:
+                configuration = stored_configuration
+
+            dag._configuration_space.validate(configuration)
+
+            node_labels = (
+                _get_feasibility_label(dag.node_by_name[name], measurement)
+                for name, measurement in measurements_by_node.items()
+            )
+            label = _combine_feasibility_labels(node_labels)
+            if label is True and set(measurements_by_node) != set(
+                dag.topological_order
+            ):
+                label = pd.NA
+
+            rows.append(
+                {
+                    **configuration,
+                    FEASIBILITY_LABEL: label,
+                    MEASUREMENT_ID: measurement_ids_by_experiment[experiment_id],
+                    EXPERIMENT_ID: experiment_id,
+                    EXPERIMENT_GROUP: ("experiment", experiment_id),
+                }
+            )
+
         return pd.DataFrame(rows, columns=columns)
 
 

@@ -6,6 +6,7 @@ from .data import MultiStepData as MultiStepData
 from .data import NodeMeasurement as NodeMeasurement
 from .data import RepeatedMeasurementWarning as RepeatedMeasurementWarning
 from .data import _ActionContext as _ActionContext
+from .data import _combine_feasibility_labels as _combine_feasibility_labels
 from .data import _EvaluationRef as _EvaluationRef
 from .data import _ExecutablePlan as _ExecutablePlan
 from .data import _Experiment as _Experiment
@@ -40,6 +41,7 @@ __all__ = [
     "NodeMeasurement",
     "RepeatedMeasurementWarning",
     "_ActionContext",
+    "_combine_feasibility_labels",
     "_EvaluationRef",
     "_ExecutablePlan",
     "_Experiment",

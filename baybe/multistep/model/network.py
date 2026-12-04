@@ -1,4 +1,6 @@
-"""The network model core: one fitted model per node, composed by sampling.
+"""The network model core: fitted node models composed by sampling.
+
+An optional DAG-wide feasibility classifier can score complete configurations.
 
 The BoTorch model base is added on first use in
 :mod:`baybe.multistep.model` so that importing this module stays light.
@@ -6,6 +8,7 @@ The BoTorch model base is added on first use in
 
 from __future__ import annotations
 
+import gc
 import math
 from collections.abc import Mapping
 from functools import cached_property
@@ -36,6 +39,7 @@ from .._columns import (
 )
 from ..dag import MultiStepDAG, MultiStepNode
 from ..data import (
+    _combine_feasibility_labels,
     _extract_feasibility_values,
     _get_node,
     _make_local_fit_context,
@@ -105,6 +109,8 @@ class _MultiStepModelBase(_ModelBase):
     :class:`~baybe.surrogates.base.SurrogateProtocol`, so the stock recommenders
     consume its output posterior like any other surrogate. Feasibility remains a
     separate channel for acquisition constraints and hypothetical observations.
+    Complete-configuration acquisition can additionally use a classifier trained
+    on the joint success label of complete DAG entries.
 
     The public :class:`MultiStepModel` adds the BoTorch
     :class:`~botorch.models.model.Model` base only when the model is first
@@ -150,6 +156,11 @@ class _MultiStepModelBase(_ModelBase):
         init=False, factory=dict, eq=False
     )
     """Output-probability feature names published with each classifier."""
+
+    _dag_feasibility_model: _MultiStepGPClassifier | None = field(
+        init=False, default=None, eq=False
+    )
+    """Classifier predicting joint feasibility from a complete DAG configuration."""
 
     _node_names: tuple[str, ...] = field(init=False)
     """The node names in topological order."""
@@ -213,6 +224,7 @@ class _MultiStepModelBase(_ModelBase):
         *,
         feasibility_models: Mapping[str, _MultiStepGPClassifier] | None = None,
         feasibility_feature_names: Mapping[str, Mapping[str, str]] | None = None,
+        dag_feasibility_model: _MultiStepGPClassifier | None = None,
     ) -> None:
         """Publish a new fitted-model context atomically.
 
@@ -228,6 +240,7 @@ class _MultiStepModelBase(_ModelBase):
             feasibility_models: Joint node-success classifiers to publish.
             feasibility_feature_names: Output-probability feature layout for each
                 fitted classifier.
+            dag_feasibility_model: Optional classifier for the global success event.
 
         Raises:
             IncompatibilityError: If a model or surrogate belongs to an unknown
@@ -256,6 +269,19 @@ class _MultiStepModelBase(_ModelBase):
             for model in feasibility_models.values()
         ):
             raise IncompatibilityError("Feasibility models must be native surrogates.")
+        if dag_feasibility_model is not None and not isinstance(
+            dag_feasibility_model, _MultiStepGPClassifier
+        ):
+            raise IncompatibilityError(
+                "The DAG feasibility model must be a native surrogate."
+            )
+        if dag_feasibility_model is not None and not any(
+            node.feasibility_conditions for node in self.dag.nodes
+        ):
+            raise IncompatibilityError(
+                "A DAG feasibility model requires at least one configured node "
+                "condition."
+            )
         unknown = set(node_models) - set(self._node_names)
         if unknown:
             raise IncompatibilityError(
@@ -296,14 +322,20 @@ class _MultiStepModelBase(_ModelBase):
         node_modules = torch.nn.ModuleList(
             [node_models[name] for name in self._node_names if name in node_models]
         )
-        feasibility_modules = torch.nn.ModuleList(
-            [
-                cast(Surrogate, feasibility_models[name]).to_botorch()
-                for name in self._node_names
-                if name in feasibility_models
-                and feasibility_models[name]._model is not None
-            ]
-        )
+        feasibility_modules_list = [
+            cast(Surrogate, feasibility_models[name]).to_botorch()
+            for name in self._node_names
+            if name in feasibility_models
+            and feasibility_models[name]._model is not None
+        ]
+        if (
+            dag_feasibility_model is not None
+            and dag_feasibility_model._model is not None
+        ):
+            feasibility_modules_list.append(
+                cast(Surrogate, dag_feasibility_model).to_botorch()
+            )
+        feasibility_modules = torch.nn.ModuleList(feasibility_modules_list)
 
         self._node_models = dict(node_models)
         self._node_surrogates = {
@@ -315,6 +347,7 @@ class _MultiStepModelBase(_ModelBase):
             name: dict(feature_names)
             for name, feature_names in feasibility_feature_names.items()
         }
+        self._dag_feasibility_model = dag_feasibility_model
         self._feasibility_modules = feasibility_modules
 
     @override
@@ -439,6 +472,12 @@ class _MultiStepModelBase(_ModelBase):
             frame = local_frame(node)
             frame[list(node.output_names)] = measurements[list(node.output_names)]
             node_frames[node.name] = frame
+        measurement_ids = list(range(len(measurements)))
+        experiment_ids = (
+            measurements[EXPERIMENT_ID].tolist()
+            if EXPERIMENT_ID in measurements
+            else [None] * len(measurements)
+        )
         feasibility_frames: dict[str, pd.DataFrame] = {}
         for node in self.dag.nodes:
             if not node.feasibility_conditions:
@@ -457,12 +496,6 @@ class _MultiStepModelBase(_ModelBase):
             labels = _extract_feasibility_values(node, raw)
             frame = raw.copy()
             frame[FEASIBILITY_LABEL] = labels
-            measurement_ids = list(range(len(frame)))
-            experiment_ids = (
-                measurements[EXPERIMENT_ID].tolist()
-                if EXPERIMENT_ID in measurements
-                else [None] * len(frame)
-            )
             groups = []
             for measurement_id, experiment_id in zip(measurement_ids, experiment_ids):
                 try:
@@ -479,11 +512,40 @@ class _MultiStepModelBase(_ModelBase):
             frame[EXPERIMENT_GROUP] = groups
             feasibility_frames[node.name] = frame
 
+        dag_feasibility_frame = None
+        if feasibility_frames:
+            node_labels = [
+                frame[FEASIBILITY_LABEL].tolist()
+                for frame in feasibility_frames.values()
+            ]
+            global_labels = [
+                _combine_feasibility_labels(labels) for labels in zip(*node_labels)
+            ]
+            dag_feasibility_frame = measurements[
+                list(self.dag._configuration_space.parameter_names)
+            ].copy()
+            dag_feasibility_frame[FEASIBILITY_LABEL] = global_labels
+            dag_feasibility_frame[MEASUREMENT_ID] = list(range(len(measurements)))
+            dag_feasibility_frame[EXPERIMENT_ID] = experiment_ids
+            groups = []
+            for measurement_id, experiment_id in enumerate(experiment_ids):
+                try:
+                    missing_experiment = bool(pd.isna(experiment_id))
+                except (TypeError, ValueError):
+                    missing_experiment = False
+                groups.append(
+                    ("measurement", measurement_id)
+                    if missing_experiment
+                    else ("experiment", experiment_id)
+                )
+            dag_feasibility_frame[EXPERIMENT_GROUP] = groups
+
         self._fit_node_frames(
             node_frames,
             allow_partial=False,
             fed_from_node_data=False,
             feasibility_frames=feasibility_frames,
+            dag_feasibility_frame=dag_feasibility_frame,
         )
 
     def _fit_local_model(
@@ -695,6 +757,105 @@ class _MultiStepModelBase(_ModelBase):
             classifier.fit(feature_searchspace, target.to_objective(), classifier_frame)
         return classifier, feature_names
 
+    def _fit_dag_feasibility_classifier(
+        self, frame: pd.DataFrame
+    ) -> _MultiStepGPClassifier:
+        """Fit one classifier to known whole-DAG feasibility labels.
+
+        The classifier uses the complete configuration parameters as features. Unlike
+        local classifiers, it does not require node-output posterior features because
+        its training label already represents the joint event across the DAG.
+
+        Args:
+            frame: Complete parameter configurations and nullable joint labels.
+
+        Returns:
+            The fitted classifier or an unconditioned prior when no labels are known.
+        """
+        layout = self.dag._configuration_space
+        target = BinaryTarget(
+            FEASIBILITY_LABEL, success_value=True, failure_value=False
+        )
+        known = frame[FEASIBILITY_LABEL].notna()
+        if not known.any():
+            classifier = _MultiStepGPClassifier()
+            classifier.initialize_prior(layout, target.to_objective())
+            return classifier
+
+        classifier = evolve(self._dag_feasibility_model or _MultiStepGPClassifier())
+        classifier_frame = frame.loc[
+            known, [*layout.parameter_names, FEASIBILITY_LABEL]
+        ].copy()
+        _fit_layout_surrogate(
+            classifier, layout, target.to_objective(), classifier_frame
+        )
+        return classifier
+
+    def _validate_dag_feasibility_frame(self, frame: pd.DataFrame) -> None:
+        """Validate complete configurations and identities for DAG labels.
+
+        Args:
+            frame: The caller-supplied global feasibility training view.
+
+        Raises:
+            IncompatibilityError: If columns, labels, identities, or parameter values
+                violate the global classifier's input contract.
+        """
+        if not frame.columns.is_unique:
+            raise IncompatibilityError(
+                "DAG feasibility training columns must be unique."
+            )
+        layout = self.dag._configuration_space
+        required = {
+            *layout.parameter_names,
+            FEASIBILITY_LABEL,
+            MEASUREMENT_ID,
+            EXPERIMENT_ID,
+            EXPERIMENT_GROUP,
+        }
+        missing = required - set(frame.columns)
+        if missing:
+            raise IncompatibilityError(
+                f"DAG feasibility data is missing required columns: {sorted(missing)}."
+            )
+        if (
+            frame[MEASUREMENT_ID].isna().any()
+            or frame[MEASUREMENT_ID].duplicated().any()
+        ):
+            raise IncompatibilityError(
+                "DAG feasibility measurement identities must be present and unique."
+            )
+
+        experiment_groups: dict[Any, Any] = {}
+        for value in frame[FEASIBILITY_LABEL]:
+            if pd.isna(value):
+                continue
+            if not isinstance(value, (bool, np.bool_)):
+                raise IncompatibilityError("DAG feasibility labels must be Boolean.")
+        for experiment_id, group in zip(frame[EXPERIMENT_ID], frame[EXPERIMENT_GROUP]):
+            try:
+                hash(group)
+            except TypeError as ex:
+                raise IncompatibilityError(
+                    "DAG experiment-group identities must be hashable."
+                ) from ex
+            try:
+                missing_experiment = bool(pd.isna(experiment_id))
+            except (TypeError, ValueError):
+                missing_experiment = False
+            if missing_experiment:
+                continue
+            previous = experiment_groups.setdefault(experiment_id, group)
+            if previous != group:
+                raise IncompatibilityError(
+                    f"Measurements sharing experiment identity {experiment_id!r} "
+                    "must share one cross-fit group."
+                )
+        for configuration in frame[list(layout.parameter_names)].to_dict(
+            orient="records"
+        ):
+            layout.validate(cast(dict[str, Any], configuration))
+
     def _validate_layout_fit(  # noqa: DOC502
         self,
         node_frames: Mapping[str, pd.DataFrame],
@@ -796,6 +957,7 @@ class _MultiStepModelBase(_ModelBase):
         initialize_priors: bool = False,
         feasibility_frames: Mapping[str, pd.DataFrame] | None = None,
         propagated_feasibility_inputs: Mapping[str, pd.DataFrame] | None = None,
+        dag_feasibility_frame: pd.DataFrame | None = None,
     ) -> None:
         """Fit the node models and publish the resulting context atomically.
 
@@ -811,10 +973,13 @@ class _MultiStepModelBase(_ModelBase):
             feasibility_frames: Explicit raw-label frames for configured nodes.
             propagated_feasibility_inputs: Synthetic local inputs representing
                 failed ancestor paths, separate from all real training frames.
+            dag_feasibility_frame: Optional complete configurations with nullable
+                labels for the joint DAG-success event.
 
         Raises:
             IncompatibilityError: If a frame is missing columns, or raw feasibility
-                labels, identities, or out-of-fold data contracts are invalid.
+                labels, identities, global configuration values, or out-of-fold data
+                contracts are invalid.
             ModelNotTrainedError: If a node has fewer than two rows and
                 ``allow_partial`` is ``False``.
         """
@@ -854,6 +1019,17 @@ class _MultiStepModelBase(_ModelBase):
                     raw_frame[condition.column] = pd.NA
             normalized_feasibility_frames[node_name] = raw_frame
         feasibility_frames = normalized_feasibility_frames
+        if dag_feasibility_frame is not None:
+            dag_feasibility_frame = dag_feasibility_frame.copy()
+            if configured:
+                self._validate_dag_feasibility_frame(dag_feasibility_frame)
+            elif not dag_feasibility_frame.empty:
+                raise IncompatibilityError(
+                    "DAG feasibility data requires at least one configured node "
+                    "classifier."
+                )
+            else:
+                dag_feasibility_frame = None
         missing_nodes = set(self._node_names) - set(node_frames)
         if missing_nodes and not allow_partial:
             raise ModelNotTrainedError(
@@ -865,6 +1041,7 @@ class _MultiStepModelBase(_ModelBase):
         new_surrogates: dict[str, dict[str, SurrogateProtocol]] = {}
         new_feasibility: dict[str, _MultiStepGPClassifier] = {}
         new_feasibility_feature_names: dict[str, dict[str, str]] = {}
+        new_dag_feasibility: _MultiStepGPClassifier | None = None
         output_frames: dict[str, dict[str, pd.DataFrame]] = {}
         fit_searchspaces: dict[str, _FitInputContext] = {}
 
@@ -1061,11 +1238,17 @@ class _MultiStepModelBase(_ModelBase):
             new_feasibility[node_name] = classifier
             new_feasibility_feature_names[node_name] = feature_names
 
+        if dag_feasibility_frame is not None:
+            new_dag_feasibility = self._fit_dag_feasibility_classifier(
+                dag_feasibility_frame
+            )
+
         self._publish(
             new_models,
             new_surrogates,
             feasibility_models=new_feasibility,
             feasibility_feature_names=new_feasibility_feature_names,
+            dag_feasibility_model=new_dag_feasibility,
         )
 
     def _fit_node_data_with_priors(
@@ -1074,6 +1257,7 @@ class _MultiStepModelBase(_ModelBase):
         feasibility_frames: Mapping[str, pd.DataFrame],
         *,
         propagated_feasibility_inputs: Mapping[str, pd.DataFrame] | None = None,
+        dag_feasibility_frame: pd.DataFrame | None = None,
     ) -> None:
         """Fit available outputs and initialize missing output and classifier models.
 
@@ -1084,6 +1268,8 @@ class _MultiStepModelBase(_ModelBase):
                 raw joint labels and numeric-output posterior features.
             propagated_feasibility_inputs: Synthetic descendant inputs for failed
                 ancestor paths, used only by feasibility classifiers.
+            dag_feasibility_frame: Optional complete configurations with nullable
+                labels for the joint DAG-success event.
         """
         self._fit_node_frames(
             node_frames,
@@ -1092,6 +1278,7 @@ class _MultiStepModelBase(_ModelBase):
             initialize_priors=True,
             feasibility_frames=feasibility_frames,
             propagated_feasibility_inputs=propagated_feasibility_inputs,
+            dag_feasibility_frame=dag_feasibility_frame,
         )
 
     def fit_node_data(  # noqa: DOC502
@@ -1100,6 +1287,7 @@ class _MultiStepModelBase(_ModelBase):
         *,
         allow_partial: bool = False,
         feasibility_frames: Mapping[str, pd.DataFrame] | None = None,
+        dag_feasibility_frame: pd.DataFrame | None = None,
     ) -> None:
         """Fit the node models from pre-filtered per-node training data.
 
@@ -1118,6 +1306,11 @@ class _MultiStepModelBase(_ModelBase):
         contain globally imputed output values. Numeric-output probability features
         are generated with experiment-grouped out-of-fold regression fits.
 
+        Optionally, ``dag_feasibility_frame`` fits a second classifier from complete
+        DAG configurations and one nullable label for joint success across all nodes.
+        It is used by complete-configuration recommendations; local action
+        recommendations continue to use the per-node classifiers.
+
         Each call publishes a complete fitted context: nodes that are skipped
         because of missing or too little data are left unfitted, and their
         previously published models are discarded.
@@ -1133,11 +1326,13 @@ class _MultiStepModelBase(_ModelBase):
                 and stable measurement/group identities for every configured node,
                 including explicitly empty frames. Unconfigured callers need not
                 provide this argument.
+            dag_feasibility_frame: Optional complete DAG parameter configurations,
+                nullable joint labels, and stable measurement/group identities.
 
         Raises:
             IncompatibilityError: If a frame is missing raw data or stable identities,
-                if a label does not match its raw conditions, or if fold-safe fitting
-                is not possible.
+                if a label does not match its raw conditions, global configurations
+                are invalid, or fold-safe fitting is not possible.
             ModelNotTrainedError: If a node output has fewer than two usable training
                 rows and ``allow_partial`` is ``False``.
         """
@@ -1146,6 +1341,7 @@ class _MultiStepModelBase(_ModelBase):
             allow_partial=allow_partial,
             fed_from_node_data=True,
             feasibility_frames=feasibility_frames,
+            dag_feasibility_frame=dag_feasibility_frame,
         )
 
     def predict_feasibility(self, node_name: str, inputs: pd.DataFrame) -> pd.Series:
@@ -1197,6 +1393,120 @@ class _MultiStepModelBase(_ModelBase):
                 .numpy()
             )
         return pd.Series(probabilities, index=inputs.index, name="success_probability")
+
+    def predict_dag_feasibility(self, configurations: pd.DataFrame) -> pd.Series:
+        """Predict joint success from complete DAG parameter configurations.
+
+        Args:
+            configurations: Experimental parameter assignments containing every
+                DAG-owned parameter. Extra columns are ignored.
+
+        Returns:
+            One global success probability per row, preserving the original index.
+
+        Raises:
+            IncompatibilityError: If the DAG has no feasibility conditions or a
+                configuration is missing required parameters or has invalid values.
+            ModelNotTrainedError: If no global DAG classifier has been fitted.
+        """
+        if not any(node.feasibility_conditions for node in self.dag.nodes):
+            raise IncompatibilityError("The DAG has no feasibility conditions.")
+        if not configurations.columns.is_unique:
+            raise IncompatibilityError("DAG feasibility input columns must be unique.")
+
+        layout = self.dag._configuration_space
+        missing = set(layout.parameter_names) - set(configurations.columns)
+        if missing:
+            raise IncompatibilityError(
+                "DAG feasibility inputs are missing configuration parameters: "
+                f"{sorted(missing)}."
+            )
+        frame = configurations[list(layout.parameter_names)]
+        for configuration in frame.to_dict(orient="records"):
+            layout.validate(cast(dict[str, Any], configuration))
+        classifier = self._dag_feasibility_model
+        if classifier is None or classifier._model is None:
+            raise ModelNotTrainedError(
+                "The global DAG feasibility classifier has not been fitted."
+            )
+        if frame.empty:
+            return pd.Series(index=frame.index, dtype=float, name="success_probability")
+
+        from baybe.utils.dataframe import to_tensor
+
+        fit_context = classifier._searchspace
+        if fit_context is None:
+            raise IncompatibilityError(
+                "The fitted global DAG feasibility feature space is unavailable."
+            )
+        inputs_comp = to_tensor(fit_context.transform(frame))
+        import torch
+
+        with torch.no_grad():
+            probabilities = (
+                self._predict_dag_feasibility_tensor(inputs_comp).detach().cpu().numpy()
+            )
+        return pd.Series(probabilities, index=frame.index, name="success_probability")
+
+    def _predict_dag_feasibility_tensor(self, inputs_comp: Tensor) -> Tensor:
+        """Predict global DAG success for complete computational configurations.
+
+        Args:
+            inputs_comp: Complete configurations with shape ``(batch..., q, d)``.
+
+        Returns:
+            One global success probability per configuration, shaped ``(batch..., q)``.
+
+        Raises:
+            IncompatibilityError: If the DAG, classifier layout, input shape, or
+                predicted probabilities are invalid.
+            ModelNotTrainedError: If no global DAG classifier has been fitted.
+        """
+        if not any(node.feasibility_conditions for node in self.dag.nodes):
+            raise IncompatibilityError("The DAG has no feasibility conditions.")
+        if inputs_comp.ndim < 2 or inputs_comp.shape[-1] != len(
+            self.dag._configuration_space.comp_rep_columns
+        ):
+            raise IncompatibilityError(
+                "Global feasibility scoring requires complete DAG configurations "
+                f"with {len(self.dag._configuration_space.comp_rep_columns)} input "
+                f"features, got shape {tuple(inputs_comp.shape)}."
+            )
+        classifier = self._dag_feasibility_model
+        if classifier is None or classifier._model is None:
+            raise ModelNotTrainedError(
+                "The global DAG feasibility classifier has not been fitted."
+            )
+        layout = classifier._searchspace
+        if layout is None or layout.comp_rep_columns != (
+            self.dag._configuration_space.comp_rep_columns
+        ):
+            raise IncompatibilityError(
+                "The fitted input layout for the global DAG classifier is "
+                "incompatible with the configuration space."
+            )
+
+        import torch
+
+        flat_inputs = inputs_comp.reshape(-1, inputs_comp.shape[-1])
+        reference = next(classifier.to_botorch().parameters())
+        probabilities = classifier.posterior_probabilities(flat_inputs.to(reference))
+        if probabilities.numel() != flat_inputs.shape[0]:
+            raise IncompatibilityError(
+                "The global DAG classifier returned an incompatible number of "
+                "probabilities."
+            )
+        probabilities = probabilities.reshape(inputs_comp.shape[:-1]).to(inputs_comp)
+        if (
+            not torch.isfinite(probabilities).all()
+            or (probabilities < 0).any()
+            or (probabilities > 1).any()
+        ):
+            raise IncompatibilityError(
+                "The global DAG classifier returned values outside the probability "
+                "interval [0, 1]."
+            )
+        return probabilities
 
     def _predict_feasibility_tensor(
         self,
@@ -1692,6 +2002,7 @@ class _MultiStepModelBase(_ModelBase):
             self._node_surrogates,
             feasibility_models=self._feasibility_models,
             feasibility_feature_names=self._feasibility_feature_names,
+            dag_feasibility_model=self._dag_feasibility_model,
         )
         return fantasy_model
 
@@ -1844,6 +2155,7 @@ class _MultiStepModelBase(_ModelBase):
             self._node_surrogates,
             feasibility_models=self._feasibility_models,
             feasibility_feature_names=self._feasibility_feature_names,
+            dag_feasibility_model=self._dag_feasibility_model,
         )
         return conditioned_model
 
@@ -2070,3 +2382,6 @@ class _MultiStepModelBase(_ModelBase):
 
 if TYPE_CHECKING:
     MultiStepModel = _MultiStepModelBase
+
+
+gc.collect()  # Collect leftover original slotted classes...

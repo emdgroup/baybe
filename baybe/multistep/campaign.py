@@ -27,7 +27,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from functools import cached_property
 from itertools import product
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import cattrs
 import numpy as np
@@ -861,6 +861,7 @@ class MultiStepCampaign(SerialMixin):
         self,
         *,
         acquisition_function: AcquisitionFunction | str = "qLogEI",
+        feasibility_scope: Literal["node", "dag"] = "node",
         sampling_seed: int,
         n_mc_samples: int = 512,
         num_restarts: int = 20,
@@ -875,6 +876,8 @@ class MultiStepCampaign(SerialMixin):
         Args:
             acquisition_function: BayBE qEI/qLogEI instance or registered name.
                 Defaults to qLogEI.
+            feasibility_scope: Use the existing per-node path probability (``"node"``)
+                or the global classifier trained on complete DAG entries (``"dag"``).
             sampling_seed: Non-negative genuine integer seed. Separate child seeds
                 drive acquisition samples and optimizer randomness.
             n_mc_samples: Positive number of posterior samples for EI.
@@ -910,6 +913,10 @@ class MultiStepCampaign(SerialMixin):
                 raise TypeError(f"{name} must be an integer.")
             if value < minimum:
                 raise ValueError(f"{name} must be at least {minimum}.")
+        if feasibility_scope not in ("node", "dag"):
+            raise IncompatibilityError(
+                "feasibility_scope must be either 'node' or 'dag'."
+            )
         if raw_samples < num_restarts:
             raise ValueError("raw_samples must be at least num_restarts.")
 
@@ -948,14 +955,27 @@ class MultiStepCampaign(SerialMixin):
         mc_seed, optimizer_seed = (
             int(seed.generate_state(1, dtype="uint32")[0]) for seed in seeds
         )
-        self._fit_node_models()
-        acquisition = make_configuration_acquisition(
-            self.model,
-            references,
-            resolved_acquisition,
-            sampling_seed=mc_seed,
-            n_mc_samples=n_mc_samples,
-        )
+        if feasibility_scope == "dag":
+            self._fit_node_models(include_dag_feasibility=True)
+        else:
+            self._fit_node_models()
+        if feasibility_scope == "dag":
+            acquisition = make_configuration_acquisition(
+                self.model,
+                references,
+                resolved_acquisition,
+                sampling_seed=mc_seed,
+                n_mc_samples=n_mc_samples,
+                feasibility_scope="dag",
+            )
+        else:
+            acquisition = make_configuration_acquisition(
+                self.model,
+                references,
+                resolved_acquisition,
+                sampling_seed=mc_seed,
+                n_mc_samples=n_mc_samples,
+            )
         candidate = optimize_configuration(
             self.model,
             acquisition,
@@ -972,6 +992,7 @@ class MultiStepCampaign(SerialMixin):
         batch_size: int = 1,
         *,
         acquisition_function: AcquisitionFunction | str = "qLogEI",
+        feasibility_scope: Literal["node", "dag"] = "node",
         sampling_seed: int,
         n_mc_samples: int = 512,
         num_restarts: int = 20,
@@ -987,6 +1008,8 @@ class MultiStepCampaign(SerialMixin):
             batch_size: Number of complete configurations to jointly recommend.
             acquisition_function: BayBE acquisition instance or registered name.
                 Defaults to qLogEI.
+            feasibility_scope: Use the existing per-node path probability (``"node"``)
+                or the global classifier trained on complete DAG entries (``"dag"``).
             sampling_seed: Non-negative genuine integer seed. Separate child seeds
                 drive acquisition samples and optimizer randomness.
             n_mc_samples: Positive number of posterior samples for Monte Carlo
@@ -1024,6 +1047,10 @@ class MultiStepCampaign(SerialMixin):
                 raise TypeError(f"{name} must be an integer.")
             if value < minimum:
                 raise ValueError(f"{name} must be at least {minimum}.")
+        if feasibility_scope not in ("node", "dag"):
+            raise IncompatibilityError(
+                "feasibility_scope must be either 'node' or 'dag'."
+            )
         if raw_samples < num_restarts:
             raise ValueError("raw_samples must be at least num_restarts.")
 
@@ -1062,15 +1089,29 @@ class MultiStepCampaign(SerialMixin):
         mc_seed, optimizer_seed = (
             int(seed.generate_state(1, dtype="uint32")[0]) for seed in seeds
         )
-        self._fit_node_models()
-        acquisition = make_configuration_acquisition(
-            self.model,
-            references,
-            resolved_acquisition,
-            sampling_seed=mc_seed,
-            n_mc_samples=n_mc_samples,
-            batch_size=batch_size,
-        )
+        if feasibility_scope == "dag":
+            self._fit_node_models(include_dag_feasibility=True)
+        else:
+            self._fit_node_models()
+        if feasibility_scope == "dag":
+            acquisition = make_configuration_acquisition(
+                self.model,
+                references,
+                resolved_acquisition,
+                sampling_seed=mc_seed,
+                n_mc_samples=n_mc_samples,
+                batch_size=batch_size,
+                feasibility_scope="dag",
+            )
+        else:
+            acquisition = make_configuration_acquisition(
+                self.model,
+                references,
+                resolved_acquisition,
+                sampling_seed=mc_seed,
+                n_mc_samples=n_mc_samples,
+                batch_size=batch_size,
+            )
         candidates = optimize_configuration(
             self.model,
             acquisition,
@@ -1624,11 +1665,16 @@ class MultiStepCampaign(SerialMixin):
             first_new_id=self._first_new_identifier(),
         )
 
-    def _fit_node_models(self) -> None:
+    def _fit_node_models(self, *, include_dag_feasibility: bool = False) -> None:
         """Fit the node models from the current measurements.
 
         Missing outputs receive GP priors, and upstream-only measurements update
-        only the nodes for which real data exists.
+        only the nodes for which real data exists. The separate global classifier is
+        fitted only when requested by a complete-configuration recommendation.
+
+        Args:
+            include_dag_feasibility: Whether to fit the additional whole-DAG
+                feasibility classifier.
         """
         model = self.model
         feasibility_frames = {
@@ -1660,6 +1706,11 @@ class MultiStepCampaign(SerialMixin):
             },
             feasibility_frames=feasibility_frames,
             propagated_feasibility_inputs=propagated_inputs,
+            dag_feasibility_frame=(
+                self.data.dag_feasibility_training_data(self.dag)
+                if feasibility_frames and include_dag_feasibility
+                else None
+            ),
         )
 
 

@@ -6,6 +6,7 @@ so one sample is one coherent network realization.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 from copy import copy
 from functools import cached_property, lru_cache
@@ -48,6 +49,7 @@ def _snapshot_model(model: MultiStepModel) -> MultiStepModel:
         name: feature_names.copy()
         for name, feature_names in model._feasibility_feature_names.items()
     }
+    snapshot._dag_feasibility_model = model._dag_feasibility_model
     return snapshot
 
 
@@ -962,3 +964,6 @@ def _propagate_network_samples(
 
 if TYPE_CHECKING:
     MultiStepModel = _MultiStepModelBase
+
+
+gc.collect()  # Collect leftover original slotted classes...

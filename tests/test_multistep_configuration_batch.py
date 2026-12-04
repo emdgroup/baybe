@@ -345,3 +345,51 @@ def test_global_feasibility_weights_the_full_candidate_batch_once(
 
     assert acquisition(candidates).item() == pytest.approx(expected)
     assert calls == [((1, 2, 1), 2, 31)]
+
+
+def test_dag_classifier_weights_a_full_configuration_batch() -> None:
+    """Use one global classifier instead of multiplying local path estimates."""
+    from botorch.acquisition.acquisition import (
+        AcquisitionFunction as BoAcquisitionFunction,
+    )
+    from botorch.utils.transforms import t_batch_mode_transform
+
+    from baybe.multistep.layout.configuration import (
+        _make_feasibility_weighted_configuration_acquisition,
+    )
+
+    class _FixedAcquisition(BoAcquisitionFunction):
+        """Return a constant q-batch acquisition value."""
+
+        def __init__(self):
+            super().__init__(model=torch.nn.Identity())
+
+        @override
+        @t_batch_mode_transform(expected_q=None)
+        def forward(self, X: torch.Tensor) -> torch.Tensor:
+            return X.new_full(X.shape[:-2], 4.0)
+
+    calls = []
+
+    def predict_dag_feasibility(candidates):
+        calls.append(tuple(candidates.shape))
+        return candidates.new_tensor([[0.5, 0.2]]).expand(candidates.shape[:-1])
+
+    model = SimpleNamespace(
+        _predict_dag_feasibility_tensor=predict_dag_feasibility,
+        draw_network_outcomes=lambda *args, **kwargs: pytest.fail(
+            "DAG scope must not sample or multiply node classifiers."
+        ),
+    )
+    acquisition = _make_feasibility_weighted_configuration_acquisition(
+        model,
+        _FixedAcquisition(),
+        "linear",
+        n_mc_samples=8,
+        sampling_seed=13,
+        feasibility_scope="dag",
+    )
+    candidates = torch.tensor([[[0.25], [0.75]]], dtype=torch.double)
+
+    assert acquisition(candidates).item() == pytest.approx(0.4)
+    assert calls == [(1, 2, 1)]
