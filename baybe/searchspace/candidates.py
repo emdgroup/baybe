@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import gc
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import Protocol, assert_never, runtime_checkable
 
 import narwhals.stable.v2 as nw
 from attr.validators import deep_iterable, instance_of, min_len
 from attrs import Attribute, cmp_using, define, evolve, field
+from narwhals.stable.v2.dependencies import is_into_dataframe
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
+from baybe.constraints._dataframe import _DataFrameConstraint
 from baybe.constraints.base import DiscreteFilteringConstraint
 from baybe.exceptions import InfiniteSpaceError
 from baybe.parameters.base import DiscreteParameter
@@ -24,12 +26,10 @@ from baybe.utils.dataframe import (
     Filter,
     _df_equals,
     _filter_dataframe,
+    _to_narwhals_frame,
     _validate_filter_types,
 )
 from baybe.utils.validation import validate_parameter_input
-
-if TYPE_CHECKING:
-    from narwhals.stable.v2.typing import IntoFrame
 
 
 @runtime_checkable
@@ -48,7 +48,7 @@ class CandidatesProtocol(Protocol):
     def is_finite(self) -> bool:
         """Indicates whether the candidate set is finite or infinite."""
 
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
         """Filter the candidate set.
 
         Multiple filters are combined conjunctively (logical AND), mirroring
@@ -56,8 +56,8 @@ class CandidatesProtocol(Protocol):
 
         Args:
             *filters: One or more filter criteria.
-            complement: If ``False``, the rows matching all given filters are kept.
-                If ``True``, the complement set is kept instead.
+            exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+                keep only the matching rows.
 
         Returns:
             A new candidate representation narrowed by the given filters.
@@ -68,7 +68,7 @@ class CandidatesProtocol(Protocol):
 
 
 def _filter_candidates(
-    candidates: CandidatesProtocol, *filters: Filter, complement: bool
+    candidates: CandidatesProtocol, *filters: Filter, exclude: bool
 ) -> TableCandidates:
     """Filter a candidate set into a new lazy :class:`TableCandidates`.
 
@@ -78,28 +78,19 @@ def _filter_candidates(
     Args:
         candidates: The candidate representation to be filtered.
         *filters: One or more filter criteria.
-        complement: If ``False``, the rows matching all given filters are kept.
-            If ``True``, the complement set is kept instead.
+        exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+            keep only the matching rows.
 
     Returns:
         A new :class:`TableCandidates` object holding the filtered lazy frame.
     """
     _validate_filter_types(*filters)
-    filtered = _filter_dataframe(candidates._to_lazy(), *filters, complement=complement)
+    filtered = _filter_dataframe(candidates._to_lazy(), *filters, exclude=exclude)
     return TableCandidates(candidates.parameters, filtered)
 
 
-def _to_narwhals_frame(dataframe: IntoFrame | _NarwhalsFrame, /) -> _NarwhalsFrame:
-    """Convert a native frame to a Narwhals frame (with narwhals frame passthrough)."""
-    if isinstance(dataframe, (nw.DataFrame, nw.LazyFrame)):
-        frame = dataframe
-    else:
-        frame = nw.from_native(dataframe)
-    return nw.maybe_reset_index(frame)
-
-
 @define(frozen=True)
-class EmptyCandidates(CandidatesProtocol):
+class NullCandidates(CandidatesProtocol):
     """Sentinel class representing an empty candidate set with no parameters."""
 
     @override
@@ -113,7 +104,7 @@ class EmptyCandidates(CandidatesProtocol):
         return True
 
     @override
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
         _validate_filter_types(*filters)
         return self
 
@@ -157,28 +148,41 @@ class ProductCandidates(CandidatesProtocol):
         return all(p.is_finite for p in self.parameters)
 
     @override
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
-        if not complement:
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
+        if not exclude:
             return evolve(self, filters=self.filters + tuple(filters))
 
+        if not filters:
+            # TODO: https://github.com/narwhals-dev/narwhals/issues/4118
+            empty = nw.col(self.parameters[0].name).is_null() & False
+            return evolve(self, filters=self.filters + (empty,))
+
         if len(filters) == 1:
+            filter_ = filters[0]
+            _validate_filter_types(filter_)
             # IMPROVE: Potentially it makes sense to introduce a `negate_filter`
             #    function or even turn the filter type union into an own type declaring
             #    the corresponding methods.
             inverted: DiscreteFilteringConstraint | nw.Expr
-            match filter_ := filters[0]:
+            match filter_:
                 case DiscreteFilteringConstraint():
                     inverted = evolve(filter_, exclude=not filter_.exclude)
-                    return evolve(self, filters=self.filters + (inverted,))
                 case nw.Expr():
                     inverted = ~filter_.fill_null(False)
-                    return evolve(self, filters=self.filters + (inverted,))
+                case _ if is_into_dataframe(filter_):
+                    inverted = _DataFrameConstraint.from_dataframe(
+                        filter_, exclude=True
+                    )
+                case _:
+                    # TODO[typing]: https://github.com/narwhals-dev/narwhals/issues/4064
+                    assert_never(filter_)  # type: ignore
+            return evolve(self, filters=self.filters + (inverted,))
 
-        # TODO: Complementing a conjunction of multiple filtering constraints amounts
-        #   to a disjunction (De Morgan), which is not yet expressible as a single
-        #   `DiscreteFilteringConstraint`. A `DiscreteOrConstraint` combinator or
-        #   similar could close this gap; until then, fall back to a lazy table.
-        return _filter_candidates(self, *filters, complement=complement)
+        # TODO: Support complemented filter combinations via a composite
+        #  constraint. For row-wise filters, this is a disjunction (De Morgan).
+        raise NotImplementedError(
+            "Complementing multiple filters is not supported for product candidates."
+        )
 
     @override
     def _to_lazy(self) -> nw.LazyFrame:
@@ -264,8 +268,8 @@ class TableCandidates(CandidatesProtocol):
         return True
 
     @override
-    def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
-        return _filter_candidates(self, *filters, complement=complement)
+    def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
+        return _filter_candidates(self, *filters, exclude=exclude)
 
     @override
     def _to_lazy(self) -> nw.LazyFrame:

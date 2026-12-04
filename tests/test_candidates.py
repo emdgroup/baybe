@@ -19,7 +19,7 @@ from baybe.parameters import (
 )
 from baybe.searchspace.candidates import (
     CandidatesProtocol,
-    EmptyCandidates,
+    NullCandidates,
     ProductCandidates,
     TableCandidates,
 )
@@ -37,9 +37,9 @@ c_sub = DiscreteSelectionConstraint(
 edf = pd.DataFrame()
 
 
-def test_empty_candidates():
-    """EmptyCandidates has no parameters, is finite, and yields an empty lazy frame."""
-    candidates = EmptyCandidates()
+def test_null_candidates():
+    """NullCandidates has no parameters, is finite, and yields an empty lazy frame."""
+    candidates = NullCandidates()
     candidates_ldf = candidates._to_lazy()
     candidates_df = candidates_ldf.collect()
 
@@ -238,12 +238,12 @@ def _assert_candidate_rows(
     )
 
 
-def test_empty_candidates_filter():
-    """Filtering empty candidates returns the sentinel itself."""
-    candidates = EmptyCandidates()
+def test_null_candidates_filter():
+    """Filtering null candidates returns the sentinel itself."""
+    candidates = NullCandidates()
 
     assert candidates.filter(nw.col("disc") == 1) is candidates
-    assert candidates.filter(nw.col("disc") == 1, complement=True) is candidates
+    assert candidates.filter(nw.col("disc") == 1, exclude=True) is candidates
 
 
 @pytest.fixture(
@@ -266,7 +266,7 @@ def fixture_candidates(request):
     return request.param
 
 
-@pytest.mark.parametrize("complement", [False, True], ids=["keep", "complement"])
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize(
     ("filters", "expected"),
     [
@@ -308,10 +308,18 @@ def fixture_candidates(request):
         ),
     ],
 )
-def test_candidates_filter(candidates, filters, complement, expected):
-    """Filtering yields the same rows for all candidate representations."""
-    filtered = candidates.filter(*filters, complement=complement)
-    _assert_candidate_rows(filtered, expected[complement])
+def test_candidates_filter(candidates, filters, exclude, expected, request):
+    """Supported filtering yields the same rows for all candidate representations."""
+    if isinstance(candidates, ProductCandidates) and exclude and len(filters) > 1:
+        request.node.add_marker(
+            pytest.mark.xfail(
+                reason="Product candidates cannot yet complement multiple filters.",
+                raises=NotImplementedError,
+                strict=True,
+            )
+        )
+    filtered = candidates.filter(*filters, exclude=exclude)
+    _assert_candidate_rows(filtered, expected[exclude])
 
 
 @Settings(default_dataframe_backend="pandas")
@@ -325,7 +333,7 @@ def test_candidates_filter_dataframe(candidates):
     _assert_candidate_rows(filtered, {"disc": [1.0, 2.0], "disc2": [0.0, 10.0]})
 
 
-@pytest.mark.parametrize("complement", [False, True], ids=["keep", "complement"])
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize(
     "filter_",
     [
@@ -333,10 +341,10 @@ def test_candidates_filter_dataframe(candidates):
         pytest.param([True, False], id="boolean_mask"),
     ],
 )
-def test_candidates_filter_invalid(candidates, filter_, complement):
+def test_candidates_filter_invalid(candidates, filter_, exclude):
     """Unsupported filter criteria raise a TypeError."""
     with pytest.raises(TypeError, match="filter"):
-        candidates.filter(filter_, complement=complement)
+        candidates.filter(filter_, exclude=exclude)
 
 
 @pytest.mark.parametrize(
@@ -347,10 +355,10 @@ def test_candidates_filter_invalid(candidates, filter_, complement):
         pytest.param([True, False], id="boolean_mask"),
     ],
 )
-def test_empty_candidates_filter_invalid(filter_):
+def test_null_candidates_filter_invalid(filter_):
     """Unsupported filter criteria raise a TypeError instead of being ignored."""
     with pytest.raises(TypeError, match="as 'filters'"):
-        EmptyCandidates().filter(filter_)
+        NullCandidates().filter(filter_)
 
 
 @pytest.mark.parametrize(
@@ -380,12 +388,11 @@ def test_table_candidates_filter_invalid_expression(dataframe_factory, filter_):
 
 
 def test_product_candidates_filter_representation():
-    """ProductCandidates remains symbolic except for multi-filter complements."""
+    """Supported constraint and expression filters remain symbolic."""
     candidates = ProductCandidates([p_disc, p_disc2])
     expr = nw.col("disc") == 1
 
     assert isinstance(candidates.filter(expr), ProductCandidates)
-    assert isinstance(candidates.filter(expr, complement=True), ProductCandidates)
+    assert isinstance(candidates.filter(expr, exclude=True), ProductCandidates)
     assert isinstance(candidates.filter(c_sum), ProductCandidates)
-    assert isinstance(candidates.filter(c_sum, complement=True), ProductCandidates)
-    assert isinstance(candidates.filter(expr, c_sum, complement=True), TableCandidates)
+    assert isinstance(candidates.filter(c_sum, exclude=True), ProductCandidates)

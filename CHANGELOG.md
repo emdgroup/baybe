@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   weighted simplex sum constraints
 - `narwhals` as a hard dependency
 - `CandidatesProtocol` as an interface for candidates generation
-- `EmptyCandidates`, `TableCandidates` and `ProductCandidates` classes implementing
+- `NullCandidates`, `TableCandidates` and `ProductCandidates` classes implementing
   `CandidatesProtocol`
 - `DiscreteParameter.is_finite` property
 - `SubspaceDiscrete.batch_constraints` field for storing batch-level constraints

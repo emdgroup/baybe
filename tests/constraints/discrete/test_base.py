@@ -1,8 +1,10 @@
 """Tests for shared discrete constraint behavior."""
 
+import pandas as pd
 import pytest
 from pytest import param
 
+from baybe.constraints._dataframe import _DataFrameConstraint
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
 from baybe.constraints.conditions import SubSelectionCondition, ThresholdCondition
 from baybe.constraints.discrete import (
@@ -22,6 +24,7 @@ from tests.constraints.utils import requires_fulltest
 pytestmark = requires_fulltest
 
 _CONSTRAINTS = [
+    (_DataFrameConstraint, ["A"], {"dataframe": pd.DataFrame({"A": [1.0]})}),
     (DiscreteBatchConstraint, ["A"], {}),
     (DiscreteCardinalityConstraint, ["A", "B"], {"max_cardinality": 1}),
     (DiscreteCustomConstraint, ["A", "B"], {"validator": lambda df: df}),

@@ -22,12 +22,14 @@ from narwhals.stable.v2.typing import IntoDataFrame, IntoSeries
 from narwhals.testing import assert_frame_equal
 
 from baybe.constraints.base import DiscreteFilteringConstraint
-from baybe.exceptions import IncompatibleArgumentError, InputDataTypeWarning
+from baybe.exceptions import InputDataTypeWarning
 from baybe.serialization import converter
 from baybe.settings import active_settings
+from baybe.utils._types import _NarwhalsFrame
 
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import (
+        FrameT,
         IntoFrame,
         IntoFrameT,
     )
@@ -57,6 +59,15 @@ Filter: TypeAlias = nw.Expr | DiscreteFilteringConstraint | IntoDataFrame
 """
 
 _SeriesOrFrameT = TypeVar("_SeriesOrFrameT", nw.Series, nw.DataFrame)
+
+
+def _to_narwhals_frame(dataframe: IntoFrame | _NarwhalsFrame, /) -> _NarwhalsFrame:
+    """Convert a native frame to a Narwhals frame, resetting any pandas index."""
+    if isinstance(dataframe, (nw.DataFrame, nw.LazyFrame)):
+        frame = dataframe
+    else:
+        frame = nw.from_native(dataframe)
+    return nw.maybe_reset_index(frame)
 
 
 def _unstructure_filter(filter_: Filter, /) -> dict[str, Any]:
@@ -465,74 +476,86 @@ def add_noise_to_perturb_degenerate_rows(
     return df
 
 
-def _fuzzy_anti_join(
-    left: IntoFrame, right: IntoDataFrame, tolerances: dict[str, float], /
-) -> nw.LazyFrame:
-    """Return the rows of the first dataframe that have no fuzzy match in the second.
+def _filter_by_dataframe(
+    left: FrameT,
+    right: nw.DataFrame,
+    /,
+    tolerances: dict[str, float] | None = None,
+    *,
+    exclude: bool = False,
+) -> FrameT:
+    """Filter a frame by matching dataframe rows.
 
-    Columns for which a tolerance is specified are considered a match if the absolute
-    deviation is within that tolerance. All other columns require an exact match.
+    Columns with a tolerance match when their absolute deviation is within that
+    tolerance. Null and NaN values in those columns do not match. All other columns
+    require an exact match.
 
     Args:
-        left: The data to be filtered.
-        right: The data to be matched against.
-        tolerances: A mapping from column name to the absolute tolerance within
-            which a deviation in that column is still considered a match.
+        left: The frame to filter.
+        right: The dataframe containing values to match.
+        tolerances: Optional absolute matching tolerances by column.
+        exclude: Whether to exclude matches instead of keeping them.
 
     Returns:
-        The rows of the first dataframe that have no matching row in the second.
+        The filtered frame.
 
     Raises:
-        ValueError: If the two dataframes share no columns at all.
-        ValueError: If a tolerance is specified for a column that is not shared by both
-            dataframes.
+        ValueError: If the right dataframe has no columns, if its columns are missing
+            from the left frame, or if tolerance columns are missing from the right.
     """
-    left_lf = nw.from_native(left).lazy()
-    right_eager = nw.from_native(right, eager_only=True)
+    columns = set(right.columns)
+    if not columns:
+        raise ValueError("The right dataframe must have at least one column.")
 
-    left_cols = set(left_lf.collect_schema().names())
-    right_cols = set(right_eager.columns)
-    common_cols = left_cols & right_cols
-
-    if not common_cols:
+    if missing := columns - set(left.collect_schema().names()):
         raise ValueError(
-            "The two dataframes have no columns in common, so no matching is possible."
-        )
-    if missing := set(tolerances) - common_cols:
-        raise ValueError(
-            f"A tolerance was specified for the following column(s), but they are "
-            f"not shared by both dataframes: {missing}"
+            f"The right dataframe contains columns missing from the left: {missing}"
         )
 
-    exact_cols = common_cols - set(tolerances)
-    fuzzy_cols = common_cols & set(tolerances)
+    tolerances = {} if tolerances is None else tolerances
+    if missing := set(tolerances) - columns:
+        raise ValueError(
+            f"Tolerance columns must be present in the right dataframe: {missing}"
+        )
 
-    if right_eager.is_empty():
-        return left_lf
+    how = "anti" if exclude else "semi"
+    if not tolerances:
+        if isinstance(left, nw.LazyFrame):
+            return left.join(right.lazy(), on=right.columns, how=how)
+        return left.join(right, on=right.columns, how=how)
 
-    if not fuzzy_cols:
-        return left_lf.join(right_eager.lazy(), how="anti", on=list(exact_cols))
+    if right.is_empty():
+        return left if exclude else left.head(0)
+
+    fuzzy_cols = set(tolerances)
+    exact_cols = columns - fuzzy_cols
 
     def tolerance_match(other: Mapping[str, Any], /) -> nw.Expr:
-        """Build an expression checking if all fuzzy columns match ``other``."""
+        """Make an expression checking whether all fuzzy columns match ``other``."""
         return nw.all_horizontal(
             *(
-                (nw.col(col) - other[col]).abs() <= tolerances[col]
+                ((nw.col(col) - other[col]).abs() <= tolerances[col]).fill_null(False)
                 for col in fuzzy_cols
             ),
             ignore_nulls=True,
         )
 
+    left_lazy = left.lazy()
     if exact_cols:
-        joined = left_lf.join(right_eager.lazy(), how="inner", on=list(exact_cols))
+        joined = left_lazy.join(right.lazy(), how="inner", on=list(exact_cols))
         joined = joined.filter(
             tolerance_match({col: nw.col(f"{col}_right") for col in fuzzy_cols})
         )
-        matched = joined.select(list(left_cols)).unique()
-        return left_lf.join(matched, how="anti", on=list(left_cols))
+        matched = joined.select(list(columns)).unique()
+        result = left_lazy.join(matched, how=how, on=list(columns))
+    else:
+        row_exprs = [tolerance_match(row) for row in right.iter_rows(named=True)]
+        matching = nw.any_horizontal(*row_exprs, ignore_nulls=True)
+        result = left_lazy.filter(~matching if exclude else matching)
 
-    row_exprs = [tolerance_match(row) for row in right_eager.iter_rows(named=True)]
-    return left_lf.filter(~nw.any_horizontal(*row_exprs, ignore_nulls=True))
+    if isinstance(left, nw.LazyFrame):
+        return result
+    return result.collect()
 
 
 def pretty_print_df(
@@ -668,8 +691,6 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
         The filtered lazyframe.
 
     Raises:
-        IncompatibleArgumentError: If the filter criterion is a dataframe using a
-            different dataframe backend than the frame to be filtered.
         TypeError: If the filter criterion cannot be interpreted as a filter or if a
             filter expression does not evaluate to a single Boolean column.
     """
@@ -690,17 +711,7 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
             return filter_._filter(lf)
 
         case _ if is_into_dataframe(filter_):
-            other = nw.from_native(filter_, eager_only=True)
-            lf_backend = nw.get_native_namespace(lf)
-            other_backend = nw.get_native_namespace(other)
-            if other_backend != lf_backend:
-                raise IncompatibleArgumentError(
-                    f"The dataframe passed as a filter uses the "
-                    f"'{other_backend.__name__}' backend, but the filtered frame "
-                    f"uses '{lf_backend.__name__}'. Convert the filter dataframe "
-                    f"to the matching backend before passing it."
-                )
-            return lf.join(other.lazy(), on=other.columns, how="semi")
+            return _filter_by_dataframe(lf, nw.from_native(filter_, eager_only=True))
 
         case _:
             raise TypeError(
@@ -710,7 +721,7 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
 
 
 def _filter_dataframe(
-    lf: nw.LazyFrame, /, *filters: Filter, complement: bool = False
+    lf: nw.LazyFrame, /, *filters: Filter, exclude: bool = False
 ) -> nw.LazyFrame:
     """Filter a lazyframe based on one or more filter criteria.
 
@@ -721,15 +732,15 @@ def _filter_dataframe(
     Args:
         lf: The lazyframe to be filtered.
         *filters: One or more filter criteria.
-        complement: If ``False``, the rows matching all given filters are kept.
-            If ``True``, the complement set is kept instead.
+        exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+            keep only the matching rows.
 
     Returns:
         The filtered lazyframe.
     """
     commutative, non_commutative = _partition_filters(filters)
     matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
-    if not complement:
+    if not exclude:
         return matched
     return lf.join(matched, on=lf.columns, how="anti")
 

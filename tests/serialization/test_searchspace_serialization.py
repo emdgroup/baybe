@@ -45,6 +45,13 @@ def test_product_candidates_filters_roundtrip() -> None:
     assert_roundtrip_consistency(subspace)
 
 
+def test_null_candidates_roundtrip() -> None:
+    """An absent discrete subspace serializes with the null candidate type."""
+    subspace = SubspaceDiscrete.empty()
+    assert subspace.to_dict()["candidates"] == {"type": "NullCandidates"}
+    assert_roundtrip_consistency(subspace)
+
+
 def test_product_candidates_non_constraint_filter_serialization_fails() -> None:
     """Product candidates reject non-constraint filters during serialization."""
     parameter = NumericalDiscreteParameter("p", [0.0, 1.0])
