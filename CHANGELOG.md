@@ -19,10 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
   former default (`steepness=1`) was decreasing. Code or configurations relying on
   the default must now explicitly set `slope=-0.25` to preserve the old behavior
-- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
-  own affected parameters
 
 ### Fixed
+- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
+  own affected parameters
 - Serialization of nested pure recommenders no longer silently drops
   subclass-specific settings when the enclosing field is annotated with an abstract
   recommender base. This also affected campaign serialization for configurations
