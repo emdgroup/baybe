@@ -82,10 +82,13 @@ _DATAFRAME_DATA = [
         param(True, [_DATAFRAME_DATA[1]], id="exclude"),
     ],
 )
-def test_dataframe_constraint(exclude, expected_rows, backend):
-    """Matching columns filter rows without multiplying duplicate matches."""
-    matches = nw.from_dict({"A": [1, 1, 3]}, backend=backend)
-    constraint = _DataFrameConstraint.from_dataframe(matches, exclude=exclude)
+@pytest.mark.parametrize("fuzzy", [False, True], ids=["exact", "fuzzy"])
+def test_dataframe_constraint(exclude, expected_rows, fuzzy, backend):
+    """The constraint applies exact and fuzzy matching in either exclusion mode."""
+    matches = nw.from_dict({"A": [1.25, 3.25] if fuzzy else [1, 3]}, backend=backend)
+    constraint = _DataFrameConstraint.from_dataframe(
+        matches, exclude=exclude, tolerances={"A": 0.25} if fuzzy else None
+    )
     assert_filter(constraint, _DATAFRAME_DATA, expected_rows, backend)
 
 
@@ -128,43 +131,3 @@ def test_dataframe_constraint_partial_accepted(tolerances, expected_indices, bac
     ]
     assert constraint._can_evaluate({"A", "C"})
     assert_filter(constraint, data, [data[i] for i in expected_indices], backend)
-
-
-_FUZZY_DATA = [
-    {"A": 0.0, "B": 0.0, "C": "a"},
-    {"A": 1.0, "B": 10.0, "C": "a"},
-    {"A": 1.0, "B": 10.0, "C": "a"},
-    {"A": 2.0, "B": 11.0, "C": "a"},
-    {"A": 3.0, "B": 10.0, "C": "b"},
-]
-
-
-@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
-@pytest.mark.parametrize("exact_column", [False, True], ids=["fuzzy", "mixed"])
-def test_dataframe_constraint_fuzzy_matching(exclude, exact_column, backend):
-    """Fuzzy matching uses all tolerance and exact columns without duplicating rows."""
-    matches = {"A": [0.25, 1.25, 1.25, 3.0], "B": [0.25, 9.75, 9.75, 10.0]}
-    if exact_column:
-        matches["C"] = ["a", "a", "a", "a"]
-    constraint = _DataFrameConstraint.from_dataframe(
-        nw.from_dict(matches, backend=backend),
-        exclude=exclude,
-        tolerances={"A": 0.25, "B": 0.25},
-    )
-    expected_indices = [0, 1, 2] if exact_column else [0, 1, 2, 4]
-    expected = [
-        row for i, row in enumerate(_FUZZY_DATA) if (i in expected_indices) != exclude
-    ]
-    assert_filter(constraint, _FUZZY_DATA, expected, backend)
-
-
-@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
-@pytest.mark.parametrize("fuzzy", [False, True], ids=["exact", "fuzzy"])
-def test_dataframe_constraint_empty_filter(exclude, fuzzy, backend):
-    """An empty filter matches no rows in either mode."""
-    frame = nw.from_dict({"A": [1.0, 2.0]}, backend=backend)
-    constraint = _DataFrameConstraint.from_dataframe(
-        frame.head(0), exclude=exclude, tolerances={"A": 0.25} if fuzzy else None
-    )
-    data = frame.rows(named=True)
-    assert_filter(constraint, data, data if exclude else [], backend)

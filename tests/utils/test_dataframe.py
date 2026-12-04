@@ -10,12 +10,10 @@ from pandas.testing import assert_frame_equal
 from pytest import param
 
 from baybe.exceptions import InputDataTypeWarning
-from baybe.settings import Settings
 from baybe.targets import BinaryTarget, NumericalTarget
 from baybe.utils.dataframe import (
     _filter_by_dataframe,
     add_noise_to_perturb_degenerate_rows,
-    add_parameter_noise,
     handle_missing_values,
     normalize_input_dtypes,
 )
@@ -57,86 +55,44 @@ def test_degenerate_rows_invalid_input():
         add_noise_to_perturb_degenerate_rows(df)
 
 
-@Settings(default_dataframe_backend="pandas")
-@pytest.mark.parametrize(
-    "parameter_names",
-    [
-        param(
-            ["Categorical_1", "Num_disc_1", "Some_Setting"],
-            id="fuzzy_and_exact",
-        ),
-        param(
-            ["Categorical_1", "Switch_1", "Some_Setting"],
-            id="exact_only",
-        ),
-        param(
-            ["Num_disc_1", "Fraction_1"],
-            id="fuzzy_only",
-        ),
-    ],
-)
-def test_fuzzy_dataframe_filter(searchspace, dataframe_constructor):
-    """Rows fuzzily matching the right dataframe are excluded from the result."""
-    left_df = searchspace.discrete.get_candidates().copy()
-    selected = np.random.choice(left_df.index, 4, replace=False)
-    right_df = left_df.loc[selected].reset_index(drop=True)
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+def test_dataframe_filter_exact_duplicates(exclude, dataframe_constructor):
+    """Matching does not multiply rows when the filter contains duplicates."""
+    left = nw.from_native(dataframe_constructor({"A": [1, 1, 2, 3]}), eager_only=True)
+    right = nw.from_native(dataframe_constructor({"A": [1, 1, 3]}), eager_only=True)
+    result = _filter_by_dataframe(left, right, exclude=exclude)
+    assert sorted(result.rows()) == ([(2,)] if exclude else [(1,), (1,), (3,)])
 
-    # Perturb within tolerance, so the rows still count as matches
-    add_parameter_noise(
-        right_df,
-        searchspace.discrete.parameters,
-        noise_type="absolute",
-        noise_level=1e-6,
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize("exact_column", [False, True], ids=["fuzzy", "mixed"])
+def test_dataframe_filter_fuzzy_matching(exclude, exact_column, dataframe_constructor):
+    """Match at tolerance boundaries without multiplying duplicate rows."""
+    data = {"A": [0.0, 1.0, 1.0, 2.0, 3.0], "B": [0.0, 10.0, 10.0, 11.0, 10.0]}
+    matches = {"A": [0.25, 1.25, 1.25, 3.0], "B": [0.25, 9.75, 9.75, 10.0]}
+    if exact_column:
+        data["C"] = ["a", "a", "a", "a", "b"]
+        matches["C"] = ["a", "a", "a", "a"]
+    frame = nw.from_native(dataframe_constructor(data), eager_only=True)
+    right = nw.from_native(dataframe_constructor(matches), eager_only=True)
+    result = _filter_by_dataframe(frame, right, {"A": 0.25, "B": 0.25}, exclude=exclude)
+    rows = result.rows()
+    expected_indices = [0, 1, 2] if exact_column else [0, 1, 2, 4]
+    expected = [
+        row for i, row in enumerate(frame.rows()) if (i in expected_indices) != exclude
+    ]
+    assert sorted(rows) == sorted(expected)
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize("fuzzy", [False, True], ids=["exact", "fuzzy"])
+def test_dataframe_filter_no_right_rows(exclude, fuzzy, dataframe_constructor):
+    """An empty right dataframe matches no rows."""
+    left = nw.from_native(dataframe_constructor({"A": [1.0, 2.0]}), eager_only=True)
+    result = _filter_by_dataframe(
+        left, left.head(0), {"A": 0.25} if fuzzy else None, exclude=exclude
     )
-
-    left = dataframe_constructor(left_df.to_dict(orient="list"))
-    right = dataframe_constructor(right_df.to_dict(orient="list"))
-
-    tolerances = {
-        p.name: p.tolerance
-        for p in searchspace.discrete.parameters
-        if p.is_numerical and p.is_discrete
-    }
-    remaining = (
-        _filter_by_dataframe(
-            nw.from_native(left).lazy(),
-            nw.from_native(right, eager_only=True),
-            tolerances,
-            exclude=True,
-        )
-        .collect()
-        .to_pandas()
-        .reset_index(drop=True)
-    )
-
-    def sort_rows(df: pd.DataFrame) -> pd.DataFrame:
-        cols = list(df.columns)
-        return df.sort_values(cols).reset_index(drop=True)
-
-    expected = left_df.drop(index=selected).reset_index(drop=True)
-    assert_frame_equal(
-        sort_rows(remaining), sort_rows(expected), check_dtype=False, check_like=True
-    )
-
-
-@Settings(default_dataframe_backend="pandas")
-@pytest.mark.parametrize(
-    "parameter_names", [["Categorical_1", "Num_disc_1", "Some_Setting"]]
-)
-def test_fuzzy_dataframe_filter_no_right_rows(searchspace):
-    """An empty ``right`` dataframe excludes no rows of ``left``."""
-    left_df = searchspace.discrete.get_candidates().copy()
-    right_df = left_df.iloc[0:0]
-
-    tolerances = {
-        p.name: p.tolerance
-        for p in searchspace.discrete.parameters
-        if p.is_numerical and p.is_discrete
-    }
-    remaining = _filter_by_dataframe(
-        nw.from_native(left_df), nw.from_native(right_df), tolerances, exclude=True
-    )
-    assert_frame_equal(remaining.to_pandas(), left_df)
+    assert result.rows() == (left.rows() if exclude else [])
 
 
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
