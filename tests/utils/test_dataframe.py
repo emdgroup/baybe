@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,7 +13,7 @@ from baybe.exceptions import InputDataTypeWarning
 from baybe.settings import Settings
 from baybe.targets import BinaryTarget, NumericalTarget
 from baybe.utils.dataframe import (
-    _fuzzy_anti_join,
+    _filter_by_dataframe,
     add_noise_to_perturb_degenerate_rows,
     add_parameter_noise,
     handle_missing_values,
@@ -74,7 +75,7 @@ def test_degenerate_rows_invalid_input():
         ),
     ],
 )
-def test_fuzzy_anti_join(searchspace, dataframe_constructor):
+def test_fuzzy_dataframe_filter(searchspace, dataframe_constructor):
     """Rows fuzzily matching the right dataframe are excluded from the result."""
     left_df = searchspace.discrete.get_candidates().copy()
     selected = np.random.choice(left_df.index, 4, replace=False)
@@ -97,7 +98,12 @@ def test_fuzzy_anti_join(searchspace, dataframe_constructor):
         if p.is_numerical and p.is_discrete
     }
     remaining = (
-        _fuzzy_anti_join(left, right, tolerances)
+        _filter_by_dataframe(
+            nw.from_native(left).lazy(),
+            nw.from_native(right, eager_only=True),
+            tolerances,
+            exclude=True,
+        )
         .collect()
         .to_pandas()
         .reset_index(drop=True)
@@ -117,7 +123,7 @@ def test_fuzzy_anti_join(searchspace, dataframe_constructor):
 @pytest.mark.parametrize(
     "parameter_names", [["Categorical_1", "Num_disc_1", "Some_Setting"]]
 )
-def test_fuzzy_anti_join_no_right_rows(searchspace):
+def test_fuzzy_dataframe_filter_no_right_rows(searchspace):
     """An empty ``right`` dataframe excludes no rows of ``left``."""
     left_df = searchspace.discrete.get_candidates().copy()
     right_df = left_df.iloc[0:0]
@@ -127,17 +133,27 @@ def test_fuzzy_anti_join_no_right_rows(searchspace):
         for p in searchspace.discrete.parameters
         if p.is_numerical and p.is_discrete
     }
-    remaining = _fuzzy_anti_join(left_df, right_df, tolerances).collect()
+    remaining = _filter_by_dataframe(
+        nw.from_native(left_df), nw.from_native(right_df), tolerances, exclude=True
+    )
     assert_frame_equal(remaining.to_pandas(), left_df)
 
 
-def test_fuzzy_anti_join_no_common_columns():
-    """If the two dataframes share no columns at all, an error is raised."""
-    left_df = pd.DataFrame({"a": [1, 2]})
-    right_df = pd.DataFrame({"z": [1]})
+@pytest.mark.parametrize("tolerances", [None, {"a": 0.1}], ids=["exact", "fuzzy"])
+def test_dataframe_filter_extra_right_columns(tolerances):
+    """Every right-hand column must be present on the left."""
+    left = nw.from_native(pd.DataFrame({"a": [1, 2]}))
+    right = nw.from_native(pd.DataFrame({"a": [1], "z": [1]}))
+    with pytest.raises(ValueError, match="columns missing from the left.*z"):
+        _filter_by_dataframe(left, right, tolerances)
 
-    with pytest.raises(ValueError, match="no columns in common"):
-        _fuzzy_anti_join(left_df, right_df, {})
+
+def test_dataframe_filter_rejects_no_columns():
+    """A filter must have at least one column to match."""
+    left = nw.from_native(pd.DataFrame({"a": [1]}))
+    right = nw.from_native(pd.DataFrame())
+    with pytest.raises(ValueError, match="at least one column"):
+        _filter_by_dataframe(left, right)
 
 
 @pytest.mark.parametrize(
@@ -145,24 +161,14 @@ def test_fuzzy_anti_join_no_common_columns():
     [
         param({"d": 0.1}, id="tolerance_column_missing_everywhere"),
         param({"a": 0.1}, id="tolerance_column_missing_from_right"),
-        param({"c": 0.1}, id="tolerance_column_missing_from_left"),
     ],
 )
-def test_fuzzy_anti_join_invalid_columns(tolerances):
-    """Tolerance columns missing from ``left`` or ``right`` raise an error."""
-    left_df = pd.DataFrame({"a": [1, 2, 3], "b": [10, 20, 30]})
-    right_df = pd.DataFrame({"b": [1], "c": [2]})
-    with pytest.raises(ValueError, match="not shared by both dataframes"):
-        _fuzzy_anti_join(left_df, right_df, tolerances)
-
-
-def test_fuzzy_anti_join_extra_right_columns():
-    """Columns present only in ``right`` are ignored."""
-    left_df = pd.DataFrame({"a": [1, 2, 3]})
-    right_df = pd.DataFrame({"a": [1], "z": [999]})
-
-    remaining = _fuzzy_anti_join(left_df, right_df, {}).collect()
-    assert sorted(remaining.to_pandas()["a"]) == [2, 3]
+def test_dataframe_filter_invalid_tolerance_columns(tolerances):
+    """Tolerance columns must be present in the right dataframe."""
+    left = nw.from_native(pd.DataFrame({"a": [1, 2, 3], "b": [10, 20, 30]}))
+    right = nw.from_native(pd.DataFrame({"b": [1]}))
+    with pytest.raises(ValueError, match="Tolerance columns must be present"):
+        _filter_by_dataframe(left, right, tolerances, exclude=True)
 
 
 def test_measurement_singletons():
