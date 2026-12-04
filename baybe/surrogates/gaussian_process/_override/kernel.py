@@ -162,14 +162,14 @@ def get_active_dimensions(kernel: GPyTorchKernel, searchspace: SearchSpace) -> s
     """
     from gpytorch.kernels import Kernel
 
-    return {
-        column
-        for k, columns in iter_gpytorch_kernel_tree(
-            kernel, len(searchspace.comp_rep_columns)
-        )
-        if not any(isinstance(m, Kernel) for m in k.modules() if m is not k)
-        for column in columns
-    }
+    active: set[int] = set()
+    n_columns = len(searchspace.comp_rep_columns)
+    for k, columns in iter_gpytorch_kernel_tree(kernel, n_columns):
+        # Leaf kernels have no other kernels among their submodules
+        is_leaf = not any(isinstance(m, Kernel) for m in k.modules() if m is not k)
+        if is_leaf:
+            active.update(columns)
+    return active
 
 
 def reduce_kernel_spec(
