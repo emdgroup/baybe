@@ -31,10 +31,10 @@ _PER_DIMENSION_PARAMETERS = ("raw_lengthscale", "raw_period_length")
 
 
 def make_symmetric_kernel(
+    kernel: GPyTorchKernel,
     symmetries: Collection[Symmetry],
     searchspace: SearchSpace,
     input_transform: InputTransform,
-    kernel: GPyTorchKernel,
 ) -> GPyTorchKernel:
     """Make a kernel invariant under the given symmetries.
 
@@ -51,11 +51,11 @@ def make_symmetric_kernel(
     3. Mirrors: The kernel is summed over all reflections of both inputs.
 
     Args:
+        kernel: The kernel to be made invariant. Its hyperparameters of permuted
+            positions are shared in place.
         symmetries: The symmetries to enforce, validated against the search space.
         searchspace: The search space the kernel operates on.
         input_transform: The transform normalizing the kernel inputs.
-        kernel: The kernel to be made invariant. Its hyperparameters of permuted
-            positions are shared in place.
 
     Returns:
         The symmetric kernel.

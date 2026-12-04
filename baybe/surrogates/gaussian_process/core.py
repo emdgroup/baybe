@@ -497,10 +497,10 @@ class GaussianProcessSurrogate(Surrogate):
 
         if self.symmetries:
             kernel = _symmetry.make_symmetric_kernel(
+                kernel,
                 self.symmetries,
                 searchspace,
                 self._make_input_transform(context),
-                kernel,
             )
         return kernel
 
