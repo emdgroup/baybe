@@ -7,16 +7,17 @@ from collections.abc import Collection, Sequence
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
-import numpy as np
 import pandas as pd
 
 from baybe.exceptions import IncompatibleSearchSpaceError
 from baybe.parameters.base import DiscreteParameter
+from baybe.settings import active_settings
 from baybe.surrogates.gaussian_process._override import iter_gpytorch_kernel_tree
 from baybe.symmetries.base import Symmetry
 from baybe.symmetries.dependency import DependencySymmetry
 from baybe.symmetries.mirror import MirrorSymmetry
 from baybe.symmetries.permutation import PermutationSymmetry
+from baybe.utils.dataframe import to_tensor
 
 if TYPE_CHECKING:
     from botorch.models.transforms.input import InputTransform
@@ -276,7 +277,7 @@ def _validate_permutation_invariance(
     probe = deepcopy(kernel)
     generator = torch.Generator().manual_seed(0)
     parameters = list(probe.parameters())
-    dtype = parameters[0].dtype if parameters else torch.float64
+    dtype = parameters[0].dtype if parameters else active_settings.DTypeFloatTorch
     with torch.no_grad():
         for parameter in parameters:
             parameter.copy_(
@@ -304,7 +305,7 @@ def _validate_permutation_invariance(
 
 
 def _normalize(
-    values: Sequence[float] | np.ndarray,
+    values: float | pd.DataFrame,
     columns: Sequence[int],
     n_columns: int,
     input_transform: InputTransform,
@@ -330,9 +331,9 @@ def _normalize(
     """
     import torch
 
-    values = np.asarray(values, dtype=np.float64).reshape(-1, len(columns))
-    full = torch.zeros(len(values), n_columns, dtype=torch.float64)
-    full[:, list(columns)] = torch.tensor(values)
+    rows = to_tensor(values).reshape(-1, len(columns))
+    full = torch.zeros(len(rows), n_columns, dtype=rows.dtype)
+    full[:, list(columns)] = rows
     return input_transform.transform(full)[:, list(columns)]
 
 
@@ -355,7 +356,7 @@ def _get_mirror_column_and_center(
     """
     (column,) = searchspace.get_comp_rep_parameter_indices(symmetry.parameter_names[0])
     n_columns = len(searchspace.comp_rep_columns)
-    center = _normalize([symmetry.mirror_point], [column], n_columns, input_transform)
+    center = _normalize(symmetry.mirror_point, [column], n_columns, input_transform)
     return column, float(center.item())
 
 
@@ -400,7 +401,7 @@ def _make_dependency_gate(
         list(parameter.values), [searchspace.comp_rep_columns[i] for i in columns]
     ]
     encodings = _normalize(
-        representation.to_numpy(),
+        representation,
         columns,
         len(searchspace.comp_rep_columns),
         input_transform,
