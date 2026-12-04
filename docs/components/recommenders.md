@@ -103,6 +103,15 @@ recommender = TwoPhaseMetaRecommender(
 )
 ```
 
+```{admonition} Balancing Exploitation and Exploration
+:class: tip
+One idea is to cycle through differently configured recommenders using a
+{class}`~baybe.recommenders.meta.sequential.SequentialMetaRecommender` with
+`mode="cyclic"`, for example alternating between `TFPRRecommender`s with
+`optimism_lambda=0` and `optimism_lambda=1` and occasionally inserting a
+{class}`~baybe.recommenders.pure.nonpredictive.sampling.RandomRecommender`.
+```
+
 ```{admonition} Limitations
 :class: important
 * Only {class}`~baybe.objectives.pareto.ParetoObjective`s whose targets have no
