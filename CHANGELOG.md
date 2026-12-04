@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the attribute immutable. Serialization is unaffected
 
 ### Fixed
+- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
+  own affected parameters
 - Serialization of nested pure recommenders no longer silently drops
   subclass-specific settings when the enclosing field is annotated with an abstract
   recommender base. This also affected campaign serialization for configurations
@@ -30,9 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   center, which caused `OptimizationGradientError` during recommendation
 - `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
   constraint filtering
+- `get_parameters_by_name` now rejects a single string instead of matching parameter
+  names by substring
 
 ### Added
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
+- `symmetries` attribute to `GaussianProcessSurrogate` (also accepted by
+  `GaussianProcessSurrogate.from_preset`) for enforcing symmetries via invariant
+  kernels, making the model predictions exactly invariant
 - `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
   learning, selectable via `override_transfer_learning_mode="RGPE"` on a `TaskParameter`
 - `TransferLearningMode.NAIVE`, which pools all tasks into a single-task model

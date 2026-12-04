@@ -360,3 +360,7 @@ receive the search space without the task parameter. In the
 {attr}`~baybe.parameters.enum.TransferLearningMode.RGPE` mode, each per-task Gaussian
 process gets its own copy of the mean, kernel and likelihood and is fitted with the
 specified fit criterion.
+
+When used together with
+{attr}`~baybe.surrogates.gaussian_process.core.GaussianProcessSurrogate.symmetries`,
+permuted parameters must have equivalent kernel overrides (see {ref}`invariant_kernels`).

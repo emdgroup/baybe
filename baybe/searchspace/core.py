@@ -540,14 +540,15 @@ class SearchSpace(SerialMixin):
 
         return comp_rep
 
-    def get_parameters_by_name(self, names: Sequence[str]) -> tuple[Parameter, ...]:
+    def get_parameters_by_name(self, names: Collection[str]) -> tuple[Parameter, ...]:
         """Return parameters with the specified names.
 
         Args:
-            names: Sequence of parameter names.
+            names: Collection of parameter names.
 
         Returns:
-            The named parameters.
+            The named parameters, in the order of the search space parameters
+            (independent of the order of the given names).
         """
         return self.discrete.get_parameters_by_name(
             names

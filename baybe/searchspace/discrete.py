@@ -840,16 +840,25 @@ class SubspaceDiscrete(SerialMixin):
             return comp_rep
 
     def get_parameters_by_name(
-        self, names: Sequence[str]
+        self, names: Collection[str]
     ) -> tuple[DiscreteParameter, ...]:
         """Return parameters with the specified names.
 
         Args:
-            names: Sequence of parameter names.
+            names: Collection of parameter names.
+
+        Raises:
+            ValueError: If a single string is passed instead of a collection of names.
 
         Returns:
-            The named parameters.
+            The named parameters, in the order of the subspace parameters
+            (independent of the order of the given names).
         """
+        if isinstance(names, str):
+            raise ValueError(
+                f"'names' must be a collection of parameter names, not a string. "
+                f"Use ('{names}',) to select a single parameter."
+            )
         return tuple(p for p in self.parameters if p.name in names)
 
 
