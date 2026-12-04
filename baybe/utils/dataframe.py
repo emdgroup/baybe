@@ -487,7 +487,8 @@ def _filter_by_dataframe(
     """Filter a frame by matching dataframe rows.
 
     Columns with a tolerance match when their absolute deviation is within that
-    tolerance. All other columns require an exact match.
+    tolerance. Null and NaN values in those columns do not match. All other columns
+    require an exact match.
 
     Args:
         left: The frame to filter.
@@ -533,7 +534,7 @@ def _filter_by_dataframe(
         """Make an expression checking whether all fuzzy columns match ``other``."""
         return nw.all_horizontal(
             *(
-                (nw.col(col) - other[col]).abs() <= tolerances[col]
+                ((nw.col(col) - other[col]).abs() <= tolerances[col]).fill_null(False)
                 for col in fuzzy_cols
             ),
             ignore_nulls=True,

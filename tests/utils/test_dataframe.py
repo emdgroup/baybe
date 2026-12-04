@@ -139,6 +139,29 @@ def test_fuzzy_dataframe_filter_no_right_rows(searchspace):
     assert_frame_equal(remaining.to_pandas(), left_df)
 
 
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize("exact_column", [False, True], ids=["fuzzy", "mixed"])
+def test_dataframe_filter_fuzzy_missing_values(
+    exclude, exact_column, dataframe_constructor
+):
+    """Nulls and NaNs in fuzzy columns never match, on either side."""
+    data = {
+        "A": [1.0, None, float("nan"), 2.0, 1.0],
+        "B": [1.0, 1.0, 1.0, 1.0, None],
+        "id": [0, 1, 2, 3, 4],
+    }
+    matches = {"A": [1.0, None, float("nan"), 2.0], "B": [1.0, 1.0, 1.0, None]}
+    if exact_column:
+        data["C"] = ["x"] * 5
+        matches["C"] = ["x"] * 4
+    left = nw.from_native(dataframe_constructor(data), eager_only=True)
+    right = nw.from_native(dataframe_constructor(matches), eager_only=True)
+    result = _filter_by_dataframe(left, right, {"A": 0.25, "B": 0.25}, exclude=exclude)
+    assert sorted(row[0] for row in result.select("id").rows()) == (
+        [1, 2, 3, 4] if exclude else [0]
+    )
+
+
 @pytest.mark.parametrize("tolerances", [None, {"a": 0.1}], ids=["exact", "fuzzy"])
 def test_dataframe_filter_extra_right_columns(tolerances):
     """Every right-hand column must be present on the left."""
