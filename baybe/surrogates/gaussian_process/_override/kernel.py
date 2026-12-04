@@ -128,19 +128,26 @@ def iter_gpytorch_kernel_tree(
     from torch.nn import ModuleList
 
     def _iterate(
-        kernel: GPyTorchKernel, columns: tuple[int, ...], sliced: bool
+        kernel: GPyTorchKernel, columns: tuple[int, ...]
     ) -> Iterator[tuple[GPyTorchKernel, tuple[int, ...]]]:
-        if sliced and (active_dims := kernel.active_dims) is not None:
-            columns = tuple(columns[i] for i in active_dims.tolist())
+        """Yield a kernel acting on the given columns, followed by its sub-kernels."""
         yield kernel, columns
         for child in kernel.children():
             for sub in child if isinstance(child, ModuleList) else (child,):
-                if isinstance(sub, Kernel):
-                    yield from _iterate(
-                        sub, columns, not isinstance(kernel, ScaleKernel)
-                    )
+                if not isinstance(sub, Kernel):
+                    continue
+                # A ScaleKernel calls the forward method of its base kernel,
+                # bypassing the column selection of the base kernel
+                if isinstance(kernel, ScaleKernel) or sub.active_dims is None:
+                    sub_columns = columns
+                else:
+                    sub_columns = tuple(columns[i] for i in sub.active_dims.tolist())
+                yield from _iterate(sub, sub_columns)
 
-    yield from _iterate(kernel, tuple(range(n_columns)), True)
+    root = kernel.active_dims
+    yield from _iterate(
+        kernel, tuple(range(n_columns)) if root is None else tuple(root.tolist())
+    )
 
 
 def get_active_dimensions(kernel: GPyTorchKernel, searchspace: SearchSpace) -> set[int]:
