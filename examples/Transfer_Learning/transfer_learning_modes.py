@@ -130,7 +130,7 @@ results_tl = simulate_scenarios(
     n_doe_iterations=N_DOE_ITERATIONS,
 )
 results_baseline = simulate_scenarios(
-    {"No transfer learning": Campaign(SearchSpace.from_product([temperature]), target)},
+    {"No transfer learning": Campaign(temperature, target)},
     lookup_target.drop(columns="Task"),
     batch_size=1,
     n_doe_iterations=N_DOE_ITERATIONS,
