@@ -147,9 +147,16 @@ def _make_permutation_index_maps(
         For each permutation, the input column used for each column.
 
     Example:
-        For the slots ``[[(0,), (1,)]]`` and three columns, the maps are ``[0, 1, 2]``
-        (identity) and ``[1, 0, 2]`` (swap), i.e. column 0 reads column 1 and vice
-        versa, while column 2 stays in place.
+        Two single-column slots among three columns yield the identity and the swap,
+        i.e. column 0 reads column 1 and vice versa, while column 2 stays in place:
+
+        >>> _make_permutation_index_maps([[(0,), (1,)]], 3)
+        [[0, 1, 2], [1, 0, 2]]
+
+        Slots spanning several columns (e.g. one-hot encodings) are swapped as a whole:
+
+        >>> _make_permutation_index_maps([[(0, 1), (2, 3)]], 4)
+        [[0, 1, 2, 3], [2, 3, 0, 1]]
     """
     maps = []
     for permutation in itertools.permutations(range(len(slots[0]))):
