@@ -4,7 +4,8 @@ from collections.abc import Collection
 
 import hypothesis.strategies as st
 
-from baybe._llm.query import RESERVED_LITELLM_KEYS
+from baybe._llm._validation import RESERVED_LITELLM_KEYS, find_secret_like_keys
+from baybe._optional.info import LLM_INSTALLED
 from baybe.recommenders.naive import NaiveHybridSpaceRecommender
 from baybe.recommenders.pure.base import PureRecommender
 from baybe.recommenders.pure.bayesian.base import BayesianRecommender
@@ -18,7 +19,9 @@ from tests.hypothesis_strategies.basic import finite_floats
 from tests.hypothesis_strategies.surrogates import gaussian_process_surrogates
 from tests.hypothesis_strategies.symmetries import symmetries
 
-_litellm_arg_keys = st.text(min_size=1).filter(lambda k: k not in RESERVED_LITELLM_KEYS)
+_litellm_arg_keys = st.text(min_size=1).filter(
+    lambda k: k not in RESERVED_LITELLM_KEYS and not find_secret_like_keys({k: None})
+)
 
 _litellm_arg_values = st.one_of(
     st.integers(),
@@ -89,8 +92,13 @@ def naive_hybrid_recommenders():
     )
 
 
-_RECOMMENDERS_EXCLUDED_FROM_AUTOTEST = {LLMRecommender}
-"""Recommenders excluded from automatic class discovery."""
+_RECOMMENDERS_EXCLUDED_FROM_AUTOTEST: set[type[PureRecommender]] = (
+    set() if LLM_INSTALLED else {LLMRecommender}
+)
+"""Recommenders excluded from automatic class discovery.
+
+``LLMRecommender`` is excluded when the optional LLM dependencies are unavailable.
+"""
 
 _RECOMMENDER_STRATEGIES = {
     BotorchRecommender: botorch_recommenders,
@@ -100,6 +108,9 @@ _RECOMMENDER_STRATEGIES = {
 
 The insertion order is significant: ``st.one_of`` shrinks towards the first strategy.
 """
+
+if LLM_INSTALLED:
+    _RECOMMENDER_STRATEGIES[LLMRecommender] = llm_recommenders
 
 
 def pure_recommenders():

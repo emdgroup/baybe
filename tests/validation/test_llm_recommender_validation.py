@@ -1,8 +1,11 @@
 """Validation tests for LLM recommenders."""
 
+import warnings
+
 import pytest
 from pytest import param
 
+from baybe._llm.exceptions import LLMSensitiveArgumentWarning
 from baybe._optional.info import LLM_INSTALLED
 from baybe.recommenders import (
     RandomRecommender,
@@ -55,6 +58,37 @@ def test_llm_recommender_invalid_construction(overrides, error_cls, match):
     kwargs = {**_VALID_KWARGS, **overrides}
     with pytest.raises(error_cls, match=match):
         LLMRecommender(**kwargs)
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+def test_llm_recommender_accepts_arbitrary_litellm_arg_values():
+    """LiteLLM argument values are accepted without structural constraints."""
+    litellm_args = {
+        "temperature": 0.5,
+        "nested": {"stop": ["END"], "retries": 2},
+        "flag": True,
+    }
+    recommender = LLMRecommender(**_VALID_KWARGS, litellm_args=litellm_args)
+    assert recommender.litellm_args == litellm_args
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+@pytest.mark.parametrize(
+    "key",
+    ["api_key", "apiKey2", "x-api-key", "secret", "authorization"],
+)
+def test_llm_recommender_warns_about_sensitive_litellm_args(key):
+    """Credential-like LiteLLM argument names warn at construction."""
+    with pytest.warns(LLMSensitiveArgumentWarning, match=key):
+        LLMRecommender(**_VALID_KWARGS, litellm_args={key: "value"})
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+def test_llm_recommender_does_not_warn_about_max_tokens():
+    """``max_tokens`` is not mistaken for a credential-like key."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        LLMRecommender(**_VALID_KWARGS, litellm_args={"max_tokens": 10})
 
 
 @pytest.mark.parametrize(

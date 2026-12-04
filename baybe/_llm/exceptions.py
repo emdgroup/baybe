@@ -10,6 +10,15 @@ from typing_extensions import override
 from baybe.constraints.discrete import DiscreteBatchConstraint
 from baybe.exceptions import LLMError
 
+##### Warnings #####
+
+
+class LLMSensitiveArgumentWarning(UserWarning):
+    """A LiteLLM argument name suggests that its value may be sensitive."""
+
+
+##### Exceptions #####
+
 
 class LLMResponseError(LLMError, ABC):
     """An error occurred while processing a language model response."""
