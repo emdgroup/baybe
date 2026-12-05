@@ -10,7 +10,7 @@ import gc
 import hashlib
 from copy import copy
 from functools import cached_property, lru_cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from attrs import define, field
 from typing_extensions import override
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from gpytorch.models import ExactGP
     from torch import Tensor
 
+    from ..dag import MultiStepNode
     from .network import _MultiStepModelBase
 
 else:
@@ -41,6 +42,7 @@ def _snapshot_model(model: MultiStepModel) -> MultiStepModel:
     snapshot = copy(model)
     snapshot._modules = model._modules.copy()
     snapshot._node_models = model._node_models.copy()
+    snapshot._loop_component_models = model._loop_component_models.copy()
     snapshot._node_surrogates = {
         name: surrogates.copy() for name, surrogates in model._node_surrogates.items()
     }
@@ -59,6 +61,8 @@ class _NetworkPosteriorBase(_PosteriorBase):
 
     Each network base sample contains one seed per node. The corresponding
     local BoTorch sampler owns the actual posterior-specific base samples.
+    For DAGs with loop blocks, those seeds instead select fixed pathwise GP
+    functions that are reused throughout each block's fixed-point iteration.
 
     The BoTorch :class:`~botorch.posteriors.posterior.Posterior` base is added by
     :func:`_get_network_posterior_class` so that importing this module does not
@@ -177,12 +181,23 @@ class _NetworkPosteriorBase(_PosteriorBase):
         n_paths = sample_shape.numel()
         if n_paths < 1:
             raise IncompatibilityError("The network requires at least one sample path.")
-        samples, weights = _propagate_network_samples(
-            self.model,
-            self.X,
-            base_samples.reshape(n_paths, self.model.num_nodes),
-            include_feasibility=include_feasibility,
-        )
+        path_seeds = base_samples.reshape(n_paths, self.model.num_nodes)
+        if any(node.loop_block is not None for node in self.model.dag.nodes) and not (
+            self.model._has_fixed_path_models
+        ):
+            samples, weights = _propagate_loop_network_paths(
+                self.model,
+                self.X,
+                path_seeds,
+                include_feasibility=include_feasibility,
+            )
+        else:
+            samples, weights = _propagate_network_samples(
+                self.model,
+                self.X,
+                path_seeds,
+                include_feasibility=include_feasibility,
+            )
         full_shape = (
             sample_shape + self.X.shape[:-1] + torch.Size([self.model.num_outputs])
         )
@@ -565,45 +580,60 @@ def _validate_path_models(model: MultiStepModel) -> None:
 
     for node_name in model.dag.topological_order:
         node = model.dag.node_by_name[node_name]
-        node_model = model.get_node_model(node_name)
-        components = (
-            tuple(node_model.models)
-            if isinstance(node_model, ModelListGP)
-            else (node_model,)
-        )
-        if len(components) != len(node.output_names):
-            raise IncompatibilityError(
-                f"Posterior paths for node '{node_name}' require one scalar GP per "
-                f"output; found {len(components)} models for {len(node.output_names)} "
-                "outputs."
+        models_to_validate: tuple[tuple[str, tuple[str, ...], Any], ...]
+        loop_block = getattr(node, "loop_block", None)
+        if loop_block is None:
+            models_to_validate = (
+                (node_name, node.output_names, model.get_node_model(node_name)),
             )
-        for output_name, component in zip(node.output_names, components):
-            if not isinstance(component, ExactGP):
-                raise IncompatibilityError(
-                    f"Posterior paths require an unbatched scalar ExactGP for node "
-                    f"'{node_name}', output '{output_name}'; found "
-                    f"'{type(component).__name__}'."
+        else:
+            models_to_validate = tuple(
+                (
+                    f"{node_name}::{component.name}",
+                    component.output_names,
+                    model.get_loop_component_model(node_name, component.name),
                 )
-            batch_shape = cast("torch.Size", component.batch_shape)
-            if batch_shape != torch.Size():
+                for component in loop_block.components
+            )
+        for model_name, output_names, node_model in models_to_validate:
+            components = (
+                tuple(node_model.models)
+                if isinstance(node_model, ModelListGP)
+                else (node_model,)
+            )
+            if len(components) != len(output_names):
                 raise IncompatibilityError(
-                    f"Posterior paths require an unbatched scalar ExactGP for node "
-                    f"'{node_name}', output '{output_name}'; found batch shape "
-                    f"{tuple(batch_shape)}."
+                    f"Posterior paths for node '{model_name}' require one scalar GP "
+                    f"per output; found {len(components)} models for "
+                    f"{len(output_names)} outputs."
                 )
-            likelihood = getattr(component, "likelihood", None)
-            if not isinstance(likelihood, _GaussianLikelihoodBase):
-                raise IncompatibilityError(
-                    f"Posterior paths require a Gaussian likelihood for node "
-                    f"'{node_name}', output '{output_name}'; found "
-                    f"'{type(likelihood).__name__}'."
-                )
-            if not is_supported_kernel(component.covar_module):
-                raise IncompatibilityError(
-                    f"Posterior paths support only RBF, Matérn, and nested Scale "
-                    f"kernels for node '{node_name}', output '{output_name}'; found "
-                    f"'{type(component.covar_module).__name__}'."
-                )
+            for output_name, component in zip(output_names, components, strict=True):
+                if not isinstance(component, ExactGP):
+                    raise IncompatibilityError(
+                        f"Posterior paths require an unbatched scalar ExactGP for node "
+                        f"'{model_name}', output '{output_name}'; found "
+                        f"'{type(component).__name__}'."
+                    )
+                batch_shape = cast("torch.Size", component.batch_shape)
+                if batch_shape != torch.Size():
+                    raise IncompatibilityError(
+                        f"Posterior paths require an unbatched scalar ExactGP for node "
+                        f"'{model_name}', output '{output_name}'; found batch shape "
+                        f"{tuple(batch_shape)}."
+                    )
+                likelihood = getattr(component, "likelihood", None)
+                if not isinstance(likelihood, _GaussianLikelihoodBase):
+                    raise IncompatibilityError(
+                        f"Posterior paths require a Gaussian likelihood for node "
+                        f"'{model_name}', output '{output_name}'; found "
+                        f"'{type(likelihood).__name__}'."
+                    )
+                if not is_supported_kernel(component.covar_module):
+                    raise IncompatibilityError(
+                        f"Posterior paths support only RBF, Matérn, and nested Scale "
+                        f"kernels for node '{model_name}', output '{output_name}'; "
+                        f"found '{type(component.covar_module).__name__}'."
+                    )
 
 
 def _draw_node_path(
@@ -657,8 +687,21 @@ def _make_path_node_model(
     paths: tuple[Any, ...],
     output_names: tuple[str, ...],
     node_name: str,
+    *,
+    allow_nonfinite: bool = False,
 ) -> Model:
-    """Wrap fixed output paths as one deterministic node model."""
+    """Wrap fixed output paths as one deterministic node model.
+
+    Args:
+        paths: Fixed scalar output functions for the node.
+        output_names: Public output names used in validation messages.
+        node_name: Name of the node owning these paths.
+        allow_nonfinite: Whether a Broyden residual evaluation may inspect numeric
+            NaN or infinity values before classifying the trial.
+
+    Returns:
+        A deterministic BoTorch model over the fixed output functions.
+    """
     import torch
     from botorch.models.deterministic import GenericDeterministicModel
 
@@ -673,7 +716,7 @@ def _make_path_node_model(
                     f"'{output_name}' returned shape {tuple(path_values.shape)}, "
                     f"expected {expected_shape}."
                 )
-            if not torch.isfinite(path_values).all():
+            if not allow_nonfinite and not torch.isfinite(path_values).all():
                 raise IncompatibilityError(
                     f"Posterior path for node '{node_name}', output "
                     f"'{output_name}' returned nonfinite values."
@@ -689,6 +732,7 @@ def _make_path_snapshot(
     *,
     seed_for: Callable[[str, int], int],
     prior_sampler: Callable[..., Any] | None = None,
+    _models_validated: bool = False,
 ) -> MultiStepModel:
     """Return a snapshot whose node models evaluate fixed posterior paths.
 
@@ -697,15 +741,49 @@ def _make_path_snapshot(
         seed_for: Maps ``(node_name, output_index)`` to the path's local seed.
         prior_sampler: Optional ``draw_kernel_feature_paths``-compatible callable
             selecting the pathwise prior.
+        _models_validated: Whether the fitted models were validated by the caller.
 
     Returns:
         A model snapshot that propagates the drawn paths deterministically.
     """
     from botorch.models.model_list_gp_regression import ModelListGP
 
-    _validate_path_models(model)
+    if not _models_validated:
+        _validate_path_models(model)
     snapshot = _snapshot_model(model)
     for node_name in model.dag.topological_order:
+        node = model.dag.node_by_name[node_name]
+        if node.loop_block is not None:
+            output_index = 0
+            for component in node.loop_block.components:
+                node_model = model.get_loop_component_model(node_name, component.name)
+                components = tuple(
+                    cast("ExactGP", item)
+                    for item in (
+                        node_model.models
+                        if isinstance(node_model, ModelListGP)
+                        else (node_model,)
+                    )
+                )
+                paths = tuple(
+                    _draw_node_path(
+                        component_model,
+                        seed=seed_for(node_name, output_index + local_index),
+                        prior_sampler=prior_sampler,
+                    )
+                    for local_index, component_model in enumerate(components)
+                )
+                snapshot._loop_component_models[(node_name, component.name)] = (
+                    _make_path_node_model(
+                        paths,
+                        component.output_names,
+                        f"{node_name}::{component.name}",
+                        allow_nonfinite=True,
+                    )
+                )
+                output_index += len(component.output_names)
+            continue
+
         node_model = model.get_node_model(node_name)
         components = tuple(
             cast("ExactGP", component)
@@ -727,6 +805,7 @@ def _make_path_snapshot(
         snapshot._node_models[node_name] = _make_path_node_model(
             paths, output_names, node_name
         )
+    snapshot._has_fixed_path_models = True
     return snapshot
 
 
@@ -788,7 +867,7 @@ def _draw_network_paths(
     include_feasibility: bool,
     path_batch_size: int = 1,
 ) -> tuple[Tensor, Tensor]:
-    """Forward-sample the DAG with one native sampler over complete network paths.
+    """Forward-sample complete paths using one seed per local node.
 
     Args:
         model: The fitted network model.
@@ -823,6 +902,22 @@ def _draw_network_paths(
             f"'path_batch_size' must be a positive integer, got {path_batch_size!r}."
         )
     posterior = _make_network_posterior(model, X)
+    if any(node.loop_block is not None for node in model.dag.nodes):
+        seeds = _make_network_base_samples(
+            posterior, torch.Size([n_paths]), sampling_seed
+        )
+        if model._has_fixed_path_models:
+            return _propagate_network_samples(
+                model,
+                X,
+                seeds,
+                include_feasibility=include_feasibility,
+                path_batch_size=path_batch_size,
+            )
+        return _propagate_loop_network_paths(
+            model, X, seeds, include_feasibility=include_feasibility
+        )
+
     if path_batch_size > 1:
         return _propagate_network_samples(
             posterior.model,
@@ -898,7 +993,9 @@ def _propagate_network_samples(
         layouts[node_name] = (
             parameter_columns,
             output_columns,
-            model.get_node_model_columns(node_name),
+            ()
+            if node.loop_block is not None
+            else model.get_node_model_columns(node_name),
         )
     paths: list[Tensor] = []
     weights: list[Tensor] = []
@@ -925,6 +1022,15 @@ def _propagate_network_samples(
                 features[column] = samples[owner_name][
                     ..., output_index : output_index + 1
                 ].to(X)
+            if node.loop_block is not None:
+                samples[node_name] = _solve_loop_block_path(
+                    model,
+                    node,
+                    path_inputs,
+                    features,
+                    path_seeds[:, node_index],
+                )
+                continue
             missing = [column for column in columns if column not in features]
             if missing:
                 raise IncompatibilityError(
@@ -960,6 +1066,564 @@ def _propagate_network_samples(
         weights.append(success_weights)
 
     return torch.cat(paths), torch.cat(weights)
+
+
+def _propagate_loop_network_paths(
+    model: MultiStepModel,
+    X: Tensor,
+    base_samples: Tensor,
+    *,
+    include_feasibility: bool,
+) -> tuple[Tensor, Tensor]:
+    """Draw fixed node functions and solve each loop per network path."""
+    import torch
+
+    _validate_path_models(model)
+    seeds = base_samples.reshape(-1, model.num_nodes)
+    node_indices = {name: index for index, name in enumerate(model._node_names)}
+    paths: list[Tensor] = []
+    weights: list[Tensor] = []
+    for path_seeds in seeds:
+        snapshot = _make_path_snapshot(
+            model,
+            seed_for=lambda name, output_index: _derive_seed(
+                int(path_seeds[node_indices[name]]),
+                name,
+                f"path:{output_index}",
+            ),
+            _models_validated=True,
+        )
+        outputs, path_weights = _propagate_network_samples(
+            snapshot,
+            X,
+            path_seeds.unsqueeze(0),
+            include_feasibility=include_feasibility,
+        )
+        paths.append(outputs)
+        weights.append(path_weights)
+    return torch.cat(paths), torch.cat(weights)
+
+
+class _BroydenAttemptResult(NamedTuple):
+    """Retain the best finite state found by one SciPy Broyden attempt."""
+
+    best_state: Tensor
+    best_residual: Tensor
+    best_norm: float
+    failure_reason: str | None
+
+
+def _evaluate_loop_block_map(
+    model: MultiStepModel,
+    node: MultiStepNode,
+    boundary_features: dict[str, Tensor],
+    states: Tensor,
+    candidate_indices: Tensor,
+    base_seed: int,
+) -> Tensor:
+    """Evaluate all loop components on the same batched old state.
+
+    Args:
+        model: The fitted network supplying the fixed component paths.
+        node: The loop node whose components form the simultaneous map.
+        boundary_features: Flattened scalar boundary columns with shape
+            ``(n_candidates, 1)``.
+        states: Current loop states for ``candidate_indices``, shaped
+            ``(n_selected, n_loop_outputs)``.
+        candidate_indices: Candidate rows to evaluate together.
+        base_seed: The unchanged node seed for this fixed posterior path.
+
+    Returns:
+        Mapped loop values with shape ``(n_selected, n_loop_outputs)``.
+
+    Raises:
+        IncompatibilityError: If a component feature cannot be resolved or its
+            fixed path returns an incompatible result.
+    """
+    import torch
+
+    loop_block = node.loop_block
+    assert loop_block is not None
+    selected_boundary = {
+        name: values.index_select(0, candidate_indices).unsqueeze(-2)
+        for name, values in boundary_features.items()
+    }
+    output_indices = {
+        output_name: index for index, output_name in enumerate(loop_block.output_names)
+    }
+    mapped_values: dict[str, Tensor] = {}
+
+    for component in loop_block.components:
+        features = {
+            column: selected_boundary[column]
+            for parameter in component.inputs
+            for column in parameter.comp_rep_columns
+            if column in selected_boundary
+        }
+        for output_name in component.parent_outputs:
+            if output_name in output_indices:
+                features[output_name] = states[:, output_indices[output_name]].reshape(
+                    -1, 1, 1
+                )
+            elif output_name in selected_boundary:
+                features[output_name] = selected_boundary[output_name]
+            else:
+                raise IncompatibilityError(
+                    f"Loop component '{component.name}' of node '{node.name}' "
+                    f"cannot resolve input output '{output_name}'."
+                )
+
+        columns = model.get_loop_component_model_columns(node.name, component.name)
+        missing = [column for column in columns if column not in features]
+        if missing:
+            raise IncompatibilityError(
+                f"The model features of loop component '{component.name}' in node "
+                f"'{node.name}' are incomplete: {missing}."
+            )
+        component_inputs = torch.cat([features[column] for column in columns], dim=-1)
+        component_model = model.get_loop_component_model(node.name, component.name)
+        component_samples = _sample_node_posterior(
+            component_model,
+            component_inputs,
+            _derive_seed(
+                base_seed,
+                f"{node.name}::{component.name}",
+                "fixed-point",
+            ),
+        )
+        for output_index, output_name in enumerate(component.output_names):
+            mapped_values[output_name] = component_samples.squeeze(-2)[
+                :, output_index : output_index + 1
+            ]
+
+    return torch.cat([mapped_values[name] for name in loop_block.output_names], dim=-1)
+
+
+def _run_loop_block_broyden_attempt(
+    model: MultiStepModel,
+    node: MultiStepNode,
+    boundary_features: dict[str, Tensor],
+    initial_state: Tensor,
+    initial_residual: Tensor,
+    candidate_index: int,
+    base_seed: int,
+    *,
+    retry: bool,
+) -> _BroydenAttemptResult:
+    """Run one candidate through SciPy's bounded Broyden-1 root solver.
+
+    Args:
+        model: The fitted network supplying the fixed component paths.
+        node: The loop node whose components form the simultaneous map.
+        boundary_features: Candidate-aligned boundary columns.
+        initial_state: The finite primary or retry state for this candidate.
+        initial_residual: The cached finite residual at ``initial_state``.
+        candidate_index: Index of the independent candidate row being solved.
+        base_seed: The unchanged node seed for this fixed posterior path.
+        retry: Whether to enable SciPy's deterministic Armijo line search.
+
+    Returns:
+        The lowest-residual finite state evaluated by SciPy and any numerical
+        failure encountered during the attempt.
+    """
+    import warnings
+
+    import numpy as np
+    import torch
+
+    # SciPy does not ship type stubs for scipy.optimize.
+    from scipy.optimize import root  # type: ignore[import-untyped]  # Missing stubs.
+
+    loop_block = node.loop_block
+    assert loop_block is not None
+    selected_candidates = torch.tensor(
+        [candidate_index], dtype=torch.long, device=initial_state.device
+    )
+    initial_state_array = initial_state.detach().cpu().numpy().copy()
+    initial_residual_array = initial_residual.detach().cpu().numpy().copy()
+    best_state = initial_state.detach().clone()
+    best_residual = initial_residual.detach().clone()
+    best_norm = float(best_residual.abs().amax().cpu())
+    last_finite_residual = initial_residual_array.copy()
+    failure_reason: str | None = None
+    callback_error: OverflowError | ValueError | None = None
+    first_evaluation = True
+    trial_evaluations = 0
+    trial_evaluation_budget = loop_block.max_iterations * (10 if retry else 1)
+
+    def evaluate_residual(state_array: Any) -> Any:
+        """Evaluate one SciPy state and retain only finite improving trials."""
+        nonlocal best_state, best_residual, best_norm
+        nonlocal callback_error, failure_reason, first_evaluation
+        nonlocal last_finite_residual
+        nonlocal trial_evaluations
+
+        if first_evaluation:
+            first_evaluation = False
+            return initial_residual_array.copy()
+
+        if trial_evaluations >= trial_evaluation_budget:
+            failure_reason = failure_reason or (
+                "SciPy Broyden attempt exhausted its residual-evaluation budget"
+            )
+            return last_finite_residual.copy()
+        trial_evaluations += 1
+
+        state_array = np.asarray(state_array)
+        if not np.isfinite(state_array).all():
+            failure_reason = failure_reason or "solver proposed a non-finite state"
+            return last_finite_residual.copy()
+
+        state = torch.as_tensor(
+            state_array, dtype=initial_state.dtype, device=initial_state.device
+        ).reshape(1, -1)
+        try:
+            with torch.no_grad():
+                mapped_values = _evaluate_loop_block_map(
+                    model,
+                    node,
+                    boundary_features,
+                    state,
+                    selected_candidates,
+                    base_seed,
+                )
+                residual = (mapped_values - state).squeeze(0)
+        except (OverflowError, ValueError) as ex:
+            callback_error = ex
+            raise
+
+        if not torch.isfinite(residual).all():
+            failure_reason = failure_reason or "trial residual is non-finite"
+            return last_finite_residual.copy()
+
+        residual_norm = float(residual.abs().amax().cpu())
+        if residual_norm < best_norm:
+            best_state = state.squeeze(0).detach().clone()
+            best_residual = residual.detach().clone()
+            best_norm = residual_norm
+        last_finite_residual = residual.cpu().numpy().copy()
+        return last_finite_residual.copy()
+
+    with warnings.catch_warnings():
+        # A singular secant update is an expected solver failure; the finite-residual
+        # check below decides whether the attempt can proceed or must be retried.
+        warnings.filterwarnings(
+            "ignore",
+            category=RuntimeWarning,
+            module=r"scipy\.optimize\._nonlin",
+        )
+        try:
+            root(
+                evaluate_residual,
+                initial_state_array,
+                method="broyden1",
+                options={
+                    "maxiter": loop_block.max_iterations,
+                    "fatol": loop_block.tolerance,
+                    "line_search": "armijo" if retry else None,
+                    # SciPy's inverse Broyden approximation starts from -1/alpha * I.
+                    "jac_options": {"alpha": -1.0},
+                },
+            )
+        except (OverflowError, ValueError) as ex:
+            if callback_error is not None:
+                if callback_error is ex:
+                    raise
+                raise callback_error from ex
+            if isinstance(ex, OverflowError):
+                failure_reason = failure_reason or "SciPy Broyden update overflowed"
+            elif "Jacobian inversion yielded zero vector" in str(ex):
+                failure_reason = failure_reason or (
+                    "SciPy Broyden produced a zero search direction"
+                )
+            else:
+                raise
+    return _BroydenAttemptResult(best_state, best_residual, best_norm, failure_reason)
+
+
+def _attach_loop_block_implicit_gradients(
+    model: MultiStepModel,
+    node: MultiStepNode,
+    boundary_features: dict[str, Tensor],
+    states: Tensor,
+    base_seed: int,
+) -> Tensor:
+    """Attach the implicit derivative to SciPy's detached equilibrium roots.
+
+    Args:
+        model: The fitted network supplying the fixed component paths.
+        node: The loop node whose components form the simultaneous map.
+        boundary_features: Candidate-aligned boundary columns.
+        states: Selected finite roots with shape ``(n_candidates, n_outputs)``.
+        base_seed: The unchanged node seed for this fixed posterior path.
+
+    Returns:
+        The selected roots with implicit gradients through candidate boundary inputs.
+    """
+    import torch
+
+    feature_names = tuple(boundary_features)
+    feature_values = tuple(boundary_features.values())
+    candidate_indices = torch.arange(len(states), device=states.device)
+    output_count = states.shape[-1]
+
+    class _ImplicitLoopRoot(torch.autograd.Function):
+        """Return exact roots while solving the residual adjoint in backward."""
+
+        @staticmethod
+        @override
+        def forward(ctx: Any, roots: Tensor, *features: Tensor) -> Tensor:
+            """Save the fixed-path context and return the detached solver roots."""
+            ctx.model = model
+            ctx.node = node
+            ctx.feature_names = feature_names
+            ctx.candidate_indices = candidate_indices
+            ctx.base_seed = base_seed
+            ctx.save_for_backward(roots, *features)
+            return roots.clone()
+
+        @staticmethod
+        @override
+        def backward(ctx: Any, *grad_outputs: Any) -> tuple[Tensor | None, ...]:
+            """Apply the implicit function theorem to the selected roots."""
+            assert len(grad_outputs) == 1
+            output_gradient = grad_outputs[0]
+            roots, *saved_features = ctx.saved_tensors
+            with torch.enable_grad():
+                differentiable_roots = roots.detach().requires_grad_(True)
+                differentiable_features = tuple(
+                    feature.detach().requires_grad_(feature.is_floating_point())
+                    for feature in saved_features
+                )
+                local_boundary = dict(
+                    zip(ctx.feature_names, differentiable_features, strict=True)
+                )
+                mapped_values = _evaluate_loop_block_map(
+                    ctx.model,
+                    ctx.node,
+                    local_boundary,
+                    differentiable_roots,
+                    ctx.candidate_indices,
+                    ctx.base_seed,
+                )
+                residual = mapped_values - differentiable_roots
+                jacobian_rows = [
+                    torch.autograd.grad(
+                        residual[:, output_index].sum(),
+                        differentiable_roots,
+                        retain_graph=True,
+                    )[0]
+                    for output_index in range(output_count)
+                ]
+                jacobian = torch.stack(jacobian_rows, dim=1)
+                if not torch.isfinite(jacobian).all():
+                    raise IncompatibilityError(
+                        f"Implicit differentiation for loop node '{node.name}' "
+                        "requires a finite residual Jacobian."
+                    )
+                adjoints, solve_info = torch.linalg.solve_ex(
+                    jacobian.transpose(-1, -2),
+                    output_gradient.unsqueeze(-1),
+                    check_errors=False,
+                )
+                if (solve_info != 0).any() or not torch.isfinite(adjoints).all():
+                    raise IncompatibilityError(
+                        f"Implicit differentiation for loop node '{node.name}' "
+                        "requires a nonsingular residual Jacobian."
+                    )
+                differentiable_indices = tuple(
+                    index
+                    for index, feature in enumerate(differentiable_features)
+                    if feature.requires_grad
+                )
+                differentiable_inputs = tuple(
+                    differentiable_features[index] for index in differentiable_indices
+                )
+                calculated_gradients = (
+                    torch.autograd.grad(
+                        residual,
+                        differentiable_inputs,
+                        grad_outputs=-adjoints.squeeze(-1),
+                        allow_unused=True,
+                    )
+                    if differentiable_inputs
+                    else ()
+                )
+                boundary_gradients_by_index = dict(
+                    zip(
+                        differentiable_indices,
+                        calculated_gradients,
+                        strict=True,
+                    )
+                )
+                boundary_gradients = tuple(
+                    boundary_gradients_by_index.get(index)
+                    for index in range(len(saved_features))
+                )
+            return (None, *boundary_gradients)
+
+    return cast(torch.Tensor, _ImplicitLoopRoot.apply(states, *feature_values))
+
+
+def _solve_loop_block_broyden(
+    model: MultiStepModel,
+    node: MultiStepNode,
+    path_inputs: Tensor,
+    boundary_features: dict[str, Tensor],
+    base_seed: int,
+) -> Tensor:
+    """Solve every candidate with SciPy Broyden-1 and one same-path retry."""
+    import torch
+
+    loop_block = node.loop_block
+    assert loop_block is not None
+    n_candidates = path_inputs.shape[:-1].numel()
+    flat_inputs = path_inputs.reshape(n_candidates, path_inputs.shape[-1])
+    flat_boundary: dict[str, Tensor] = {}
+    for name, values in boundary_features.items():
+        flattened = values.reshape(n_candidates, -1)
+        if flattened.shape[-1] != 1:
+            raise IncompatibilityError(
+                f"Loop boundary feature '{name}' must provide one value per "
+                f"candidate row, got shape {tuple(values.shape)}."
+            )
+        flat_boundary[name] = flattened
+
+    output_count = len(loop_block.output_names)
+    initial_states = torch.stack(
+        [
+            flat_inputs.new_full((n_candidates,), loop_block.initial_state[name])
+            for name in loop_block.output_names
+        ],
+        dim=-1,
+    )
+    candidate_indices = torch.arange(n_candidates, device=path_inputs.device)
+    with torch.no_grad():
+        initial_residuals = (
+            _evaluate_loop_block_map(
+                model,
+                node,
+                flat_boundary,
+                initial_states,
+                candidate_indices,
+                base_seed,
+            )
+            - initial_states
+        )
+
+    finite_initial = torch.isfinite(initial_residuals).all(dim=-1)
+    if not finite_initial.all():
+        bad_rows = candidate_indices[~finite_initial].tolist()
+        raise IncompatibilityError(
+            f"Broyden solver for loop node '{node.name}' produced a non-finite "
+            f"initial residual for candidate rows {bad_rows}; no finite initial "
+            "residual pair is available."
+        )
+
+    best_states = [state.detach().clone() for state in initial_states]
+    best_residuals = [residual.detach().clone() for residual in initial_residuals]
+    best_norms = [float(norm) for norm in initial_residuals.abs().amax(dim=-1).tolist()]
+    primary_reasons: dict[int, str] = {}
+    retry_reasons: dict[int, str] = {}
+
+    for row in range(n_candidates):
+        if best_norms[row] <= loop_block.tolerance:
+            continue
+        primary = _run_loop_block_broyden_attempt(
+            model,
+            node,
+            flat_boundary,
+            best_states[row],
+            best_residuals[row],
+            row,
+            base_seed,
+            retry=False,
+        )
+        best_states[row] = primary.best_state
+        best_residuals[row] = primary.best_residual
+        best_norms[row] = primary.best_norm
+        primary_reasons[row] = primary.failure_reason or (
+            f"did not converge within {loop_block.max_iterations} primary updates"
+        )
+
+    for row in range(n_candidates):
+        if best_norms[row] <= loop_block.tolerance:
+            continue
+        retry = _run_loop_block_broyden_attempt(
+            model,
+            node,
+            flat_boundary,
+            best_states[row],
+            best_residuals[row],
+            row,
+            base_seed,
+            retry=True,
+        )
+        best_states[row] = retry.best_state
+        best_residuals[row] = retry.best_residual
+        best_norms[row] = retry.best_norm
+        retry_reasons[row] = retry.failure_reason or (
+            f"did not converge within {loop_block.max_iterations} retry updates"
+        )
+
+    unresolved = [
+        row for row, norm in enumerate(best_norms) if norm > loop_block.tolerance
+    ]
+    if unresolved:
+        details = "; ".join(
+            f"row {row}: primary attempt: {primary_reasons[row]}; retry attempt: "
+            f"{retry_reasons[row]}; best finite residual {best_norms[row]:.6g}"
+            for row in unresolved
+        )
+        raise IncompatibilityError(
+            f"Broyden solver for loop node '{node.name}' did not converge within "
+            f"{loop_block.max_iterations} primary updates and "
+            f"{loop_block.max_iterations} retry updates (two bounded attempts "
+            f"with SciPy Armijo line search); {details}."
+        )
+
+    selected_states = torch.stack(best_states).reshape(
+        *path_inputs.shape[:-1], output_count
+    )
+    flat_states = selected_states.reshape(n_candidates, output_count)
+    return _attach_loop_block_implicit_gradients(
+        model, node, flat_boundary, flat_states, base_seed
+    ).reshape(*path_inputs.shape[:-1], output_count)
+
+
+def _solve_loop_block_path(
+    model: MultiStepModel,
+    node: MultiStepNode,
+    path_inputs: Tensor,
+    boundary_features: dict[str, Tensor],
+    path_seeds: Tensor,
+) -> Tensor:
+    """Solve each supplied posterior function path with bounded Broyden retries."""
+    import torch
+
+    loop_block = node.loop_block
+    assert loop_block is not None
+    if not model._has_fixed_path_models:
+        raise IncompatibilityError(
+            f"Loop node '{node.name}' requires fixed posterior function paths for "
+            "fixed-point evaluation."
+        )
+    results: list[Tensor] = []
+    for path_index, path_inputs_i in enumerate(path_inputs):
+        boundary_i = {
+            name: values[path_index] for name, values in boundary_features.items()
+        }
+        results.append(
+            _solve_loop_block_broyden(
+                model,
+                node,
+                path_inputs_i,
+                boundary_i,
+                int(path_seeds[path_index]),
+            )
+        )
+
+    return torch.stack(results)
 
 
 if TYPE_CHECKING:

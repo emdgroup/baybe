@@ -3,6 +3,8 @@
 from .context import ContextMode as ContextMode
 from .context import MultiStepContext as MultiStepContext
 from .dag import MultiStepDAG as MultiStepDAG
+from .loop import MultiStepLoopBlock as MultiStepLoopBlock
+from .loop import MultiStepLoopComponent as MultiStepLoopComponent
 from .node import FeasibilityCondition as FeasibilityCondition
 from .node import MultiStepNode as MultiStepNode
 
@@ -11,5 +13,7 @@ __all__ = [
     "FeasibilityCondition",
     "MultiStepContext",
     "MultiStepDAG",
+    "MultiStepLoopBlock",
+    "MultiStepLoopComponent",
     "MultiStepNode",
 ]

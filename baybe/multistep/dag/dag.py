@@ -184,6 +184,24 @@ class MultiStepDAG(SerialMixin):
                     f"{duplicates}."
                 )
 
+            if node.loop_block is not None:
+                available_outputs = {
+                    feature.name
+                    for feature in value._features(node)
+                    if feature.parameter is None
+                }
+                for component in node.loop_block.components:
+                    external_dependencies = set(component.parent_outputs) - set(
+                        node.loop_block.output_names
+                    )
+                    unknown = sorted(external_dependencies - available_outputs)
+                    if unknown:
+                        raise IncompatibilityError(
+                            f"Loop component '{component.name}' of node '{node.name}' "
+                            "references boundary outputs that are not available in "
+                            f"the node context: {unknown}."
+                        )
+
     @nodes.validator
     def _validate_nodes(self, _attribute, _value):  # noqa: DOC101, DOC103
         """Validate topology, names, and encodings."""
@@ -198,11 +216,47 @@ class MultiStepDAG(SerialMixin):
                         f"which is not part of the DAG."
                     )
 
+            loop_block = node.loop_block
+            if loop_block is None:
+                continue
+            if node.feasibility_conditions:
+                raise IncompatibilityError(
+                    f"Node '{node.name}' is a loop block; configure feasibility on "
+                    "the enclosing campaign or on ordinary DAG nodes instead."
+                )
+
+            component_parameters: dict[str, Parameter] = {}
+            for component in loop_block.components:
+                for parameter in component.inputs:
+                    previous = component_parameters.setdefault(
+                        parameter.name, parameter
+                    )
+                    if not _parameters_are_equivalent(previous, parameter):
+                        raise IncompatibilityError(
+                            f"Loop components in node '{node.name}' define parameter "
+                            f"'{parameter.name}' incompatibly."
+                        )
+            outer_parameters = {parameter.name: parameter for parameter in node.inputs}
+            if set(component_parameters) != set(outer_parameters):
+                raise IncompatibilityError(
+                    f"The inputs of loop node '{node.name}' must be exactly the union "
+                    "of its component inputs; expected "
+                    f"{sorted(component_parameters)}, got {sorted(outer_parameters)}."
+                )
+            for parameter_name, parameter in component_parameters.items():
+                if not _parameters_are_equivalent(
+                    outer_parameters[parameter_name], parameter
+                ):
+                    raise IncompatibilityError(
+                        f"Loop node '{node.name}' defines parameter "
+                        f"'{parameter_name}' differently from its component."
+                    )
+
         for node in self.nodes:
-            if not node.inputs and not node.parents:
+            if not node.inputs and not node.parents and node.loop_block is None:
                 raise IncompatibilityError(
                     f"Node '{node.name}' has neither own inputs nor parents. A root "
-                    f"node must define at least one input parameter."
+                    "node must define at least one input parameter."
                 )
 
         outputs = [output for node in self.nodes for output in node.output_names]

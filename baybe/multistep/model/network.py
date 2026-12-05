@@ -37,7 +37,7 @@ from .._columns import (
     FEASIBILITY_LABEL,
     MEASUREMENT_ID,
 )
-from ..dag import MultiStepDAG, MultiStepNode
+from ..dag import MultiStepDAG, MultiStepLoopComponent, MultiStepNode
 from ..data import (
     _combine_feasibility_labels,
     _extract_feasibility_values,
@@ -91,6 +91,38 @@ else:
     _PosteriorBase = object
 
 
+def _make_loop_component_node(
+    block_node: MultiStepNode,
+    component: MultiStepLoopComponent,
+) -> MultiStepNode:
+    """Create a local fit-node view for a loop component's feature layout."""
+    parents = tuple(
+        MultiStepNode(
+            name=f"__loop_input_{index}_{block_node.name}_{component.name}",
+            output=output,
+        )
+        for index, output in enumerate(component.parent_outputs)
+    )
+    return MultiStepNode(
+        name=f"{block_node.name}::{component.name}",
+        output=component.output,
+        inputs=component.inputs,
+        parents=parents,
+        surrogate_model=component.surrogate_model,
+        model_feature_columns=component.model_feature_columns,
+    )
+
+
+def _loop_component_input_names(
+    component: MultiStepLoopComponent,
+) -> tuple[str, ...]:
+    """Return the experimental columns consumed by one loop component."""
+    return (
+        *tuple(parameter.name for parameter in component.inputs),
+        *component.parent_outputs,
+    )
+
+
 @define(eq=False, repr=False, slots=False, on_setattr=setters.NO_OP)
 class _MultiStepModelBase(_ModelBase):
     """Shared implementation of the multi-step network model.
@@ -137,6 +169,14 @@ class _MultiStepModelBase(_ModelBase):
     computational representation.
     """
 
+    _loop_component_models: dict[tuple[str, str], Model] = field(
+        init=False, factory=dict, eq=False
+    )
+    """Joint fitted models keyed by enclosing loop node and component name."""
+
+    _has_fixed_path_models: bool = field(init=False, default=False, eq=False)
+    """Whether temporary node models already represent fixed posterior paths."""
+
     _node_surrogates: dict[str, dict[str, SurrogateProtocol]] = field(
         init=False, factory=dict, eq=False
     )
@@ -174,6 +214,7 @@ class _MultiStepModelBase(_ModelBase):
         self._node_names = self.dag.topological_order
         self._node_modules = torch.nn.ModuleList()
         self._feasibility_modules = torch.nn.ModuleList()
+        self._loop_component_models = {}
 
     @classmethod
     def from_node_models(
@@ -209,6 +250,11 @@ class _MultiStepModelBase(_ModelBase):
             num_network_samples=num_network_samples,
             sampling_seed=sampling_seed,
         )
+        if any(node.loop_block is not None for node in dag.nodes):
+            raise IncompatibilityError(
+                "Loop blocks require component-specific fitted models; use the "
+                "multi-step fitting API instead of 'from_node_models'."
+            )
         missing = set(dag.topological_order) - set(node_models)
         if missing:
             raise IncompatibilityError(
@@ -292,6 +338,16 @@ class _MultiStepModelBase(_ModelBase):
             raise IncompatibilityError(
                 f"Fitted surrogates provided for unknown nodes: {sorted(unknown)}."
             )
+        loop_nodes = {
+            node.name for node in self.dag.nodes if node.loop_block is not None
+        }
+        models_for_loops = set(node_models) & loop_nodes
+        if models_for_loops:
+            raise IncompatibilityError(
+                "Loop blocks must be published as component models, not as one model "
+                f"per block: {sorted(models_for_loops)}."
+            )
+
         wrong_output_count = [
             name
             for name, model in node_models.items()
@@ -304,23 +360,44 @@ class _MultiStepModelBase(_ModelBase):
                 "output counts."
             )
         for name, surrogates in node_surrogates.items():
-            if name not in node_models:
+            if name not in node_models and name not in loop_nodes:
                 raise IncompatibilityError(
                     f"Fitted surrogates were provided for node '{name}' without a "
                     "fitted model."
                 )
             expected_outputs = set(self.dag.node_by_name[name].output_names)
             actual_outputs = set(surrogates)
-            if actual_outputs != expected_outputs:
+            if actual_outputs != expected_outputs and name not in loop_nodes:
                 raise IncompatibilityError(
                     f"Fitted surrogate outputs for node '{name}' must be "
                     f"{sorted(expected_outputs)}, got {sorted(actual_outputs)}."
+                )
+            if not actual_outputs <= expected_outputs:
+                raise IncompatibilityError(
+                    f"Fitted surrogate outputs for node '{name}' must be a subset of "
+                    f"{sorted(expected_outputs)}, got {sorted(actual_outputs)}."
+                )
+
+        loop_component_models: dict[tuple[str, str], Model] = {}
+        for node in self.dag.nodes:
+            if node.loop_block is None:
+                continue
+            surrogates = node_surrogates.get(node.name, {})
+            for component in node.loop_block.components:
+                if not set(component.output_names) <= set(surrogates):
+                    continue
+                loop_component_models[(node.name, component.name)] = _make_node_model(
+                    tuple(
+                        surrogates[output_name].to_botorch()
+                        for output_name in component.output_names
+                    )
                 )
 
         import torch
 
         node_modules = torch.nn.ModuleList(
             [node_models[name] for name in self._node_names if name in node_models]
+            + list(loop_component_models.values())
         )
         feasibility_modules_list = [
             cast(Surrogate, feasibility_models[name]).to_botorch()
@@ -338,6 +415,8 @@ class _MultiStepModelBase(_ModelBase):
         feasibility_modules = torch.nn.ModuleList(feasibility_modules_list)
 
         self._node_models = dict(node_models)
+        self._loop_component_models = loop_component_models
+        self._has_fixed_path_models = False
         self._node_surrogates = {
             name: dict(surrogates) for name, surrogates in node_surrogates.items()
         }
@@ -366,8 +445,15 @@ class _MultiStepModelBase(_ModelBase):
         """The nodes whose every output has at least two real training values."""
         result = []
         for name in self._node_names:
+            node = self.dag.node_by_name[name]
             surrogates = self._node_surrogates.get(name)
-            if name not in self._node_models:
+            if node.loop_block is not None:
+                if any(
+                    (name, component.name) not in self._loop_component_models
+                    for component in node.loop_block.components
+                ):
+                    continue
+            elif name not in self._node_models:
                 continue
             if not surrogates:
                 result.append(name)
@@ -383,7 +469,18 @@ class _MultiStepModelBase(_ModelBase):
     @property
     def missing_nodes(self) -> tuple[str, ...]:
         """The nodes without any model object required for network prediction."""
-        return tuple(name for name in self._node_names if name not in self._node_models)
+        missing: list[str] = []
+        for name in self._node_names:
+            loop_block = self.dag.node_by_name[name].loop_block
+            if loop_block is None:
+                if name not in self._node_models:
+                    missing.append(name)
+            elif any(
+                (name, component.name) not in self._loop_component_models
+                for component in loop_block.components
+            ):
+                missing.append(name)
+        return tuple(missing)
 
     @property
     def missing_feasibility_nodes(self) -> tuple[str, ...]:
@@ -578,7 +675,10 @@ class _MultiStepModelBase(_ModelBase):
             The independently fitted model copy.
 
         """
-        measurements = frame[[*self.dag.context.input_names(node), label]].copy()
+        measurement_columns = tuple(
+            dict.fromkeys((*self.dag.context.input_names(node), label))
+        )
+        measurements = frame[list(measurement_columns)].copy()
         if fit_searchspace is None:
             fit_searchspace = _make_local_fit_context(
                 self.dag.context,
@@ -621,10 +721,12 @@ class _MultiStepModelBase(_ModelBase):
         )
         if not known.any() and propagated_inputs.empty:
             classifier = _MultiStepGPClassifier()
-            target = BinaryTarget(
+            classifier_target = BinaryTarget(
                 FEASIBILITY_LABEL, success_value=True, failure_value=False
             )
-            classifier.initialize_prior(feature_searchspace, target.to_objective())
+            classifier.initialize_prior(
+                feature_searchspace, classifier_target.to_objective()
+            )
             return classifier, feature_names
         constrained_outputs = tuple(feature_names)
         feature_values = {
@@ -676,7 +778,7 @@ class _MultiStepModelBase(_ModelBase):
                                         fold_searchspace.transform(test_inputs)
                                     ).unsqueeze(-2)
                                 )
-                                values = _interval_probability(
+                                probability_values = _interval_probability(
                                     node,
                                     output_name,
                                     posterior,
@@ -689,27 +791,27 @@ class _MultiStepModelBase(_ModelBase):
                             f"training fold {train_positions}: {ex}"
                         ) from ex
                     if (
-                        values.numel() != len(known_test_positions)
-                        or not torch.isfinite(values).all()
+                        probability_values.numel() != len(known_test_positions)
+                        or not torch.isfinite(probability_values).all()
                     ):
                         raise IncompatibilityError(
                             f"The out-of-fold model for output '{output_name}' of node "
                             f"'{node.name}' returned invalid probability features."
                         )
                     feature_values[output_name][known_test_positions] = (
-                        values.detach().cpu().numpy()
+                        probability_values.detach().cpu().numpy()
                     )
 
         known_positions = np.flatnonzero(known)
         classifier_frame = raw_frame.iloc[known_positions][list(input_names)].copy()
         for output_name, feature_name in feature_names.items():
-            values = feature_values[output_name][known_positions]
-            if not np.isfinite(values).all():
+            feature_values_for_output = feature_values[output_name][known_positions]
+            if not np.isfinite(feature_values_for_output).all():
                 raise IncompatibilityError(
                     f"Out-of-fold features for output '{output_name}' of node "
                     f"'{node.name}' are incomplete."
                 )
-            classifier_frame[feature_name] = values
+            classifier_frame[feature_name] = feature_values_for_output
         labels = raw_frame.iloc[known_positions][FEASIBILITY_LABEL].map(bool)
         classifier_frame[FEASIBILITY_LABEL] = labels.to_numpy(dtype=bool)
 
@@ -887,6 +989,31 @@ class _MultiStepModelBase(_ModelBase):
         layouts: dict[str, _FitInputContext] = {}
         for node_name, frame in node_frames.items():
             node = self.dag.node_by_name[node_name]
+            if node.loop_block is not None:
+                retained = self._node_surrogates.get(node_name, {})
+                for component in node.loop_block.components:
+                    component_node = _make_loop_component_node(node, component)
+                    input_names = _loop_component_input_names(component)
+                    missing = set(input_names) - set(frame.columns)
+                    if missing:
+                        raise IncompatibilityError(
+                            f"Training data for loop component '{component.name}' of "
+                            f"node '{node_name}' is missing columns: "
+                            f"{sorted(missing)}."
+                        )
+                    component_layout = _make_local_fit_context(
+                        self.dag.context,
+                        component_node,
+                        frame[list(input_names)],
+                    )
+                    for output_name in component.output_names:
+                        template = retained.get(output_name, component.surrogate_model)
+                        _ensure_layout_local_surrogate(
+                            component_node, template, output_name
+                        )
+                        assert type(template) is GaussianProcessSurrogate
+                        _validate_layout_surrogate(template, component_layout)
+                continue
             layouts[node_name] = _make_local_fit_context(
                 self.dag.context,
                 node,
@@ -908,7 +1035,7 @@ class _MultiStepModelBase(_ModelBase):
                 node,
                 frame[list(self.dag.context.input_names(node))],
             )
-        for node_name, layout in layouts.items():
+        for node_name, fit_layout in layouts.items():
             node = self.dag.node_by_name[node_name]
             retained = self._node_surrogates.get(node_name, {})
             output_names = (
@@ -927,7 +1054,7 @@ class _MultiStepModelBase(_ModelBase):
                 seen.add(id(template))
                 _ensure_layout_local_surrogate(node, template, label)
                 assert type(template) is GaussianProcessSurrogate
-                _validate_layout_surrogate(template, layout)
+                _validate_layout_surrogate(template, fit_layout)
         for node_name, frame in feasibility_frames.items():
             node = self.dag.node_by_name[node_name]
             if (
@@ -941,12 +1068,12 @@ class _MultiStepModelBase(_ModelBase):
                 used = _predicted_mean_auxiliary_used_in_oof(node, frame)
             if not used:
                 continue
-            layout = layouts.get(node_name)
-            if layout is None:
+            predicted_mean_layout = layouts.get(node_name)
+            if predicted_mean_layout is None:
                 continue
             template = node.surrogate_model
             _ensure_layout_local_surrogate(node, template, node.name)
-            _validate_layout_surrogate(template, layout)
+            _validate_layout_surrogate(template, predicted_mean_layout)
 
     def _fit_node_frames(
         self,
@@ -1044,6 +1171,8 @@ class _MultiStepModelBase(_ModelBase):
         new_dag_feasibility: _MultiStepGPClassifier | None = None
         output_frames: dict[str, dict[str, pd.DataFrame]] = {}
         fit_searchspaces: dict[str, _FitInputContext] = {}
+        loop_component_nodes: dict[tuple[str, str], MultiStepNode] = {}
+        loop_fit_searchspaces: dict[tuple[str, str], _FitInputContext] = {}
 
         for node_name, frame in (*node_frames.items(), *feasibility_frames.items()):
             node = self.dag.node_by_name[node_name]
@@ -1064,6 +1193,19 @@ class _MultiStepModelBase(_ModelBase):
                 numerical_measurements_must_be_within_tolerance=not fed_from_node_data,
                 context=self.dag.context,
             )
+            if node.loop_block is not None:
+                internal_outputs = set(node.loop_block.output_names)
+                for component in node.loop_block.components:
+                    for output_name in component.parent_outputs:
+                        if output_name not in internal_outputs:
+                            continue
+                        if output_name not in frame:
+                            raise IncompatibilityError(
+                                f"Training data for loop node '{node_name}' is missing "
+                                f"internal state column '{output_name}'."
+                            )
+                        for value in frame[output_name]:
+                            _validate_finite_input(output_name, value, node_name)
         for node_name, frame in propagated_feasibility_inputs.items():
             node = self.dag.node_by_name[node_name]
             input_names = self.dag.context.input_names(node)
@@ -1166,6 +1308,18 @@ class _MultiStepModelBase(_ModelBase):
             per_output_frames: dict[str, pd.DataFrame] = {}
             too_few_outputs: list[tuple[str, int]] = []
             for output_name in node.output_names:
+                if node.loop_block is None:
+                    input_names = self.dag.context.input_names(node)
+                else:
+                    component = node.loop_block.component_by_output[output_name]
+                    input_names = _loop_component_input_names(component)
+                    missing_inputs = set(input_names) - set(frame.columns)
+                    if missing_inputs:
+                        raise IncompatibilityError(
+                            f"Training data for loop component '{component.name}' of "
+                            f"node '{node_name}' is missing columns: "
+                            f"{sorted(missing_inputs)}."
+                        )
                 values = frame[output_name]
                 present = values.notna()
                 if not fed_from_node_data and not present.all():
@@ -1178,9 +1332,8 @@ class _MultiStepModelBase(_ModelBase):
                 n_present = present.sum()
                 if n_present < 2:
                     too_few_outputs.append((output_name, n_present))
-                per_output_frames[output_name] = frame.loc[
-                    present, [*self.dag.context.input_names(node), output_name]
-                ].copy()
+                columns = list(dict.fromkeys((*input_names, output_name)))
+                per_output_frames[output_name] = frame.loc[present, columns].copy()
             if too_few_outputs and not allow_partial:
                 output_name, count = too_few_outputs[0]
                 raise ModelNotTrainedError(
@@ -1190,13 +1343,29 @@ class _MultiStepModelBase(_ModelBase):
             if too_few_outputs and not initialize_priors:
                 continue
             output_frames[node_name] = per_output_frames
-            fit_searchspaces[node_name] = _make_local_fit_context(
-                self.dag.context,
-                node,
-                frame[list(self.dag.context.input_names(node))],
-            )
+            if node.loop_block is None:
+                fit_searchspaces[node_name] = _make_local_fit_context(
+                    self.dag.context,
+                    node,
+                    frame[list(self.dag.context.input_names(node))],
+                )
+            else:
+                for component in node.loop_block.components:
+                    component_node = _make_loop_component_node(node, component)
+                    input_names = _loop_component_input_names(component)
+                    loop_component_nodes[(node_name, component.name)] = component_node
+                    loop_fit_searchspaces[(node_name, component.name)] = (
+                        _make_local_fit_context(
+                            self.dag.context,
+                            component_node,
+                            frame[list(input_names)],
+                        )
+                    )
+        layout_fit_nodes = set(fit_searchspaces) | {
+            node_name for node_name, _ in loop_fit_searchspaces
+        }
         self._validate_layout_fit(
-            {node_name: node_frames[node_name] for node_name in fit_searchspaces},
+            {node_name: node_frames[node_name] for node_name in layout_fit_nodes},
             feasibility_frames,
             include_training_view_auxiliaries=False,
         )
@@ -1204,7 +1373,39 @@ class _MultiStepModelBase(_ModelBase):
             node = self.dag.node_by_name[node_name]
 
             if node_name not in node_frames or node_name not in fit_searchspaces:
+                if node.loop_block is None or node_name not in output_frames:
+                    continue
+
+            if node.loop_block is not None:
+                fitted_loop_surrogates: dict[str, SurrogateProtocol] = {}
+                retained_surrogates = self._node_surrogates.get(node_name, {})
+                for component in node.loop_block.components:
+                    component_node_for_fit = loop_component_nodes.get(
+                        (node_name, component.name)
+                    )
+                    fit_searchspace = loop_fit_searchspaces.get(
+                        (node_name, component.name)
+                    )
+                    if component_node_for_fit is None or fit_searchspace is None:
+                        continue
+                    for output_name in component.output_names:
+                        target = self.dag.target_by_output.get(
+                            output_name, NumericalTarget(name=output_name)
+                        )
+                        fitted_loop_surrogates[output_name] = self._fit_local_model(
+                            component_node_for_fit,
+                            output_frames[node_name][output_name],
+                            target,
+                            retained_surrogates.get(
+                                output_name, component.surrogate_model
+                            ),
+                            output_name,
+                            fit_searchspace=fit_searchspace,
+                        )
+                if fitted_loop_surrogates:
+                    new_surrogates[node_name] = fitted_loop_surrogates
                 continue
+
             fitted_surrogates: dict[str, SurrogateProtocol] = {}
             retained_surrogates = self._node_surrogates.get(node_name, {})
             for output_name in node.output_names:
@@ -1731,7 +1932,9 @@ class _MultiStepModelBase(_ModelBase):
             ValueError: If ``n_paths``, ``sampling_seed``, or ``path_batch_size``
                 is invalid.
             ModelNotTrainedError: If the DAG is not fully fitted.
-            IncompatibilityError: If the input width is incompatible.
+            IncompatibilityError: If the input width is incompatible, a loop's
+                posterior paths are unsupported, or a fixed-point loop does not
+                converge.
         """
         return self._draw_network_samples(
             X,
@@ -1845,6 +2048,11 @@ class _MultiStepModelBase(_ModelBase):
         """
         if node_name not in self.dag.node_by_name:
             raise KeyError(node_name)
+        if self.dag.node_by_name[node_name].loop_block is not None:
+            raise IncompatibilityError(
+                f"Loop node '{node_name}' contains component-specific models; use "
+                "'get_loop_component_model' to retrieve one."
+            )
         try:
             return self._node_models[node_name]
         except KeyError as ex:
@@ -1852,11 +2060,98 @@ class _MultiStepModelBase(_ModelBase):
                 f"Node '{node_name}' has no fitted model."
             ) from ex
 
+    def get_loop_component_model(self, node_name: str, component_name: str) -> Model:
+        """Retrieve one fitted function model from an atomic loop node.
+
+        Args:
+            node_name: The enclosing DAG node for the loop block.
+            component_name: The component whose output model is requested.
+
+        Returns:
+            The already fitted BoTorch model for that loop component.
+
+        Raises:
+            KeyError: If the enclosing node or component is unknown.
+            ModelNotTrainedError: If the component has no fitted model.
+            IncompatibilityError: If the named node is not a loop block.
+        """
+        node = self.dag.node_by_name.get(node_name)
+        if node is None:
+            raise KeyError(node_name)
+        if node.loop_block is None:
+            raise IncompatibilityError(f"Node '{node_name}' is not a loop block.")
+        if component_name not in node.loop_block.component_by_name:
+            raise KeyError(component_name)
+        try:
+            return self._loop_component_models[(node_name, component_name)]
+        except KeyError as ex:
+            raise ModelNotTrainedError(
+                f"Loop component '{component_name}' of node '{node_name}' has no "
+                "fitted model."
+            ) from ex
+
+    def get_loop_component_model_columns(
+        self, node_name: str, component_name: str
+    ) -> tuple[str, ...]:
+        """Retrieve the fitted computational input order of one loop component.
+
+        Args:
+            node_name: The enclosing DAG node for the loop block.
+            component_name: The component whose input order is requested.
+
+        Returns:
+            The computational input columns in model order.
+
+        Raises:
+            KeyError: If the enclosing node or component is unknown.
+            ModelNotTrainedError: If a component output has no retained fit context.
+            IncompatibilityError: If outputs of the component have inconsistent fit
+                contexts.
+        """
+        node = self.dag.node_by_name.get(node_name)
+        if node is None:
+            raise KeyError(node_name)
+        if node.loop_block is None:
+            raise IncompatibilityError(f"Node '{node_name}' is not a loop block.")
+        component = node.loop_block.component_by_name.get(component_name)
+        if component is None:
+            raise KeyError(component_name)
+        surrogates = self._node_surrogates.get(node_name, {})
+        contexts: list[_FitInputContext] = []
+        for output_name in component.output_names:
+            surrogate = surrogates.get(output_name)
+            if not isinstance(surrogate, Surrogate):
+                raise ModelNotTrainedError(
+                    f"Loop component '{component_name}' of node '{node_name}' has no "
+                    f"fitted surrogate for output '{output_name}'."
+                )
+            context = surrogate._searchspace
+            if context is None:
+                raise ModelNotTrainedError(
+                    f"Loop component '{component_name}' of node '{node_name}' has no "
+                    f"fitted input context for output '{output_name}'."
+                )
+            contexts.append(context)
+        shared = contexts[0]
+        if any(
+            context != shared or context.comp_rep_columns != shared.comp_rep_columns
+            for context in contexts[1:]
+        ):
+            raise IncompatibilityError(
+                f"Outputs of loop component '{component_name}' in node '{node_name}' "
+                "do not share one fitted input context."
+            )
+        return shared.comp_rep_columns
+
     def _get_node_surrogate_searchspace(
         self, node_name: str
     ) -> _FitInputContext | None:
         """Validate and retrieve the common retained output-fit context."""
         node = self.dag.node_by_name[node_name]
+        if node.loop_block is not None:
+            raise IncompatibilityError(
+                f"Loop node '{node_name}' has component-specific fit contexts."
+            )
         surrogates = self._node_surrogates.get(node_name)
         if not surrogates:
             return None

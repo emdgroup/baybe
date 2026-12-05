@@ -35,6 +35,7 @@ from baybe.utils.basic import to_tuple
 from baybe.utils.validation import finite_float
 
 from ..layout import _ConfigurationSpace
+from .loop import MultiStepLoopBlock
 
 
 def _normalize_output(
@@ -219,6 +220,18 @@ class MultiStepNode:
     of an action's continuation. A failed measurement still incurs the cost.
     """
 
+    loop_block: MultiStepLoopBlock | None = field(
+        default=None,
+        validator=optional(instance_of(MultiStepLoopBlock)),
+        kw_only=True,
+    )
+    """Optional fixed-point block evaluated atomically as this node.
+
+    The block owns one surrogate per internal component and exposes its component
+    outputs through this node. Its external parents and campaign execution remain
+    ordinary DAG-node relationships.
+    """
+
     feasibility_conditions: tuple[FeasibilityCondition, ...] = field(
         factory=tuple,
         converter=to_tuple,
@@ -267,6 +280,16 @@ class MultiStepNode:
     A pending recommendation reserves capacity until its measurement is accepted.
     This limit does not model execution durations or device availability.
     """
+
+    def __attrs_post_init__(self) -> None:
+        """Require the declared node outputs to match an optional loop block."""
+        if self.loop_block is not None and self.output_names != (
+            self.loop_block.output_names
+        ):
+            raise IncompatibilityError(
+                f"Node '{self.name}' must declare exactly the loop-block outputs "
+                f"{self.loop_block.output_names}, got {self.output_names}."
+            )
 
     @infeasible_dummy_value.validator
     def _validate_infeasible_dummy_value(self, _attribute, value):  # noqa: DOC101, DOC103
@@ -383,6 +406,7 @@ def _structure_max_concurrent_executions(value: Any, _: Any) -> Any:
 _node_unstructure_hook = cattrs.gen.make_dict_unstructure_fn(
     MultiStepNode,
     converter,
+    loop_block=cattrs.gen.override(omit_if_default=True),
     infeasible_dummy_value=cattrs.gen.override(
         unstruct_hook=lambda value: dict(value) if isinstance(value, Mapping) else value
     ),
@@ -394,6 +418,11 @@ _node_structure_hook = cattrs.gen.make_dict_structure_fn(
     infeasible_dummy_value=cattrs.gen.override(struct_hook=_structure_dummy),
     max_concurrent_executions=cattrs.gen.override(
         struct_hook=_structure_max_concurrent_executions
+    ),
+    loop_block=cattrs.gen.override(
+        struct_hook=lambda value, _: (
+            None if value is None else converter.structure(value, MultiStepLoopBlock)
+        )
     ),
 )
 

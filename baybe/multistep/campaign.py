@@ -1272,6 +1272,12 @@ class MultiStepCampaign(SerialMixin):
                 "Local node recommendations are unavailable while a full "
                 "configuration attempt is open."
             )
+        if any(node.loop_block is not None for node in self.dag.nodes):
+            raise IncompatibilityError(
+                "Node-wise recommendations are unavailable for DAGs with loop blocks; "
+                "recommend a complete configuration and execute each loop block as "
+                "one atomic action."
+            )
 
         self.data.validate(
             self.dag, numerical_measurements_must_be_within_tolerance=False

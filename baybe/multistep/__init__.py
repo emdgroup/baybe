@@ -23,6 +23,8 @@ from .dag import (
     FeasibilityCondition,
     MultiStepContext,
     MultiStepDAG,
+    MultiStepLoopBlock,
+    MultiStepLoopComponent,
     MultiStepNode,
 )
 from .data import MultiStepData, NodeMeasurement, evaluate_configuration
@@ -53,6 +55,8 @@ __all__ = [
     "MultiStepDAG",
     "MultiStepData",
     "MultiStepModel",
+    "MultiStepLoopBlock",
+    "MultiStepLoopComponent",
     "MultiStepNode",
     "DirectPartialKnowledgeGradientFN",
     "FeasibilityCondition",
