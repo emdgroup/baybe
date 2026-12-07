@@ -62,7 +62,9 @@ class CategoricalParameter(_EncodedDiscreteParameter):
             all(isinstance(value, str) for value in values)
             or all(isinstance(value, bool) for value in values)
         ):
-            raise ValueError("Values must be either all strings or all Booleans.")
+            raise TypeError(
+                "The given parameter values must be either all strings or all Booleans."
+            )
 
     @override
     @property
