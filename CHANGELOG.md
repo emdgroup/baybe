@@ -188,6 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - Support for Python 3.10
+- Optional `polars` dependency group
 - `eval_during_creation` / `eval_during_modeling` constraint class variables
 - `filter_df` utility (replaced with new `Filter` concept)
 - `fuzzy_row_match` utility
