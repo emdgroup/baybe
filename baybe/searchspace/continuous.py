@@ -183,14 +183,19 @@ class SubspaceContinuous(SerialMixin):
     def n_subsets(self) -> int:
         """The number of possible subset configurations.
 
-        Returns 0 if no cardinality constraints exist, indicating that
-        no decomposition is needed.
+        Returns 0 when there is no subset structure. Some configurations may be
+        infeasible in the presence of constraints.
         """
-        if not self.constraints_cardinality:
+        if not self._has_subset_structure:
             return 0
         return math.prod(
             c.n_inactive_parameter_combinations for c in self.constraints_cardinality
         )
+
+    @property
+    def _has_subset_structure(self) -> bool:
+        """Whether the subspace has a subset structure."""
+        return bool(self.constraints_cardinality)
 
     def inactive_parameter_combinations(
         self,

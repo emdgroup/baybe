@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Condition` objects are now immutable
 - `SubSelectionCondition` rejects selection entries of different types as well as
   NaN entries
+- Discrete subset counts and iteration now include only non-empty subsets
 
 ### Added
 - `Settings.use_single_precision_dataframes` to control float precision of dataframes
