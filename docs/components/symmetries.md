@@ -134,17 +134,22 @@ number of dependencies. The
 is only relevant for data augmentation.
 
 Symmetries can only be combined if the roles of the involved parameters are
-compatible:
+compatible. The following combinations are supported:
 
-| Combination | Allowed | Reason | Kind |
-|:--|:--|:--|:--|
-| Parameter permuted or mirrored by several symmetries | No | The kernel sums are nested, so the outer sum would have to cover the joint group for the inner invariance to survive | Implementation limitation |
-| Mirrored causing parameter | No | A reflection can move a causing value between the active and inactive range | Fundamental, unless the condition is mirror-symmetric |
-| Causing parameter affected by another dependency (chain) | No | An inactive causing value would still determine downstream activity, which would require propagating activity along the chain | Implementation limitation |
-| Permuted or mirrored affected parameter | Yes | Fixed to a constant when inactive, so the transformation has no effect there | – |
-| Parameter affected by several dependencies | Yes | Fixed if any of them is inactive | – |
-| Dependencies not closed under a permutation | No | Invariance under a permutation π with dependency d implies dependency π(d), so the dependencies would contradict the permutation | Fundamental (must be stated explicitly) |
-| Permutation group with more than five positions | No | The kernel sums over all n! permutations | Implementation limitation (cost) |
+| Combination                                 | Reason                                                                     |
+|:--------------------------------------------|:---------------------------------------------------------------------------|
+| Permuted or mirrored affected parameter     | Fixed to a constant when inactive, so the transformation has no effect there |
+| Parameter affected by several dependencies  | Fixed if any of them is inactive                                           |
+
+The following combinations are not supported:
+
+| Combination | Reason | Kind |
+|:--|:--|:--|
+| Mirrored causing parameter | A reflection can move a causing value between the active and inactive range | Fundamental, unless the condition is mirror-symmetric |
+| Dependencies not closed under a permutation | Invariance under a permutation π with dependency d implies dependency π(d), which must be stated explicitly | Fundamental |
+| Parameter permuted or mirrored by several symmetries | The kernel sums are nested, so the outer sum would have to cover the joint group for the inner invariance to survive | Implementation limitation |
+| Causing parameter affected by another dependency (chain) | An inactive causing value would still determine downstream activity, which would require propagating activity along the chain | Implementation limitation |
+| Permutation group with more than five positions | The kernel sums over all n! permutations | Implementation limitation (cost) |
 
 Closedness under permutations enables slot-based mixtures, where the substance labels
 and amounts of all slots are permuted together and each label only matters if the
@@ -154,9 +159,10 @@ handled via [data augmentation](#data-augmentation).
 ```{admonition} Requirements and Limitations
 :class: warning
 * Symmetries can only be combined as described in the table above.
-* Symmetries can only involve regular parameters, e.g. no
-  {class}`~baybe.parameters.categorical.TaskParameter`.
-* The costs of several symmetries multiply.
+* Symmetries can only involve parameters describing the experiment itself, not
+  parameters with a special modeling role (e.g. task parameters).
+* When symmetries are combined, their computational costs multiply (see the
+  {ref}`per-symmetry costs <symmetry_costs>`).
 * The kernel must be able to treat permuted parameters alike. For instance, permuted
   parameters with different kernel overrides or a kernel restricted to only some of
   them raise an error.
@@ -185,6 +191,7 @@ The following table summarizes the general differences between both approaches:
 
 Both approaches can be configured at the same time, which is valid but redundant.
 
+(symmetry_costs)=
 ### Per Symmetry
 The following table compares both approaches for the individual symmetries:
 
