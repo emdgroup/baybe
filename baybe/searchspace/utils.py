@@ -22,8 +22,12 @@ from baybe.utils.dataframe import (
 )
 
 if TYPE_CHECKING:
-    from narwhals.stable.v2.typing import IntoDataFrame, IntoFrame
-    from narwhals.typing import EagerAllowed, IntoBackend
+    from narwhals.stable.v2.typing import (
+        EagerAllowed,
+        IntoBackend,
+        IntoDataFrame,
+        IntoFrame,
+    )
 
 _T = TypeVar("_T")
 
