@@ -174,12 +174,15 @@ class DependencyGatedKernel(Kernel):
     """A kernel ignoring the affected parameters of inactive dependencies.
 
     Each input is assigned an activity pattern, i.e. the combination of active and
-    inactive dependencies. The kernel is evaluated in three steps:
+    inactive dependencies (``2 ** D`` possible patterns). The kernel combines:
 
-    1. In each input, the affected columns of its inactive dependencies are fixed to
-       a constant, so that their values do not matter.
-    2. The base kernel is evaluated once on all pairs of fixed inputs.
-    3. Pairs of inputs with different patterns are set to zero, i.e. uncorrelated.
+    1. Fixing: The affected columns of inactive dependencies are set to
+       :attr:`fill_value`, so that their values do not matter.
+    2. Masking: Only inputs with equal patterns are correlated, all other pairs are
+       zero.
+
+    Since each input is fixed according to its own pattern, a single evaluation of
+    the base kernel suffices for all patterns.
 
     Example:
         For a dependency ``f > 0 -> s`` and the inputs ``a = (1, 0.3)``,

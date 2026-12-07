@@ -132,16 +132,20 @@ This construction is valid for any kernel and requires four kernel evaluations.
 Reflections that leave the parameter range are unproblematic.
 
 ### Dependency
-Each input has an activity pattern $P(x)$, which indicates for every
-{class}`~baybe.symmetries.dependency.DependencySymmetry` whether its condition holds.
-Let $\tilde{x}$ denote the input with the affected parameters of all its inactive
-dependencies fixed to a constant. Only inputs with equal patterns are correlated:
+A {class}`~baybe.symmetries.dependency.DependencySymmetry` is enforced in two steps:
+
+1. **Fixing:** In each input, the affected parameters of all inactive dependencies are
+   set to a constant, so that their values do not matter.
+2. **Masking:** Only inputs with the same *activity pattern*, i.e. the same combination
+   of active and inactive dependencies, are correlated. All other pairs get a kernel
+   value of zero.
+
+With $D$ dependencies, there are $2^D$ possible patterns. Denoting the pattern of an
+input $x$ by $P(x)$ and the fixed input by $\tilde{x}$, the kernel reads:
 
 $$k_{\text{dep}}(x,x') = \mathbb{1}[P(x) = P(x')]\, k(\tilde{x},\tilde{x}')$$
 
-For example, consider a dependency $f > 0.5 \rightarrow s$. With a single dependency,
-there are only two patterns: the dependency is either active or inactive. A pattern
-only records which dependencies are active, not the value of $f$ that caused it.
+For example, consider a single dependency $f > 0.5 \rightarrow s$, i.e. two patterns:
 
 | Input | $f$ | $s$ | Pattern  | Fixed input $\tilde{x}$ |
 |:------|:----|:----|:---------|:------------------------|
@@ -151,20 +155,26 @@ only records which dependencies are active, not the value of $f$ that caused it.
 | $d$   | 0.3 | 0.9 | inactive | $(0.3, 0)$              |
 | $e$   | 0.8 | 0.6 | active   | $(0.8, 0.6)$            |
 
-* $a$ and $e$ share the active pattern, so they are compared as usual, including $s$.
-* $b$, $c$ and $d$ share the inactive pattern, so their values of $s$ are ignored:
-  * $b$ and $c$ become identical, i.e. $k_{\text{dep}}(b,c) = k(\tilde{b},\tilde{b})$.
-  * $b$ and $d$ are still distinguished via $f$: $k_{\text{dep}}(b,d) = k((0,0), (0.3,0))$.
-* Inputs with different patterns, i.e. one active and one inactive (e.g. $a$ and $b$),
-  are uncorrelated.
+The resulting kernel matrix contains $k$ on the fixed inputs for equal patterns
+(fixing) and zero otherwise (masking):
 
-Since inputs with different patterns are uncorrelated, the constant is never compared
-with an actual value. The causing parameter itself is not fixed, so that different
-values that make a dependency inactive can still be distinguished. All patterns share
-the same kernel and hyperparameters, and a single kernel evaluation suffices for any
-number of dependencies. The
-{attr}`~baybe.symmetries.dependency.DependencySymmetry.n_discretization_points` setting
-is only relevant for data augmentation.
+|     | $a$                      | $b$                      | $c$                      | $d$                      | $e$                      |
+|:----|:-------------------------|:-------------------------|:-------------------------|:-------------------------|:-------------------------|
+| $a$ | $k(\tilde{a},\tilde{a})$ | $0$                      | $0$                      | $0$                      | $k(\tilde{a},\tilde{e})$ |
+| $b$ | $0$                      | $k(\tilde{b},\tilde{b})$ | $k(\tilde{b},\tilde{c})$ | $k(\tilde{b},\tilde{d})$ | $0$                      |
+| $c$ | $0$                      | $k(\tilde{c},\tilde{b})$ | $k(\tilde{c},\tilde{c})$ | $k(\tilde{c},\tilde{d})$ | $0$                      |
+| $d$ | $0$                      | $k(\tilde{d},\tilde{b})$ | $k(\tilde{d},\tilde{c})$ | $k(\tilde{d},\tilde{d})$ | $0$                      |
+| $e$ | $k(\tilde{e},\tilde{a})$ | $0$                      | $0$                      | $0$                      | $k(\tilde{e},\tilde{e})$ |
+
+Since $\tilde{b} = \tilde{c}$, the inputs $b$ and $c$ are indistinguishable, i.e. their
+different values of $s$ have no effect. The causing parameter itself is not fixed, so
+$d$ is still distinguished from $b$ and $c$ via $f$. Masking ensures that the constant
+is never compared with an actual value of $s$.
+
+Since each input is fixed according to its own pattern, a single evaluation of $k$ on
+all fixed inputs followed by masking suffices, regardless of the number of patterns.
+The {attr}`~baybe.symmetries.dependency.DependencySymmetry.n_discretization_points`
+setting is only relevant for data augmentation.
 
 (symmetry_combinations)=
 ### Combining Symmetrized Kernels
