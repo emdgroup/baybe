@@ -108,18 +108,28 @@ Reflections that leave the parameter range are unproblematic.
 ### Dependency
 Each input has an activity pattern $P(x)$, which indicates for every
 {class}`~baybe.symmetries.dependency.DependencySymmetry` whether its condition holds.
-For a pattern $P$, let $x_P$ denote the input with the affected parameters of all
-dependencies inactive in $P$ fixed to a constant. Only inputs with equal patterns are
-correlated:
+Let $\tilde{x}$ denote the input with the affected parameters of all its inactive
+dependencies fixed to a constant. Only inputs with equal patterns are correlated:
 
-$$k_{\text{dep}}(x,x') = \sum_{P} \mathbb{1}[P(x) = P]\, \mathbb{1}[P(x') = P]\, k(x_P,x'_P)$$
+$$k_{\text{dep}}(x,x') = \mathbb{1}[P(x) = P(x')]\, k(\tilde{x},\tilde{x}')$$
 
-Two inputs with an inactive dependency are thus compared as if their affected
-parameters were equal, so their values do not matter. Since inputs with different
-patterns are uncorrelated, the constant is never compared with an actual value. The
-causing parameter itself is not fixed, so that different values that make a dependency
-inactive can still be distinguished. All patterns share the same kernel and
-hyperparameters, and $D$ dependencies require $2^D$ kernel evaluations. The
+For example, consider a dependency $f > 0 \rightarrow s$ and three inputs:
+
+| Input | $f$ | $s$ | Dependency | Fixed input $\tilde{x}$ |
+|:------|:----|:----|:-----------|:------------------------|
+| $a$   | 1   | 0.3 | active     | $(1, 0.3)$              |
+| $b$   | 0   | 0.7 | inactive   | $(0, 0)$                |
+| $c$   | 0   | 0.2 | inactive   | $(0, 0)$                |
+
+The inputs $b$ and $c$ become identical, so $k_{\text{dep}}(b,c) = k(\tilde{b},\tilde{b})$,
+i.e. their different values of $s$ do not matter. Input $a$ has a different pattern and
+is thus uncorrelated with both.
+
+Since inputs with different patterns are uncorrelated, the constant is never compared
+with an actual value. The causing parameter itself is not fixed, so that different
+values that make a dependency inactive can still be distinguished. All patterns share
+the same kernel and hyperparameters, and a single kernel evaluation suffices for any
+number of dependencies. The
 {attr}`~baybe.symmetries.dependency.DependencySymmetry.n_discretization_points` setting
 is only relevant for data augmentation.
 
@@ -182,4 +192,4 @@ The following table compares both approaches for the individual symmetries:
 |:-----------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------|
 | {class}`~baybe.symmetries.permutation.PermutationSymmetry` | Adds all permutations of each point, i.e. up to $n!$ points per measurement                                                                                                                                 | Sums over all permutations, i.e. $n!$ kernel evaluations                    |
 | {class}`~baybe.symmetries.mirror.MirrorSymmetry`           | Adds the mirrored point, i.e. up to two points per measurement                                                                                                                                              | Sums over all reflections, i.e. four kernel evaluations                     |
-| {class}`~baybe.symmetries.dependency.DependencySymmetry`   | Replaces points with inactive dependency by a grid over the affected parameters, which requires discretizing continuous parameters. The original values of continuous parameters might not be part of the grid. | Fixes the affected parameters of inactive dependencies, i.e. one kernel evaluation per activity pattern |
+| {class}`~baybe.symmetries.dependency.DependencySymmetry`   | Replaces points with inactive dependency by a grid over the affected parameters, which requires discretizing continuous parameters. The original values of continuous parameters might not be part of the grid. | Fixes the affected parameters of inactive dependencies, i.e. one evaluation |
