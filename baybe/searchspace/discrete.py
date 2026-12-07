@@ -573,7 +573,7 @@ class SubspaceDiscrete(SerialMixin):
         simplex = nw.from_numpy(
             arr_2d,
             schema=[p.name for p in simplex_parameters],
-            backend=active_settings.default_dataframe_backend,
+            backend=nw.Implementation.POLARS,
         ).to_native()
 
         batch_constraints_list = [
