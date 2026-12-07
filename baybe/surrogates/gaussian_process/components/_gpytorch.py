@@ -274,12 +274,6 @@ class DependencyGatedKernel(Kernel):
         combinations of active and inactive dependencies. The patterns are used in
         :meth:`forward` to only correlate inputs with identical patterns.
 
-        Args:
-            x: The inputs, of shape ``(..., n, c)``.
-
-        Returns:
-            The pattern index of each input, of shape ``(..., n)``.
-
         Example:
             With two dependencies of which only the second one is active for an
             input, the pattern index of that input is ``0b10``.
@@ -291,6 +285,12 @@ class DependencyGatedKernel(Kernel):
             * Dependency 0 active: ``|= 1 << 0`` sets bit 0, giving ``0b001`` (1)
             * Dependency 1 inactive: ``|= 0 << 1`` changes nothing: ``0b001`` (1)
             * Dependency 2 active: ``|= 1 << 2`` sets bit 2, giving ``0b101`` (5)
+
+        Args:
+            x: The inputs, of shape ``(..., n, c)``.
+
+        Returns:
+            The pattern index of each input, of shape ``(..., n)``.
 
         Raises:
             ValueError: If an input contains an unknown encoding of a causing
