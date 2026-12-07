@@ -42,6 +42,7 @@ from baybe.parameters.numerical import (
     NumericalDiscreteParameter,
     _FixedNumericalContinuousParameter,
 )
+from baybe.parameters.substance import SubstanceParameter
 from baybe.parameters.utils import sort_parameters
 from baybe.utils.dataframe import get_transform_objects
 
@@ -115,7 +116,7 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
         ),
     ):
         return
-    if isinstance(parameter, CustomDiscreteParameter):
+    if isinstance(parameter, (CustomDiscreteParameter, SubstanceParameter)):
         return
     if isinstance(parameter, CategoricalParameter):
         if parameter.encoding not in (
@@ -134,7 +135,8 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
         f"'{_FixedNumericalContinuousParameter.__name__}', "
         f"'{NumericalDiscreteParameter.__name__}', and "
         f"'{CategoricalParameter.__name__}' with OHE or INT encoding, or "
-        f"'{CustomDiscreteParameter.__name__}'."
+        f"'{CustomDiscreteParameter.__name__}' or "
+        f"'{SubstanceParameter.__name__}'."
     )
 
 
@@ -1269,7 +1271,10 @@ def make_configuration_acquisition(
         # This search space validates historical references, not active choices.
         reference_parameters = tuple(
             evolve(parameter, active_values=None)
-            if isinstance(parameter, (CategoricalParameter, CustomDiscreteParameter))
+            if isinstance(
+                parameter,
+                (CategoricalParameter, CustomDiscreteParameter, SubstanceParameter),
+            )
             else parameter
             for parameter in configuration_space.parameters
         )
@@ -1645,7 +1650,10 @@ class _ConfigurationCodeSpace:
             levels = tuple(float(level) for level in range(count))
             lower.append(0.0)
             upper.append(float(count - 1))
-            if isinstance(parameter, (CategoricalParameter, CustomDiscreteParameter)):
+            if isinstance(
+                parameter,
+                (CategoricalParameter, CustomDiscreteParameter, SubstanceParameter),
+            ):
                 cat_dims[position] = levels
             else:
                 discrete_dims[position] = levels

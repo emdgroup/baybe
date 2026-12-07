@@ -29,6 +29,7 @@ from baybe.parameters.numerical import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
 )
+from baybe.parameters.substance import SubstanceParameter
 from baybe.searchspace.core import SearchSpace
 from baybe.surrogates.base import SurrogateProtocol
 from baybe.targets.numerical import NumericalTarget
@@ -177,12 +178,13 @@ class DirectPartialKnowledgeGradientFN(AcquisitionFunction):
                     NumericalDiscreteParameter,
                 ),
             )
-            and not isinstance(parameter, CategoricalParameter)
+            and not isinstance(parameter, (CategoricalParameter, SubstanceParameter))
         )
         if unsupported:
             raise IncompatibilityError(
                 "The direct pKGFN policy supports numerical continuous, "
-                "numerical discrete, and categorical OHE/INT parameters, got: "
+                "numerical discrete, categorical OHE/INT, and substance "
+                "fingerprint parameters, got: "
                 f"{unsupported}."
             )
 
@@ -292,7 +294,9 @@ class _ActionSearchSpace:
         )
         return np.asarray(rows, dtype=float).reshape(-1, 2)
 
-    def _code_dims(self, parameter_type: type) -> dict[int, list[float]]:
+    def _code_dims(
+        self, parameter_type: type | tuple[type, ...]
+    ) -> dict[int, list[float]]:
         """Return all admissible codes for free discrete parameters of one type."""
         return {
             self.continuous_dimension + position: [
@@ -310,7 +314,7 @@ class _ActionSearchSpace:
     @property
     def cat_dims(self) -> dict[int, list[float]]:
         """BoTorch categorical dimensions and their admissible code values."""
-        return self._code_dims(CategoricalParameter)
+        return self._code_dims((CategoricalParameter, SubstanceParameter))
 
     def decode_continuous(self, points: Tensor) -> Tensor:
         """Return differentiable continuous values, shape '(batch, n_continuous)'."""
