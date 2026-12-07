@@ -98,6 +98,11 @@ def _get_permutation_slots(
 ) -> list[list[tuple[int, ...]]]:
     """Get the computational columns of each slot of each group of a permutation.
 
+    Example:
+        For the groups ``[["s1", "s2"], ["f1", "f2"]]``, where ``s1`` and ``s2`` are
+        one-hot encoded with three columns each, the result is
+        ``[[(0, 1, 2), (3, 4, 5)], [(6,), (7,)]]``.
+
     Args:
         symmetry: The permutation symmetry.
         searchspace: The search space containing the permuted parameters.
@@ -108,11 +113,6 @@ def _get_permutation_slots(
     Raises:
         RuntimeError: If the permuted parameters differ in their computational
             representations or scaling bounds.
-
-    Example:
-        For the groups ``[["s1", "s2"], ["f1", "f2"]]``, where ``s1`` and ``s2`` are
-        one-hot encoded with three columns each, the result is
-        ``[[(0, 1, 2), (3, 4, 5)], [(6,), (7,)]]``.
     """
     slots = [
         [tuple(searchspace.get_comp_rep_parameter_indices(n)) for n in group]
@@ -139,13 +139,6 @@ def _make_permutation_index_maps(
 ) -> list[list[int]]:
     """Make one column index map per permutation of the slots.
 
-    Args:
-        slots: The column indices, indexed by group and slot.
-        n_columns: The total number of computational columns.
-
-    Returns:
-        For each permutation, the input column used for each column.
-
     Example:
         Two single-column slots among three columns yield the identity and the swap,
         i.e. column 0 reads column 1 and vice versa, while column 2 stays in place:
@@ -157,6 +150,13 @@ def _make_permutation_index_maps(
 
         >>> _make_permutation_index_maps([[(0, 1), (2, 3)]], 4)
         [[0, 1, 2, 3], [2, 3, 0, 1]]
+
+    Args:
+        slots: The column indices, indexed by group and slot.
+        n_columns: The total number of computational columns.
+
+    Returns:
+        For each permutation, the input column used for each column.
     """
     maps = []
     for permutation in itertools.permutations(range(len(slots[0]))):
@@ -396,6 +396,10 @@ def _get_mirror_column_and_center(
 ) -> tuple[int, float]:
     """Get the normalized computational column and mirror point of a mirror symmetry.
 
+    Example:
+        For ``MirrorSymmetry("m", mirror_point=3)`` with ``m`` bounded to ``(0, 10)``,
+        the result is the column of ``m`` and the normalized mirror point ``0.3``.
+
     Args:
         symmetry: The mirror symmetry.
         searchspace: The search space containing the mirrored parameter.
@@ -403,10 +407,6 @@ def _get_mirror_column_and_center(
 
     Returns:
         The column index and the normalized mirror point.
-
-    Example:
-        For ``MirrorSymmetry("m", mirror_point=3)`` with ``m`` bounded to ``(0, 10)``,
-        the result is the column of ``m`` and the normalized mirror point ``0.3``.
     """
     (column,) = searchspace.get_comp_rep_parameter_indices(symmetry.parameter_names[0])
     n_columns = len(searchspace.comp_rep_columns)
@@ -421,6 +421,12 @@ def _make_dependency_gate(
 ) -> tuple[list[int], list[int], Tensor, Tensor]:
     """Make the lookup determining the activity of a dependency from model inputs.
 
+    Example:
+        For a one-hot encoded causing parameter ``switch`` with values
+        ``("off1", "off2", "on")`` and the condition ``switch == "on"``, the result
+        contains the columns of the affected parameters, the columns of ``switch``,
+        its three normalized encodings, and the activities ``[False, False, True]``.
+
     Args:
         symmetry: The dependency symmetry.
         searchspace: The search space containing the causing parameter.
@@ -434,12 +440,6 @@ def _make_dependency_gate(
         The columns of the affected parameters, the columns of the causing parameter,
         the normalized representations of its values, and whether each value makes
         the dependency active.
-
-    Example:
-        For a one-hot encoded causing parameter ``switch`` with values
-        ``("off1", "off2", "on")`` and the condition ``switch == "on"``, the result
-        contains the columns of the affected parameters, the columns of ``switch``,
-        its three normalized encodings, and the activities ``[False, False, True]``.
     """
     import torch
 
