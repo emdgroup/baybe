@@ -385,8 +385,7 @@ class SearchSpace(SerialMixin):
             len(discrete_keys)
             if discrete_keys is not None
             else int(
-                self.discrete.is_empty
-                or not self.discrete._get_candidates().head(1).collect().is_empty()
+                self.discrete.is_empty or self.discrete._has_candidates()
             )
         )
         if not n_discrete_subsets:
