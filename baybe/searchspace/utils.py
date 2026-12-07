@@ -204,7 +204,8 @@ def _make_filtered_cartesian_product(
         initial_df: An optional starting frame, whose columns are cross-joined with the
             parameter values. Lazy frames must already use the construction backend.
         backend: An optional backend to use while constructing the product. If omitted,
-            the backend is inferred from the initial frame or active settings.
+            the backend is inferred from the initial frame (when provided) or from the
+            active settings (when no initial frame is provided).
         incremental: If ``True``, apply constraints as soon as they can be evaluated.
             Set to ``False`` to build the full Cartesian product before filtering.
 
