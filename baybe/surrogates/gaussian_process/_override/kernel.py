@@ -124,7 +124,8 @@ def iter_gpytorch_kernel_tree(
         Each kernel of the tree (in depth-first order, starting with the root) together
         with the indices of the model input columns it acts on.
     """
-    from gpytorch.kernels import Kernel, ScaleKernel
+    from gpytorch.kernels import Kernel as GPyTorchKernel
+    from gpytorch.kernels import ScaleKernel
     from torch.nn import ModuleList
 
     def _iterate(
@@ -134,7 +135,7 @@ def iter_gpytorch_kernel_tree(
         yield kernel, columns
         for child in kernel.children():
             for sub in child if isinstance(child, ModuleList) else (child,):
-                if not isinstance(sub, Kernel):
+                if not isinstance(sub, GPyTorchKernel):
                     continue
                 # A ScaleKernel calls the forward method of its base kernel,
                 # bypassing the column selection of the base kernel
@@ -160,13 +161,15 @@ def get_active_dimensions(kernel: GPyTorchKernel, searchspace: SearchSpace) -> s
     Returns:
         The active input column indices.
     """
-    from gpytorch.kernels import Kernel
+    from gpytorch.kernels import Kernel as GPyTorchKernel
 
     active: set[int] = set()
     n_columns = len(searchspace.comp_rep_columns)
     for k, columns in iter_gpytorch_kernel_tree(kernel, n_columns):
         # Leaf kernels have no other kernels among their submodules
-        is_leaf = not any(isinstance(m, Kernel) for m in k.modules() if m is not k)
+        is_leaf = not any(
+            isinstance(m, GPyTorchKernel) for m in k.modules() if m is not k
+        )
         if is_leaf:
             active.update(columns)
     return active
