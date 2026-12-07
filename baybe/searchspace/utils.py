@@ -10,6 +10,7 @@ import numpy as np
 from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
+from baybe.exceptions import IncompatibleArgumentError
 from baybe.parameters.base import DiscreteParameter
 from baybe.settings import active_settings
 from baybe.utils.dataframe import (
@@ -213,7 +214,8 @@ def _make_filtered_cartesian_product(
     Raises:
         ValueError: If the initial dataframe contains a column with the same name as
             one of the parameters.
-        TypeError: If a lazy initial dataframe requires cross-backend conversion.
+        IncompatibleArgumentError: If a lazy initial dataframe requires cross-backend
+            conversion.
     """
     # Resolve backends
     construction_backend: IntoBackend = backend or _infer_backend(initial_df)
@@ -236,7 +238,7 @@ def _make_filtered_cartesian_product(
             construction_backend
         ):
             if isinstance(initial_frame, nw.LazyFrame):
-                raise TypeError(
+                raise IncompatibleArgumentError(
                     "Changing the backend of a lazy initial dataframe is not "
                     "supported because conversion would require collecting it."
                 )

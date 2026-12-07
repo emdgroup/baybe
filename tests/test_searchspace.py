@@ -22,6 +22,7 @@ from baybe.constraints.base import DiscreteConstraint
 from baybe.exceptions import (
     EmptySearchSpaceError,
     IncompatibilityError,
+    IncompatibleArgumentError,
     InputDataTypeWarning,
 )
 from baybe.parameters import (
@@ -277,7 +278,7 @@ def test_cartesian_product_rejects_lazy_initial_backend_conversion():
     initial_df = nw.from_dict({"initial": [0, 1]}, backend="pandas").lazy()
 
     with pytest.raises(
-        TypeError,
+        IncompatibleArgumentError,
         match="backend of a lazy initial dataframe is not supported.*collecting it",
     ):
         _make_filtered_cartesian_product(
