@@ -83,6 +83,26 @@ inputs $x$ and $x'$. Since the posterior of a Gaussian process is determined by 
 kernel and mean function, its predictions are then exactly invariant, regardless of the
 hyperparameters found during model fitting.
 
+```{admonition} Requirements and Limitations
+:class: warning
+* Symmetries can only be combined as described in
+  {ref}`symmetry_combinations`.
+* Symmetries can only involve parameters describing the experiment itself, not
+  parameters with a special modeling role (e.g. task parameters).
+* When symmetries are combined, their computational costs multiply (see the
+  {ref}`per-symmetry costs <symmetry_costs>`).
+* The kernel must be able to treat permuted parameters alike. For instance, permuted
+  parameters with different kernel overrides or a kernel restricted to only some of
+  them raise an error.
+* For dependencies, the computational representation of the causing parameter must
+  reveal whether a dependency is active, which can be violated by decorrelated
+  encodings.
+* The mean function must be constant (or constant per task in transfer learning),
+  since otherwise the predictions are not invariant.
+* In the {attr}`~baybe.parameters.enum.TransferLearningMode.RGPE` mode, each per-task
+  Gaussian process gets its own copy of the symmetric kernel.
+```
+
 ### Permutation
 The kernel is summed over all permutations $\pi$ of its second input, where the groups
 of a {class}`~baybe.symmetries.permutation.PermutationSymmetry` are permuted in
@@ -95,6 +115,12 @@ this by sharing the hyperparameters of the permuted parameters, e.g. the lengths
 their input dimensions or the hyperparameters of their equivalent kernel overrides.
 Shared hyperparameters still receive their prior once per position, exactly as if they
 were not shared. A group of $n$ positions requires $n!$ kernel evaluations.
+
+```{admonition} Limited Group Size
+:class: warning
+Since the costs grow factorially, permutation groups can have at most five positions.
+For larger groups, use [data augmentation](#data-augmentation) instead.
+```
 
 ### Mirror
 The kernel is summed over the reflections $m(x)$ of both inputs at the mirror point $c$,
@@ -113,17 +139,24 @@ dependencies fixed to a constant. Only inputs with equal patterns are correlated
 
 $$k_{\text{dep}}(x,x') = \mathbb{1}[P(x) = P(x')]\, k(\tilde{x},\tilde{x}')$$
 
-For example, consider a dependency $f > 0 \rightarrow s$ and three inputs:
+For example, consider a dependency $f > 0.5 \rightarrow s$. With a single dependency,
+there are only two patterns: the dependency is either active or inactive. A pattern
+only records which dependencies are active, not the value of $f$ that caused it.
 
-| Input | $f$ | $s$ | Dependency | Fixed input $\tilde{x}$ |
-|:------|:----|:----|:-----------|:------------------------|
-| $a$   | 1   | 0.3 | active     | $(1, 0.3)$              |
-| $b$   | 0   | 0.7 | inactive   | $(0, 0)$                |
-| $c$   | 0   | 0.2 | inactive   | $(0, 0)$                |
+| Input | $f$ | $s$ | Pattern  | Fixed input $\tilde{x}$ |
+|:------|:----|:----|:---------|:------------------------|
+| $a$   | 1   | 0.3 | active   | $(1, 0.3)$              |
+| $b$   | 0   | 0.7 | inactive | $(0, 0)$                |
+| $c$   | 0   | 0.2 | inactive | $(0, 0)$                |
+| $d$   | 0.3 | 0.9 | inactive | $(0.3, 0)$              |
+| $e$   | 0.8 | 0.6 | active   | $(0.8, 0.6)$            |
 
-The inputs $b$ and $c$ become identical, so $k_{\text{dep}}(b,c) = k(\tilde{b},\tilde{b})$,
-i.e. their different values of $s$ do not matter. Input $a$ has a different pattern and
-is thus uncorrelated with both.
+* $a$ and $e$ share the active pattern, so they are compared as usual, including $s$.
+* $b$, $c$ and $d$ share the inactive pattern, so their values of $s$ are ignored:
+  * $b$ and $c$ become identical, i.e. $k_{\text{dep}}(b,c) = k(\tilde{b},\tilde{b})$.
+  * $b$ and $d$ are still distinguished via $f$: $k_{\text{dep}}(b,d) = k((0,0), (0.3,0))$.
+* Inputs with different patterns, i.e. one active and one inactive (e.g. $a$ and $b$),
+  are uncorrelated.
 
 Since inputs with different patterns are uncorrelated, the constant is never compared
 with an actual value. The causing parameter itself is not fixed, so that different
@@ -133,6 +166,8 @@ number of dependencies. The
 {attr}`~baybe.symmetries.dependency.DependencySymmetry.n_discretization_points` setting
 is only relevant for data augmentation.
 
+(symmetry_combinations)=
+### Combining Symmetrized Kernels
 Symmetries can only be combined if the roles of the involved parameters are
 compatible. The following combinations are supported:
 
@@ -149,31 +184,11 @@ The following combinations are not supported:
 | Dependencies not closed under a permutation | Invariance under a permutation π with dependency d implies dependency π(d), which must be stated explicitly | Fundamental |
 | Parameter permuted or mirrored by several symmetries | The kernel sums are nested, so the outer sum would have to cover the joint group for the inner invariance to survive | Implementation limitation |
 | Causing parameter affected by another dependency (chain) | An inactive causing value would still determine downstream activity, which would require propagating activity along the chain | Implementation limitation |
-| Permutation group with more than five positions | The kernel sums over all n! permutations | Implementation limitation (cost) |
 
 Closedness under permutations enables slot-based mixtures, where the substance labels
 and amounts of all slots are permuted together and each label only matters if the
 amount of its slot is positive. Combinations that are not supported can still be
 handled via [data augmentation](#data-augmentation).
-
-```{admonition} Requirements and Limitations
-:class: warning
-* Symmetries can only be combined as described in the table above.
-* Symmetries can only involve parameters describing the experiment itself, not
-  parameters with a special modeling role (e.g. task parameters).
-* When symmetries are combined, their computational costs multiply (see the
-  {ref}`per-symmetry costs <symmetry_costs>`).
-* The kernel must be able to treat permuted parameters alike. For instance, permuted
-  parameters with different kernel overrides or a kernel restricted to only some of
-  them raise an error.
-* For dependencies, the computational representation of the causing parameter must
-  reveal whether a dependency is active, which can be violated by decorrelated
-  encodings.
-* The mean function must be constant (or constant per task in transfer learning),
-  since otherwise the predictions are not invariant.
-* In the {attr}`~baybe.parameters.enum.TransferLearningMode.RGPE` mode, each per-task
-  Gaussian process gets its own copy of the symmetric kernel.
-```
 
 ## Comparison
 ### General
