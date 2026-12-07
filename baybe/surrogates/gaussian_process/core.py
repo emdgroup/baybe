@@ -655,6 +655,8 @@ class GaussianProcessSurrogate(Surrogate):
                 "vanishes."
             ) from ex
         if self.symmetries:
+            # IMPROVE: Non-constant means could be supported by averaging them over the
+            #   symmetry transformations, which makes them invariant as well
             _symmetry.validate_mean(mean)
 
         return kernel, mean, likelihood, criterion
