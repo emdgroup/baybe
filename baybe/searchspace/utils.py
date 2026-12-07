@@ -245,18 +245,17 @@ def _make_filtered_cartesian_product(
         initial_frame = None
 
     # Normalize dataframe filters
-    if backend is not None:
-        filters = [
-            _df_with_backend(
-                # TODO: https://github.com/narwhals-dev/narwhals/issues/4064
-                # pyrefly: ignore[no-matching-overload]
-                nw.from_native(filter_, eager_only=True),
-                backend,
-            )
-            if is_into_dataframe(filter_)
-            else filter_
-            for filter_ in filters
-        ]
+    filters = [
+        _df_with_backend(
+            # TODO: https://github.com/narwhals-dev/narwhals/issues/4064
+            # pyrefly: ignore[no-matching-overload]
+            nw.from_native(filter_, eager_only=True),
+            construction_backend,
+        )
+        if is_into_dataframe(filter_)
+        else filter_
+        for filter_ in filters
+    ]
 
     # Prepare one frame per parameter
     constraints = [f for f in filters if isinstance(f, DiscreteFilteringConstraint)]
