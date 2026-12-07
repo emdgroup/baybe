@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import narwhals.stable.v2 as nw
@@ -67,6 +68,32 @@ class CandidatesProtocol(Protocol):
         """Generate all candidates."""
 
 
+def _validate_filters(
+    filters: Collection[Filter], parameters: Collection[DiscreteParameter]
+) -> None:
+    """Validate filter types and dataframe columns against candidate parameters.
+
+    Args:
+        filters: The filter criteria to validate.
+        parameters: The parameters spanning the candidate set.
+
+    Raises:
+        TypeError: If a filter is not a supported type.
+        ValueError: If a dataframe filter contains unknown columns.
+    """
+    _validate_filter_types(*filters)
+    parameter_names = {parameter.name for parameter in parameters}
+    for filter_ in filters:
+        if isinstance(filter_, (nw.Expr, DiscreteFilteringConstraint)):
+            continue
+        columns = set(nw.from_native(filter_, eager_only=True).columns)
+        if unknown := columns - parameter_names:
+            raise ValueError(
+                "The dataframe filter contains columns that do not correspond "
+                f"to any parameter: {sorted(unknown)}."
+            )
+
+
 def _filter_candidates(
     candidates: CandidatesProtocol, *filters: Filter, complement: bool
 ) -> TableCandidates:
@@ -84,7 +111,7 @@ def _filter_candidates(
     Returns:
         A new :class:`TableCandidates` object holding the filtered lazy frame.
     """
-    _validate_filter_types(*filters)
+    _validate_filters(filters, candidates.parameters)
     filtered = _filter_dataframe(candidates._to_lazy(), *filters, complement=complement)
     return TableCandidates(candidates.parameters, filtered)
 
@@ -114,7 +141,7 @@ class EmptyCandidates(CandidatesProtocol):
 
     @override
     def filter(self, *filters: Filter, complement: bool = False) -> CandidatesProtocol:
-        _validate_filter_types(*filters)
+        _validate_filters(filters, self.parameters)
         return self
 
     @override
@@ -143,7 +170,7 @@ class ProductCandidates(CandidatesProtocol):
     @filters.validator
     def _validate_filters(self, _: Attribute, value: tuple[Filter, ...]) -> None:  # noqa: DOC101, DOC103
         """Validate filters."""
-        _validate_filter_types(*value)
+        _validate_filters(value, self.parameters)
         constraints = [
             filter_
             for filter_ in value
