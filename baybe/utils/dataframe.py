@@ -59,6 +59,61 @@ Filter: TypeAlias = nw.Expr | DiscreteFilteringConstraint | IntoDataFrame
 _SeriesOrFrameT = TypeVar("_SeriesOrFrameT", nw.Series, nw.DataFrame)
 
 
+# TODO: https://github.com/emdgroup/baybe/issues/974
+#  Replace this temporary join-key workaround when proper dtype compatibility and
+#  coercion semantics have been defined
+def _align_join_key_dtypes(
+    left: nw.LazyFrame, right: nw.LazyFrame, columns: Collection[str], /
+) -> tuple[nw.LazyFrame, nw.LazyFrame]:
+    """Align join-key dtypes using the configured dataframe float precision.
+
+    Args:
+        left: The left side of the join.
+        right: The right side of the join.
+        columns: The join key columns.
+
+    Returns:
+        The two lazyframes with compatible join key dtypes.
+    """
+    left_schema = left.collect_schema()
+    right_schema = right.collect_schema()
+    float_casts: dict[str, type[nw.dtypes.NumericType]] = {}
+    right_casts: dict[str, nw.dtypes.DType] = {}
+
+    for column in columns:
+        if column not in left_schema or column not in right_schema:
+            continue
+
+        left_dtype = left_schema[column]
+        right_dtype = right_schema[column]
+        if left_dtype == right_dtype:
+            continue
+
+        if (left_dtype.is_integer() and right_dtype.is_float()) or (
+            left_dtype.is_float() and right_dtype.is_integer()
+        ):
+            float_casts[column] = active_settings.DTypeFloatDataFrame
+        else:
+            right_casts[column] = left_dtype
+
+    if float_casts:
+        left = left.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in float_casts.items()
+        )
+        right = right.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in float_casts.items()
+        )
+    if right_casts:
+        right = right.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in right_casts.items()
+        )
+
+    return left, right
+
+
 def _unstructure_filter(filter_: Filter, /) -> dict[str, Any]:
     """Unstructure a serializable filter.
 
@@ -701,17 +756,8 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
                     f"to the matching backend before passing it."
                 )
 
-            # TODO: https://github.com/emdgroup/baybe/issues/974
-            left_schema = lf.collect_schema()
-            filter_casts = {
-                column: left_schema[column]
-                for column in other.columns
-                if column in left_schema and left_schema[column] != other.schema[column]
-            }
-            if filter_casts:
-                other = other.cast(filter_casts)
-
-            return lf.join(other.lazy(), on=other.columns, how="semi")
+            lf, other = _align_join_key_dtypes(lf, other.lazy(), other.columns)
+            return lf.join(other, on=other.columns, how="semi")
 
         case _:
             raise TypeError(
@@ -742,6 +788,7 @@ def _filter_dataframe(
     matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
     if not complement:
         return matched
+    lf, matched = _align_join_key_dtypes(lf, matched, lf.columns)
     return lf.join(matched, on=lf.columns, how="anti")
 
 
