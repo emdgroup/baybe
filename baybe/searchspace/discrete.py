@@ -816,6 +816,10 @@ class SubspaceDiscrete(SerialMixin):
         """Return all candidate parameter configurations as a narwhals LazyFrame."""
         return self.candidates._to_lazy()
 
+    def _has_candidates(self) -> bool:
+        """Check whether the subspace has any candidates."""
+        return not self._get_candidates().head(1).collect().is_empty()
+
     def get_candidates(self) -> IntoLazyFrame:
         """Return all candidate parameter configurations."""
         return self._get_candidates().to_native()
