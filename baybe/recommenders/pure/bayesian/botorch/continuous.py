@@ -32,7 +32,7 @@ def recommend_continuous_torch(
     batch_size: int,
 ) -> tuple[Tensor, Tensor]:
     """Dispatcher selecting the continuous optimization routine."""
-    if subspace_continuous.n_subsets > 0:
+    if subspace_continuous._has_subset_structure:
         return recommend_continuous_with_cardinality_constraints(
             recommender, subspace_continuous, batch_size
         )
@@ -75,7 +75,7 @@ def recommend_continuous_with_cardinality_constraints(
         ValueError: If the continuous search space has no cardinality
             constraints.
     """
-    if subspace_continuous.n_subsets == 0:
+    if not subspace_continuous._has_subset_structure:
         raise ValueError(
             f"'{recommend_continuous_with_cardinality_constraints.__name__}' "
             f"expects a subspace with cardinality constraints."
@@ -155,7 +155,7 @@ def recommend_continuous_without_cardinality_constraints(
     """
     from botorch.optim import optimize_acqf
 
-    if subspace_continuous.n_subsets > 0:
+    if subspace_continuous._has_subset_structure:
         raise ValueError(
             f"'{recommend_continuous_without_cardinality_constraints.__name__}' "
             f"expects a subspace without cardinality constraints."
