@@ -85,15 +85,14 @@ from baybe.utils.dataframe import (
     ],
 )
 def test_df_with_backend_roundtrip(
-    as_frame, source, expected_converted, expected_roundtrip
+    as_frame, source, expected_converted, expected_roundtrip, request
 ):
-    """Backend round trips preserve values and dtypes except in known lossy cases."""
-    if expected_roundtrip is None:
-        expected_roundtrip = source
+    """Backend round trips preserve values and dtypes."""
     if as_frame:
         source = source.to_frame()
         expected_converted = expected_converted.to_frame()
-        expected_roundtrip = expected_roundtrip.to_frame()
+        if expected_roundtrip is not None:
+            expected_roundtrip = expected_roundtrip.to_frame()
 
     original = nw.from_native(source, allow_series=True)
     original_backend = nw.get_native_namespace(original)
@@ -111,7 +110,16 @@ def test_df_with_backend_roundtrip(
         pl.DataFrame: assert_polars_frame_equal,
     }
     assertions[type(expected_converted)](converted.to_native(), expected_converted)
-    assertions[type(expected_roundtrip)](roundtrip.to_native(), expected_roundtrip)
+    if expected_roundtrip is not None:
+        assertions[type(expected_roundtrip)](roundtrip.to_native(), expected_roundtrip)
+        request.node.add_marker(
+            pytest.mark.xfail(
+                reason="Backend conversion loses values or dtype information",
+                raises=AssertionError,
+                strict=True,
+            )
+        )
+    assertions[type(source)](roundtrip.to_native(), source)
 
 
 def test_degenerate_rows():
