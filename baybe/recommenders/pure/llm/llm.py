@@ -36,14 +36,8 @@ from baybe.utils.metadata import Metadata
 class LLMRecommender(PureRecommender):
     """Recommender that uses a language model to recommend new experimental points.
 
-    Recommendations involving a discrete subspace are indexed by the matching stored
-    configurations. Recommendations without a matching stored configuration have missing
-    indices and remain untracked when used in a :class:`~baybe.campaign.Campaign`.
-
-    Measurements remain recorded and are included in the model's prompt. In discrete
-    campaigns, set ``allow_recommending_already_measured=False`` to exclude tracked
-    measured configurations. That flag defaults to ``True``, so adding results alone
-    does not prevent repeats. Symmetry-equivalent configurations may remain untracked.
+    Measurements and pending experiments passed to :meth:`recommend` are included in
+    the prompt.
     """
 
     # Class variables
@@ -154,8 +148,9 @@ class LLMRecommender(PureRecommender):
             A dataframe containing the recommendations as individual rows.
 
         Raises:
-            IncompatibilityError: If the searchspace or objective contains a custom
-                component that cannot be described to the language model.
+            IncompatibilityError: If the search space's candidate set or a component
+                of the search space or objective cannot be described to the language
+                model.
             LLMAuthenticationError: If authentication with the language model
                 provider fails.
             LLMCallError: If the call fails for another reason (e.g. network, rate
