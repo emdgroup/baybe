@@ -22,16 +22,22 @@ if TYPE_CHECKING:
 #   an unnecessary parameters argument and, consequently, a from_dataframe factory.
 @define(frozen=True)
 class _DataFrameConstraint(DiscreteFilteringConstraint):
-    """Filter parameter configurations by matching rows of an eager dataframe."""
+    """Filter parameter configurations by matching rows of an eager dataframe.
+
+    The dataframe and tolerances must not be mutated while used as a cache key.
+    """
 
     dataframe: nw.DataFrame = field(
         converter=_to_narwhals_frame,
         validator=instance_of(nw.DataFrame),
         eq=cmp_using(eq=_df_equals),
+        hash=False,
     )
     """The rows to match, possibly referencing only a subset of parameters."""
 
-    tolerances: dict[str, float] = field(factory=dict, converter=dict, kw_only=True)
+    tolerances: dict[str, float] = field(
+        factory=dict, converter=dict, hash=False, kw_only=True
+    )
     """Absolute matching tolerances for the specified columns."""
 
     @dataframe.validator

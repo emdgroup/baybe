@@ -946,7 +946,7 @@ def _df_with_backend(obj: _SeriesOrFrameT, backend: IntoBackend, /) -> _SeriesOr
 def _df_equals(
     df1: nw.DataFrame | nw.LazyFrame, df2: nw.DataFrame | nw.LazyFrame, /
 ) -> bool:
-    """Check if two dataframes are equal."""
+    """Check if two dataframes are exactly equal and use the same backend."""
     if isinstance(df1, nw.LazyFrame) or isinstance(df2, nw.LazyFrame):
         # TODO: This is a temporary workaround to avoid runtime errors while working on
         #   the candidates framework but needs to be adressed in order to re-enable
@@ -955,7 +955,7 @@ def _df_equals(
 
     # https://github.com/narwhals-dev/narwhals/issues/3715
     try:
-        assert_frame_equal(df1, df2)
+        assert_frame_equal(df1, df2, check_exact=True)
         return True
     except AssertionError:
         return False
