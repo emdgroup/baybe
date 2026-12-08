@@ -27,13 +27,13 @@ from baybe.recommenders.pure.llm._parsing import parse_llm_response
 from baybe.recommenders.pure.llm._prompts import make_prompt
 from baybe.searchspace import SearchSpace
 from baybe.searchspace.core import SearchSpaceType
-from baybe.serialization import SerialMixin, converter
+from baybe.serialization import converter
 from baybe.utils.conversion import to_string
 from baybe.utils.metadata import Metadata
 
 
 @define(slots=False)
-class LLMRecommender(PureRecommender, SerialMixin):
+class LLMRecommender(PureRecommender):
     """Recommender that uses a language model to recommend new experimental points.
 
     Recommendations involving a discrete subspace are indexed by the matching stored

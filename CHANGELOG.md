@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `Settings.use_single_precision_dataframes` to control float precision of dataframes
+- Direct (de-)serialization support for pure recommenders via `SerialMixin`
+- `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
+  learning, selectable via `override_transfer_learning_mode="RGPE"` on a `TaskParameter`
+- `TransferLearningMode.NAIVE`, which pools all tasks into a single-task model
 - `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
   weighted simplex sum constraints
 - `narwhals` as a hard dependency
@@ -146,6 +150,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flexible subset handling
 
 ### Fixed
+- Serialization of nested pure recommenders no longer silently drops
+  subclass-specific settings when the enclosing field is annotated with an abstract
+  recommender base. This also affected campaign serialization for configurations
+  containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
 - Dependency and permutation constraints now reject null or NaN values
 - `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
   which previously produced order-dependent filtering results: each affected parameter
