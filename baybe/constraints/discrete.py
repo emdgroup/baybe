@@ -74,6 +74,15 @@ def _to_nested_tuple(
     return tuple(tuple(group) for group in groups)
 
 
+def _validate_same_dtypes(
+    schema: Mapping[str, Any], parameters: Iterable[str], /
+) -> None:
+    """Validate that the available parameter columns have the same dtype."""
+    dtypes = {p: schema[p] for p in parameters if p in schema}
+    if len(set(dtypes.values())) > 1:
+        raise ValueError(f"Columns must have the same dtype, but got: {dtypes}.")
+
+
 def _validate_no_missing(df: nw.DataFrame, /) -> None:
     """Reject null and NaN values in columns used to identify duplicate rows.
 
@@ -583,7 +592,8 @@ class DiscreteRepetitionLimitConstraint(DiscreteFilteringConstraint):
     """Class for constraining value repetition across parameters.
 
     Keeps only rows where no single value appears more than a specified number of
-    times across the specified parameters.
+    times across the specified parameters. The constrained columns must have the
+    same dtype.
 
     Examples:
         >>> import pandas as pd
@@ -648,21 +658,13 @@ class DiscreteRepetitionLimitConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
+        _validate_same_dtypes(schema, self.parameters)
         params = [p for p in self.parameters if p in schema]
 
-        def _safe_eq(left: str, right: str) -> nw.Expr:
-            """Compare two columns while handling dtype differences safely."""
-            left_dtype, right_dtype = schema[left], schema[right]
-            if left_dtype != right_dtype and not (
-                isinstance(left_dtype, nw.dtypes.NumericType)
-                and isinstance(right_dtype, nw.dtypes.NumericType)
-            ):
-                return nw.lit(False)
-
-            return nw.col(left) == nw.col(right)
-
         counts = [
-            nw.sum_horizontal(_safe_eq(left, right).cast(nw.UInt16) for right in params)
+            nw.sum_horizontal(
+                (nw.col(left) == nw.col(right)).cast(nw.UInt16) for right in params
+            )
             for left in params
         ]
         max_multiplicity = nw.max_horizontal(counts)
@@ -924,7 +926,8 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
     """Constraint class for declaring that a set of parameters is permutation invariant.
 
     More precisely, this means that, ``(val_from_param1, val_from_param2)`` is
-    equivalent to ``(val_from_param2, val_from_param1)``.
+    equivalent to ``(val_from_param2, val_from_param1)``. Permuted columns must have
+    the same dtype, as must the columns of any linked permutation group.
 
     *Note:* This constraint is evaluated during creation. In the future it might also be
     evaluated during modeling to make use of the invariance.
@@ -998,6 +1001,9 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
+        _validate_same_dtypes(df.schema, self.parameters)
+        if self.dependencies is not None:
+            _validate_same_dtypes(df.schema, self.dependencies.parameters)
         _validate_no_missing(df)
         columns = df.columns
         params = [name for name in self.parameters if name in columns]

@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Breaking Changes
+- Discrete constraints now enforce stricter dtype validation, rejecting non-numeric
+  dtypes in numerical constraints and mismatched dtypes in repetition and permutation
+  constraints instead of silently coercing or inconsistently comparing values
 - `SubspaceDiscrete.from_product` no longer accepts `constraints=None`; omit the
   argument or pass an empty sequence instead
 - `SubspaceDiscrete.from_simplex` no longer accepts `None` for `product_parameters` or

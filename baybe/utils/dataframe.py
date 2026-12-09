@@ -85,6 +85,9 @@ def _align_join_key_dtypes(
 
     Returns:
         The two lazyframes with compatible join key dtypes.
+
+    Raises:
+        ValueError: If a join key has incompatible dtypes.
     """
     left_schema = left.collect_schema()
     right_schema = right.collect_schema()
@@ -104,8 +107,13 @@ def _align_join_key_dtypes(
             left_dtype.is_float() and right_dtype.is_integer()
         ):
             float_casts[column] = active_settings.DTypeFloatDataFrame
-        else:
+        elif left_dtype.is_numeric() and right_dtype.is_numeric():
             right_casts[column] = left_dtype
+        else:
+            raise ValueError(
+                f"Join key {column!r} has incompatible dtypes: "
+                f"{left_dtype} and {right_dtype}."
+            )
 
     if float_casts:
         left = left.with_columns(
