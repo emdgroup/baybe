@@ -22,7 +22,7 @@ from narwhals.stable.v2.typing import IntoDataFrame, IntoSeries
 from narwhals.testing import assert_frame_equal
 
 from baybe.constraints.base import DiscreteFilteringConstraint
-from baybe.exceptions import IncompatibleArgumentError, InputDataTypeWarning
+from baybe.exceptions import DataFrameBackendError, InputDataTypeWarning
 from baybe.serialization import converter
 from baybe.settings import active_settings
 from baybe.utils._types import _NarwhalsFrame
@@ -557,11 +557,15 @@ def _filter_by_dataframe(
     Raises:
         ValueError: If the right dataframe has no columns, if its columns are missing
             from the left frame, or if tolerance columns are missing from the right.
-        IncompatibleArgumentError: If the dataframes use different backends.
+        DataFrameBackendError: If the dataframes use different backends.
     """
-    if nw.get_native_namespace(left) != nw.get_native_namespace(right):
-        raise IncompatibleArgumentError(
-            "The dataframe filter and the filtered frame must use the same backend."
+    left_backend = nw.get_native_namespace(left)
+    right_backend = nw.get_native_namespace(right)
+    if left_backend != right_backend:
+        raise DataFrameBackendError(
+            f"The dataframe passed as a filter uses the '{right_backend.__name__}' "
+            f"backend, but the filtered frame uses '{left_backend.__name__}'. Convert "
+            "the filter dataframe to the matching backend before passing it."
         )
     columns = set(right.columns)
     if not columns:
