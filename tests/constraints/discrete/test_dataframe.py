@@ -43,9 +43,12 @@ def test_dataframe_constraint_lazy_filter_rejected(wrapped):
     ("tolerances", "error", "match"),
     [
         param({"missing": 0.1}, ValueError, "Tolerance columns", id="unknown-column"),
-        param({"A": -0.1}, ValueError, "finite and non-negative", id="negative"),
-        param({"A": float("inf")}, ValueError, "finite and non-negative", id="inf"),
-        param({"A": float("nan")}, ValueError, "finite and non-negative", id="nan"),
+        param(
+            {"A": 0.1, "B": -0.2, "C": float("inf"), "D": float("nan")},
+            ValueError,
+            r"\{'B': -0\.2, 'C': inf, 'D': nan\}",
+            id="multiple-invalid",
+        ),
         param({"A": "bad"}, TypeError, "real number", id="non-numeric"),
     ],
 )
@@ -53,7 +56,8 @@ def test_dataframe_constraint_invalid_tolerances(tolerances, error, match):
     """Invalid tolerance values and column names are rejected at construction."""
     with pytest.raises(error, match=match):
         _DataFrameConstraint.from_dataframe(
-            pd.DataFrame({"A": [1.0]}), tolerances=tolerances
+            pd.DataFrame({"A": [1.0], "B": [2.0], "C": [3.0], "D": [4.0]}),
+            tolerances=tolerances,
         )
 
 

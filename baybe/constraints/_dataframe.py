@@ -58,11 +58,15 @@ class _DataFrameConstraint(DiscreteFilteringConstraint):
     def _validate_tolerances(self, _: Attribute, value: dict[str, float]) -> None:
         if not set(value) <= set(self.parameters):
             raise ValueError("Tolerance columns must be dataframe columns.")
-        if any(
-            not math.isfinite(tolerance) or tolerance < 0
-            for tolerance in value.values()
-        ):
-            raise ValueError("Tolerances must be finite and non-negative.")
+        invalid = {
+            name: tolerance
+            for name, tolerance in value.items()
+            if not math.isfinite(tolerance) or tolerance < 0
+        }
+        if invalid:
+            raise ValueError(
+                f"Tolerances must be finite and non-negative. Invalid: {invalid}."
+            )
         if not self.dataframe.is_empty() and any(
             not self.dataframe.schema[name].is_numeric() for name in value
         ):
