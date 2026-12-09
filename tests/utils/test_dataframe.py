@@ -2,22 +2,124 @@
 
 from contextlib import nullcontext
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
-from pandas.testing import assert_frame_equal
+from pandas.testing import assert_frame_equal, assert_series_equal
+from polars.testing import assert_frame_equal as assert_polars_frame_equal
+from polars.testing import assert_series_equal as assert_polars_series_equal
 from pytest import param
 
 from baybe.exceptions import InputDataTypeWarning
 from baybe.settings import Settings
 from baybe.targets import BinaryTarget, NumericalTarget
 from baybe.utils.dataframe import (
+    _df_with_backend,
     _fuzzy_anti_join,
     add_noise_to_perturb_degenerate_rows,
     add_parameter_noise,
     handle_missing_values,
     normalize_input_dtypes,
 )
+
+
+@pytest.mark.parametrize(
+    "as_frame", [param(False, id="series"), param(True, id="frame")]
+)
+@pytest.mark.parametrize(
+    "source, expected_converted, expected_roundtrip",
+    [
+        param(
+            pd.Series([1, 2], name="x", dtype="int64"),
+            pl.Series("x", [1, 2], dtype=pl.Int64),
+            None,
+            id="pandas_integer",
+        ),
+        param(
+            pl.Series("x", [1, 2], dtype=pl.Int64),
+            pd.Series([1, 2], name="x", dtype="int64"),
+            None,
+            id="polars_integer",
+        ),
+        param(
+            pd.Series([1.5, np.nan], name="x", dtype="float64"),
+            pl.Series("x", [1.5, None], dtype=pl.Float64),
+            None,
+            id="pandas_nan_to_null",
+        ),
+        param(
+            pl.Series("x", [1.5, float("nan")], dtype=pl.Float64),
+            pd.Series([1.5, np.nan], name="x", dtype="float64"),
+            pl.Series("x", [1.5, None], dtype=pl.Float64),
+            id="polars_nan_to_null",
+        ),
+        param(
+            pd.Series([1, pd.NA], name="x", dtype="Int64"),
+            pl.Series("x", [1, None], dtype=pl.Int64),
+            pd.Series([1.0, np.nan], name="x", dtype="float64"),
+            id="pandas_nullable_integer",
+        ),
+        param(
+            pl.Series("x", [1, None], dtype=pl.Int64),
+            pd.Series([1.0, np.nan], name="x", dtype="float64"),
+            pl.Series("x", [1.0, None], dtype=pl.Float64),
+            id="polars_nullable_integer",
+        ),
+        param(
+            pd.Series(
+                pd.Categorical(["b", None], categories=["a", "b"], ordered=True),
+                name="x",
+            ),
+            pl.Series("x", ["b", None], dtype=pl.Categorical),
+            pd.Series(pd.Categorical(["b", None], categories=["b"]), name="x"),
+            id="pandas_categorical",
+        ),
+        param(
+            pl.Series("x", ["b", None], dtype=pl.Categorical),
+            pd.Series(pd.Categorical(["b", None], categories=["b"]), name="x"),
+            None,
+            id="polars_categorical",
+        ),
+    ],
+)
+def test_df_with_backend_roundtrip(
+    as_frame, source, expected_converted, expected_roundtrip, request
+):
+    """Backend round trips preserve values and dtypes."""
+    if as_frame:
+        source = source.to_frame()
+        expected_converted = expected_converted.to_frame()
+        if expected_roundtrip is not None:
+            expected_roundtrip = expected_roundtrip.to_frame()
+
+    original = nw.from_native(source, allow_series=True)
+    original_backend = nw.get_native_namespace(original)
+    target_backend = nw.get_native_namespace(
+        nw.from_native(expected_converted, allow_series=True)
+    )
+    assert _df_with_backend(original, original_backend) is original
+    converted = _df_with_backend(original, target_backend)
+    roundtrip = _df_with_backend(converted, original_backend)
+
+    assertions = {
+        pd.Series: assert_series_equal,
+        pd.DataFrame: assert_frame_equal,
+        pl.Series: assert_polars_series_equal,
+        pl.DataFrame: assert_polars_frame_equal,
+    }
+    assertions[type(expected_converted)](converted.to_native(), expected_converted)
+    if expected_roundtrip is not None:
+        assertions[type(expected_roundtrip)](roundtrip.to_native(), expected_roundtrip)
+        request.node.add_marker(
+            pytest.mark.xfail(
+                reason="Backend conversion loses values or dtype information",
+                raises=AssertionError,
+                strict=True,
+            )
+        )
+    assertions[type(source)](roundtrip.to_native(), source)
 
 
 def test_degenerate_rows():

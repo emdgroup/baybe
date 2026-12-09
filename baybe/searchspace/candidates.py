@@ -23,6 +23,7 @@ from baybe.utils._types import _NarwhalsFrame
 from baybe.utils.basic import to_tuple
 from baybe.utils.dataframe import (
     Filter,
+    _align_join_key_dtypes,
     _df_equals,
     _filter_dataframe,
     _validate_filter_types,
@@ -213,7 +214,9 @@ class ProductCandidates(CandidatesProtocol):
             raise InfiniteSpaceError(
                 "Cannot generate all candidates from an infinite space."
             )
-        return _make_filtered_cartesian_product(self.parameters, self.filters)
+        return _make_filtered_cartesian_product(
+            self.parameters, self.filters, backend=nw.Implementation.POLARS
+        )
 
 
 @define(frozen=True)
@@ -347,6 +350,7 @@ def _get_invalid_configurations(
         )
     )
     valid = _filter_dataframe(in_grid, *candidates.filters)
+    lf, valid = _align_join_key_dtypes(lf, valid, names)
     return lf.join(valid, on=names, how="anti")
     # <<<<<
 

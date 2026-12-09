@@ -24,7 +24,6 @@ from baybe.utils.basic import to_tuple, validate_all_instance
 from baybe.utils.validation import finite_float, validate_unique_values
 
 if TYPE_CHECKING:
-    import polars as pl
     from narwhals.stable.v2 import Expr
     from narwhals.stable.v2.typing import IntoSeries, IntoSeriesT
 
@@ -134,18 +133,6 @@ class Condition(ABC, SerialMixin):
     def _to_raw_expr(self, expr: Expr, dtype: Any, /) -> Expr:
         """Like :meth:`_to_expr`, but without handling missing values."""
 
-    # TODO[bridge]: Drop once the constraint filtering pipeline is narwhalified.
-    @abstractmethod
-    def to_polars(self, expr: pl.Expr, /) -> pl.Expr:
-        """Apply the condition to a Polars expression.
-
-        Args:
-            expr: Input expression, for instance column selection etc.
-
-        Returns:
-            An expression that can be used for filtering.
-        """
-
 
 @define(frozen=True)
 class ThresholdCondition(Condition):
@@ -202,19 +189,6 @@ class ThresholdCondition(Condition):
 
         return matching
 
-    # TODO[bridge]: Drop once the constraint filtering pipeline is narwhalified.
-    @override
-    def to_polars(self, expr: pl.Expr, /) -> pl.Expr:
-        if self.operator in _TOLERANCE_OPERATORS:
-            assert self.tolerance is not None
-            close = (expr - self.threshold).abs() <= self.tolerance
-            matching = ~close if self.operator == "!=" else close
-        else:
-            matching = _THRESHOLD_OPERATORS[self.operator](expr, self.threshold)
-
-        # Null and NaN values never match a condition.
-        return (matching & expr.is_not_nan() & expr.is_not_null()).fill_null(False)
-
 
 @define(frozen=True)
 class SubSelectionCondition(Condition):
@@ -256,12 +230,15 @@ class SubSelectionCondition(Condition):
                 f"be applied to data of type '{dtype}'."
             )
 
-        return expr.is_in(self.selection)
+        if isinstance(dtype, nw.dtypes.NumericType):
+            # Unlike is_in, equality supports mixed numeric dtypes on Polars 2.
+            # Revisit this once Narwhals decides on mixed-dtype is_in behavior:
+            # TODO: https://github.com/narwhals-dev/narwhals/issues/3900
+            return nw.any_horizontal(
+                *(expr == value for value in self.selection), ignore_nulls=True
+            )
 
-    # TODO[bridge]: Drop once the constraint filtering pipeline is narwhalified.
-    @override
-    def to_polars(self, expr: pl.Expr, /) -> pl.Expr:
-        return expr.is_in(self.selection).fill_null(False)
+        return expr.is_in(self.selection)
 
 
 # Collect leftover original slotted classes processed by `attrs.define`

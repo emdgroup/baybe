@@ -573,7 +573,7 @@ class SubspaceDiscrete(SerialMixin):
         simplex = nw.from_numpy(
             arr_2d,
             schema=[p.name for p in simplex_parameters],
-            backend=active_settings.default_dataframe_backend,
+            backend=nw.Implementation.POLARS,
         ).to_native()
 
         batch_constraints_list = [
@@ -585,7 +585,10 @@ class SubspaceDiscrete(SerialMixin):
 
         # Merge product parameters and apply the filtering constraints
         exp_rep = _make_filtered_cartesian_product(
-            product_parameters, filtering_constraints, initial_df=simplex
+            product_parameters,
+            filtering_constraints,
+            initial_df=simplex,
+            backend=nw.Implementation.POLARS,
         )
 
         # TODO: Investigate how off-the-shelf query optimization using

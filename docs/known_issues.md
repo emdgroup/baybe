@@ -18,15 +18,15 @@ Install `baybe` into a clean environment without pre-existing
 packages. If you require other packages, try to install `baybe` first.
 ```
 
-### CPUs without AVX support – Installation of `polars`
-The package `polars` that can be installed as an optional dependency is only supported for
-CPUs with AVX support. As a consequence, you might not be able to install the optional dependency.
-This is in particular the case for M1 Macs, as these do not offer this support.
+### CPUs without AVX/AVX2 support – Installation of `polars`
+Installing `polars` may fail on CPUs without AVX/AVX2 support. M1 Macs, for example, do
+not provide AVX instructions.
 
 ```{admonition} Suggested Fix
 :class: tip
-Instead of `polars`, install `polars-lts-cpu`. For more details, we refer to the
-[polars installation guide](https://docs.pola.rs/user-guide/installation/).
+Before installing BayBE, try either `pip install polars-lts-cpu` or
+`pip install 'polars[rtcompat]'`. For details, refer to the
+[Polars installation guide](https://docs.pola.rs/user-guide/installation/).
 ```
 
 ### Windows – Torch Problems
