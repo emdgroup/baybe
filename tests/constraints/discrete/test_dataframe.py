@@ -61,14 +61,6 @@ def test_dataframe_constraint_invalid_tolerances(tolerances, error, match):
         )
 
 
-def test_dataframe_constraint_non_numeric_tolerance_column():
-    """A fuzzy column must contain numerical values."""
-    with pytest.raises(ValueError, match="numerical"):
-        _DataFrameConstraint.from_dataframe(
-            pd.DataFrame({"A": ["text"]}), tolerances={"A": 0.1}
-        )
-
-
 ##### Behavior #####
 
 
@@ -135,3 +127,25 @@ def test_dataframe_constraint_partial_accepted(tolerances, expected_indices, bac
     ]
     assert constraint._can_evaluate({"A", "C"})
     assert_filter(constraint, data, [data[i] for i in expected_indices], backend)
+
+
+##### DTypes #####
+
+
+@pytest.mark.parametrize("value", ["1", True], ids=["string", "boolean"])
+def test_dataframe_constraint_non_numeric_tolerance_column(value, backend):
+    """A fuzzy filter column must have a numeric dtype."""
+    frame = nw.from_dict({"A": [value]}, backend=backend)
+    with pytest.raises(ValueError, match="numerical"):
+        _DataFrameConstraint.from_dataframe(frame, tolerances={"A": 0.1})
+
+
+@pytest.mark.parametrize("value", ["1", True], ids=["string", "boolean"])
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+def test_dataframe_constraint_rejects_incompatible_dtypes(value, exclude, backend):
+    """Filter keys must not be silently cast to incompatible candidate dtypes."""
+    frame = nw.from_dict({"A": [1]}, backend=backend)
+    matches = nw.from_dict({"A": [value]}, backend=backend)
+    constraint = _DataFrameConstraint.from_dataframe(matches, exclude=exclude)
+    with pytest.raises(ValueError, match="dtype|type"):
+        constraint(frame.to_native())

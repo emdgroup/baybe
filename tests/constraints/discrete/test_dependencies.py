@@ -206,3 +206,25 @@ def test_dependencies_partial_rejected(exclude, data, backend):
         ["switch"], [SubSelectionCondition(["on"])], [["value"]], exclude=exclude
     )
     assert_partial_rejected(constraint, data, backend)
+
+
+##### DTypes #####
+
+
+def test_dependencies_accept_different_column_dtypes(backend):
+    """Causing and affected parameters need not have the same dtype."""
+    data = [{"switch": "on", "value": 1}, {"switch": "on", "value": 2}]
+    constraint = DiscreteDependenciesConstraint(
+        ["switch"], [SubSelectionCondition(["on"])], [["value"]]
+    )
+    assert_filter(constraint, data, data, backend)
+
+
+def test_dependencies_reject_condition_dtype_mismatch(backend):
+    """Each causing parameter dtype must be compatible with its condition."""
+    frame = nw.from_dicts([{"switch": "on", "value": 1}], backend=backend)
+    constraint = DiscreteDependenciesConstraint(
+        ["switch"], [ThresholdCondition(0.0, ">")], [["value"]]
+    )
+    with pytest.raises(TypeError, match="NumericType"):
+        constraint(frame.to_native())

@@ -1,5 +1,6 @@
 """Tests for the discrete product constraint."""
 
+import narwhals.stable.v2 as nw
 import pytest
 from pytest import param
 
@@ -203,3 +204,15 @@ def test_product_constraint_partial_rejected(backend):
         rhs=2.0,
     )
     assert_partial_rejected(constraint, [{"amount_1": 1.0}], backend)
+
+
+##### DTypes #####
+
+
+@pytest.mark.parametrize("value", ["1", True], ids=["string", "boolean"])
+def test_product_constraint_rejects_non_numeric_dtype(value, backend):
+    """Every constrained column must have a numeric dtype."""
+    frame = nw.from_dicts([{"a": 1.0, "b": value}], backend=backend)
+    constraint = DiscreteProductConstraint(["a", "b"], operator="<=", rhs=2.0)
+    with pytest.raises(TypeError, match="NumericType"):
+        constraint(frame.to_native())

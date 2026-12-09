@@ -159,3 +159,24 @@ def test_cardinality_constraint_partial_rejected(backend):
         exclude=True,
     )
     assert_partial_rejected(constraint, _CARDINALITY_PARTIAL_DATA, backend)
+
+
+##### DTypes #####
+
+
+@pytest.mark.parametrize("value", ["1", True], ids=["string", "boolean"])
+@pytest.mark.parametrize("partial", [False, True], ids=["complete", "partial"])
+def test_cardinality_constraint_rejects_non_numeric_dtype(value, partial, backend):
+    """Every available constrained column must have a numeric dtype."""
+    data = {"a": value} if partial else {"a": value, "b": 1.0}
+    frame = nw.from_dicts([data], backend=backend)
+    constraint = DiscreteCardinalityConstraint(["a", "b"], max_cardinality=1)
+    with pytest.raises(TypeError, match="NumericType"):
+        constraint(frame.to_native())
+
+
+def test_cardinality_constraint_accepts_mixed_numeric_dtypes(backend):
+    """Columns counted independently can have different numeric dtypes."""
+    data = [{"a": 0, "b": 1.0}, {"a": 1, "b": 1.0}]
+    constraint = DiscreteCardinalityConstraint(["a", "b"], max_cardinality=1)
+    assert_filter(constraint, data, data[:1], backend)

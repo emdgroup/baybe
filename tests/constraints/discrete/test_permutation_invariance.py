@@ -76,8 +76,8 @@ def test_permutation_invariance(exclude, backend):
     [
         param(
             [
-                {"a": float("nan"), "b": "x"},
-                {"a": float("nan"), "b": "x"},
+                {"a": float("nan"), "b": 1.0},
+                {"a": float("nan"), "b": 1.0},
             ],
             id="nan-in-permutation-parameter",
         ),
@@ -123,17 +123,6 @@ def test_permutation_legacy_repetition_semantics(expected_indices, backend):
         DiscretePermutationInvarianceConstraint(["a", "b", "c"]),
         data,
         [data[i] for i in expected_indices],
-        backend,
-    )
-
-
-def test_permutation_invariance_mixed_types(backend):
-    """Different numerical and textual values must not be conflated."""
-    data = [{"a": 1, "b": "2"}, {"a": 2, "b": "1"}, {"a": 1, "b": "2"}]
-    assert_filter(
-        DiscretePermutationInvarianceConstraint(["a", "b"]),
-        data,
-        data[:2],
         backend,
     )
 
@@ -279,3 +268,53 @@ def test_permutation_partial_rejected(exclude, data, backend):
         ["a", "b", "c"], exclude=exclude
     )
     assert_partial_rejected(constraint, data, backend)
+
+
+##### DTypes #####
+
+
+@pytest.mark.parametrize(
+    ("data", "cast_dtype"),
+    [
+        param({"a": "water", "b": "water"}, nw.Categorical, id="category-string"),
+        param({"a": 1, "b": 1}, nw.Float64, id="integer-float"),
+        param({"a": 1, "b": "1"}, None, id="integer-string"),
+        param({"a": True, "b": 1}, None, id="boolean-integer"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("exclude", "partial"),
+    [
+        param(False, False, id="keep"),
+        param(True, False, id="exclude"),
+        param(False, True, id="partial"),
+    ],
+)
+def test_permutation_invariance_dtype_mismatch(
+    backend, data, cast_dtype, exclude, partial
+):
+    """Permutation parameters with different dtypes cannot be interchanged."""
+    frame = nw.from_dicts([data], backend=backend)
+    if cast_dtype is not None:
+        frame = frame.with_columns(nw.col("a").cast(cast_dtype))
+    constraint = DiscretePermutationInvarianceConstraint(
+        ["a", "b", "c"] if partial else ["a", "b"], exclude=exclude
+    )
+    with pytest.raises(ValueError, match="same dtype.*'a'.*'b'"):
+        constraint(frame.to_native())
+
+
+def test_permutation_dependencies_dtype_mismatch(backend):
+    """Linked permutation parameters must have interchangeable dtypes."""
+    frame = nw.from_dicts(
+        [{"a": "x", "b": "y", "amount_a": True, "amount_b": 1}],
+        backend=backend,
+    )
+    dependencies = DiscreteDependenciesConstraint(
+        ["amount_a", "amount_b"],
+        [SubSelectionCondition([True]), SubSelectionCondition([1])],
+        [["a"], ["b"]],
+    )
+    constraint = DiscretePermutationInvarianceConstraint(["a", "b"], dependencies)
+    with pytest.raises(ValueError, match="same dtype.*amount_a.*amount_b"):
+        constraint(frame.to_native())

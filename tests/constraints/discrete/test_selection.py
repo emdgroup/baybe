@@ -4,7 +4,7 @@ import narwhals.stable.v2 as nw
 import pytest
 from pytest import param
 
-from baybe.constraints.conditions import ThresholdCondition
+from baybe.constraints.conditions import SubSelectionCondition, ThresholdCondition
 from baybe.constraints.discrete import DiscreteSelectionConstraint
 from tests.constraints.discrete.utils import (
     assert_filter,
@@ -216,3 +216,25 @@ def test_selection_constraint_partial_rejected(combiner, exclude, backend):
         exclude=exclude,
     )
     assert_partial_rejected(constraint, _SELECTION_PARTIAL_DATA, backend)
+
+
+##### DTypes #####
+
+
+def test_selection_constraint_accepts_different_column_dtypes(backend):
+    """Columns may have different dtypes if each matches its own condition."""
+    data = [{"a": "x", "b": 1.0}, {"a": "y", "b": 1.0}]
+    constraint = DiscreteSelectionConstraint(
+        ["a", "b"], [SubSelectionCondition(["x"]), ThresholdCondition(0.0, ">")]
+    )
+    assert_filter(constraint, data, data[:1], backend)
+
+
+def test_selection_constraint_rejects_condition_dtype_mismatch(backend):
+    """Each column dtype must be compatible with its assigned condition."""
+    frame = nw.from_dicts([{"a": "x", "b": "1"}], backend=backend)
+    constraint = DiscreteSelectionConstraint(
+        ["a", "b"], [SubSelectionCondition(["x"]), ThresholdCondition(0.0, ">")]
+    )
+    with pytest.raises(TypeError, match="NumericType"):
+        constraint(frame.to_native())
