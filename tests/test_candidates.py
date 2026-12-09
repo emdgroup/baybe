@@ -1,5 +1,6 @@
 """Tests for candidate generators."""
 
+from contextlib import nullcontext
 from typing import Any
 
 import narwhals.stable.v2 as nw
@@ -310,17 +311,15 @@ def fixture_candidates(request):
         ),
     ],
 )
-def test_candidates_filter(candidates, filters, exclude, expected, request):
+def test_candidates_filter(candidates, filters, exclude, expected):
     """Supported filtering yields the same rows for all candidate representations."""
-    if isinstance(candidates, ProductCandidates) and exclude and len(filters) > 1:
-        request.node.add_marker(
-            pytest.mark.xfail(
-                reason="Product candidates cannot yet complement multiple filters.",
-                raises=NotImplementedError,
-                strict=True,
-            )
-        )
-    filtered = candidates.filter(*filters, exclude=exclude)
+    warning = isinstance(candidates, ProductCandidates) and exclude and len(filters) > 1
+    with (
+        pytest.warns(UserWarning, match="exclude=True.*multiple filters")
+        if warning
+        else nullcontext()
+    ):
+        filtered = candidates.filter(*filters, exclude=exclude)
     _assert_candidate_rows(filtered, expected[exclude])
 
 
