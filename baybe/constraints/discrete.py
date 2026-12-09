@@ -53,7 +53,11 @@ from baybe.utils.basic import to_tuple, validate_all_instance
 from baybe.utils.boolean import is_abstract
 from baybe.utils.conversion import nonstring_to_tuple
 from baybe.utils.dataframe import _df_with_backend
-from baybe.utils.validation import finite_float
+from baybe.utils.validation import (
+    _validate_no_missing,
+    _validate_same_dtypes,
+    finite_float,
+)
 
 if TYPE_CHECKING:
     from attrs import Attribute
@@ -72,48 +76,6 @@ def _to_nested_tuple(
             f"Each group in '{attribute.alias}' must be a sequence, not a string."
         )
     return tuple(tuple(group) for group in groups)
-
-
-def _validate_same_dtypes(
-    schema: Mapping[str, Any], parameters: Iterable[str], /
-) -> None:
-    """Validate that the available parameter columns have the same dtype."""
-    dtypes = {p: schema[p] for p in parameters if p in schema}
-    if len(set(dtypes.values())) > 1:
-        raise ValueError(f"Columns must have the same dtype, but got: {dtypes}.")
-
-
-def _validate_no_missing(df: nw.DataFrame, /) -> None:
-    """Reject null and NaN values in columns used to identify duplicate rows.
-
-    These constraints use row values as equality keys, and NaN is not equal to itself.
-    Missing values therefore cannot be compared consistently across dataframe backends.
-
-    Args:
-        df: The dataframe to validate.
-
-    Raises:
-        ValueError: If the dataframe contains null or NaN values.
-    """
-    checks = []
-    for name, dtype in df.schema.items():
-        missing = nw.col(name).is_null()
-        if dtype.is_numeric() and not dtype.is_decimal():
-            missing = missing | nw.col(name).is_nan()
-        checks.append(missing.any().alias(name))
-
-    if not checks:
-        return
-
-    checked = df.select(checks)
-    missing_by_column = zip(checked.columns, checked.row(0), strict=True)
-    if columns := sorted(
-        name for name, has_missing in missing_by_column if has_missing
-    ):
-        raise ValueError(
-            "Null and NaN values are not supported when applying this constraint; "
-            f"found missing values in columns {columns}."
-        )
 
 
 def _make_first_occurrence_mask(
