@@ -17,6 +17,7 @@ from cattrs import IterableValidationError
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
+from baybe.constraints._rowwise import _RowwiseExpression
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
 from baybe.constraints.discrete import DiscreteBatchConstraint
 from baybe.exceptions import DeprecationError
@@ -794,7 +795,9 @@ class SubspaceDiscrete(SerialMixin):
             n, [parameter.active_values for parameter in parameters]
         )
         filters = (
-            nw.col(constraint.parameters[0]) == value
+            _RowwiseExpression(
+                constraint.parameters, nw.col(constraint.parameters[0]) == value
+            )
             for constraint, value in zip(self.batch_constraints, values, strict=True)
         )
         return self.filter(*filters)
