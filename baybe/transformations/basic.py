@@ -526,6 +526,22 @@ class SigmoidTransformation(MonotonicTransformation):
 
         self.__attrs_init__(center=center, slope=0.25 if slope is None else slope)
 
+    # >>>>>>>>>> Deprecation
+    @property
+    def steepness(self) -> float:
+        """Deprecated! The legacy steepness, equal to ``-4 * slope``."""
+        slope_name = fields(type(self)).slope.alias
+        warnings.warn(
+            f"The 'steepness' attribute of '{type(self).__name__}' is deprecated. "
+            f"Use '{slope_name}' instead, which relates to it via "
+            f"'steepness = -4 * {slope_name}'.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return -4 * self.slope
+
+    # <<<<<<<<<< Deprecation
+
     @classmethod
     def from_anchors(cls, anchors: Sequence[Sequence[float]]) -> SigmoidTransformation:
         """Create a sigmoid transformation from two anchor points.

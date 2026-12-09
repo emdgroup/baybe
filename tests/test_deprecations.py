@@ -818,6 +818,13 @@ def test_sigmoid_transformation_mixing_slope_and_steepness_raises():
         SigmoidTransformation(slope=1.0, steepness=1.0)
 
 
+def test_sigmoid_transformation_steepness_attribute_deprecation():
+    """The deprecated steepness attribute warns and returns the legacy value."""
+    t = SigmoidTransformation(slope=0.5)
+    with pytest.warns(DeprecationWarning, match="steepness"):
+        assert t.steepness == -2.0
+
+
 @pytest.mark.parametrize(
     "annotation",
     [SigmoidTransformation, Transformation],
