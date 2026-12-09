@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 import torch
 
+from baybe._optional.info import CHEM_INSTALLED
 from baybe.acquisition import qExpectedImprovement
 from baybe.exceptions import IncompatibilityError, IncompatibleAcquisitionFunctionError
 from baybe.multistep import (
@@ -74,6 +75,33 @@ def test_configuration_layout_samples_only_active_discrete_levels(seed):
     assert len(frame) == 64
     assert set(frame["kind"]) == {"b", "c"}
     assert "a" not in frame["kind"].values
+
+
+@pytest.mark.skipif(not CHEM_INSTALLED, reason="Chem dependencies not installed.")
+def test_substance_configuration_sampling_keeps_ids_out_of_fingerprint_features():
+    """Sample molecule IDs as labels and transform them to fingerprint columns."""
+    from baybe.parameters import SubstanceParameter
+    from baybe.parameters.enum import SubstanceEncoding
+
+    parameter = SubstanceParameter(
+        "molecule_id",
+        {"mol-a": "CCO", "mol-b": "CCN"},
+        encoding=SubstanceEncoding.ECFP,
+        decorrelate=False,
+    )
+    node = MultiStepNode(name="only", output="utility", inputs=(parameter,))
+    dag = MultiStepDAG(
+        nodes=(node,), objective=NumericalTarget("utility").to_objective()
+    )
+    campaign = MultiStepCampaign.from_dag(dag)
+
+    sampled = campaign.sample_configuration(sampling_seed=7)
+    features = dag._configuration_space.transform(sampled[["molecule_id"]])
+
+    assert sampled.loc[0, "molecule_id"] in {"mol-a", "mol-b"}
+    assert "molecule_id" not in features.columns
+    assert tuple(features.columns) == parameter.comp_rep_columns
+    assert all(column.startswith("molecule_id_ECFP_") for column in features)
 
 
 @pytest.mark.parametrize("n_rows", [0, -1], ids=["zero", "negative"])
@@ -171,8 +199,8 @@ def test_recommendation_arguments_are_validated_before_state_change(
     assert campaign.data._experiment_counter == 0
 
 
-def test_non_numeric_configuration_parameters_fail_before_fit():
-    """Reject categorical parameters before reference lookup or model fitting."""
+def test_recommendation_accepts_discrete_parameters_before_reference_check():
+    """Validate categorical parameters before reporting absent references."""
     node = MultiStepNode(
         name="only",
         output="utility",
@@ -187,7 +215,10 @@ def test_non_numeric_configuration_parameters_fail_before_fit():
         raise AssertionError("models must not be fit for unsupported parameters")
 
     campaign._fit_node_models = fail_if_fitted
-    with pytest.raises(IncompatibilityError, match="only numerical"):
+    with pytest.raises(
+        IncompatibilityError,
+        match="requires at least one complete successful process reference",
+    ):
         campaign.recommend_configuration(sampling_seed=7)
 
     assert campaign.data._experiment_counter == 0

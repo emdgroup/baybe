@@ -937,7 +937,7 @@ class MultiStepCampaign(SerialMixin):
                 "context is open."
             )
         configuration_space = self.dag._configuration_space
-        configuration_space.validate_numerical_parameters()
+        configuration_space.validate_sampling_parameters()
         context = None
         fixed: dict[str, Any] = {}
         if experiment_id is not None:
@@ -1033,7 +1033,7 @@ class MultiStepCampaign(SerialMixin):
         if experiment_id is not None:
             context, fixed = self._configuration_continuation(experiment_id)
         configuration_space = self.dag._configuration_space
-        configuration_space.validate_numerical_parameters()
+        configuration_space.validate_optimization_parameters()
         resolved_acquisition = validate_configuration_optimization_api(
             acquisition_function,
             has_discrete_parameters=any(

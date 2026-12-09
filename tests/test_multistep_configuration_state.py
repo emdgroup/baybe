@@ -437,8 +437,8 @@ def test_discrete_configuration_rejects_nonmember_without_reserving():
     assert not campaign.data._contexts
 
 
-def test_categorical_registration_remains_supported_but_sampling_is_numeric_only():
-    """Keep categorical registration while restricting random sampling to numeric."""
+def test_categorical_registration_and_sampling_remain_supported():
+    """Allow ordinary discrete parameters in registration and random sampling."""
     node = MultiStepNode(
         name="only",
         output="utility",
@@ -454,13 +454,14 @@ def test_categorical_registration_remains_supported_but_sampling_is_numeric_only
     )
     sampled_campaign = MultiStepCampaign.from_dag(dag)
 
-    with pytest.raises(IncompatibilityError, match="only numerical"):
-        sampled_campaign.sample_configuration(sampling_seed=79)
+    sampled = sampled_campaign.sample_configuration(sampling_seed=79)
 
     assert registration.loc[0, "kind"] == "a"
     assert action.loc[0, "kind"] == "a"
-    assert sampled_campaign.data._experiment_counter == 0
-    assert not sampled_campaign.data._contexts
+    assert sampled.loc[0, "kind"] in {"a", "b"}
+    assert sampled.loc[0, "experiment_id"]
+    assert sampled_campaign.data._experiment_counter == 1
+    assert sampled_campaign.data._contexts
 
 
 def test_unknown_feasibility_blocks_configuration_rollout():

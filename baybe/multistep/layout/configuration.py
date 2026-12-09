@@ -93,8 +93,9 @@ def _validate_supported_parameter(parameter: Parameter) -> None:
     """Reject parameter types and encodings outside the product-free contract.
 
     Strict fit-context validation accepts continuous inputs with numerical bounds,
-    including fixed inputs. Optimization support is governed separately by
-    :meth:`_ConfigurationSpace.validate_numerical_parameters`.
+    including fixed inputs. Sampling and optimization support are governed
+    separately by :meth:`_ConfigurationSpace.validate_sampling_parameters` and
+    :meth:`_ConfigurationSpace.validate_optimization_parameters`.
 
     Args:
         parameter: The parameter whose type and encoding are validated.
@@ -796,24 +797,25 @@ class _ConfigurationSpace:
                     f"parameter '{parameter.name}'."
                 )
 
-    def validate_numerical_parameters(self) -> None:
-        """Reject parameter kinds unsupported by numeric optimization.
+    def validate_sampling_parameters(self) -> None:
+        """Reject parameter kinds unsupported by random configuration sampling.
 
         Raises:
-            IncompatibilityError: If an owned parameter is not numeric and continuous
-                or discrete.
+            IncompatibilityError: If an owned parameter is neither discrete nor
+                numerical continuous, or is a task parameter.
         """
         unsupported = [
             parameter.name
             for parameter in self.parameters
-            if not isinstance(
-                parameter, (NumericalContinuousParameter, NumericalDiscreteParameter)
+            if isinstance(parameter, TaskParameter)
+            or not isinstance(
+                parameter, (DiscreteParameter, NumericalContinuousParameter)
             )
         ]
         if unsupported:
             raise IncompatibilityError(
-                "Full-configuration optimization and random sampling support only "
-                "numerical continuous and discrete parameters; "
+                "Full-configuration random sampling supports non-task discrete "
+                "parameters and numerical continuous parameters; "
                 f"unsupported: {unsupported}."
             )
 

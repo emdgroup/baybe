@@ -525,7 +525,7 @@ def test_network_posterior_supports_fixed_numerical_continuous_parameter():
         nodes=(node,), objective=NumericalTarget("utility").to_objective()
     )
     with pytest.raises(IncompatibilityError, match="unsupported"):
-        dag._configuration_space.validate_numerical_parameters()
+        dag._configuration_space.validate_sampling_parameters()
 
     node_model = SingleTaskGP(
         train_X=torch.tensor([[0.5], [0.5]], dtype=torch.double),
