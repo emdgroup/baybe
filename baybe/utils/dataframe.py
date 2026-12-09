@@ -608,7 +608,10 @@ def _filter_by_dataframe(
 
     left_lazy = left.lazy()
     if exact_cols:
-        joined = left_lazy.join(right.lazy(), how="inner", on=list(exact_cols))
+        left_lazy, right_lazy = _align_join_key_dtypes(
+            left_lazy, right.lazy(), exact_cols
+        )
+        joined = left_lazy.join(right_lazy, how="inner", on=list(exact_cols))
         joined = joined.filter(
             tolerance_match({col: nw.col(f"{col}_right") for col in fuzzy_cols})
         )
