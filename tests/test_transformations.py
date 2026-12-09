@@ -357,8 +357,8 @@ def test_exponential_transformation_values(inputs, expected):
         ),
         param(
             SigmoidTransformation(slope=0.0),
-            [-1e6, 0.5, 2.5e6],
-            [0.5, 0.5, 0.5],
+            [-np.inf, -1e6, np.nan, 0.5, 2.5e6, np.inf],
+            [0.5, 0.5, np.nan, 0.5, 0.5, 0.5],
             id="zero-slope",
         ),
     ],
@@ -372,6 +372,13 @@ def test_sigmoid_slope_is_keyword_only():
     """Passing the slope positionally raises an error."""
     with pytest.raises(TypeError, match="positional"):
         SigmoidTransformation(0.0, 1.0)
+
+
+def test_sigmoid_zero_slope_gradient():
+    """A zero-slope sigmoid has zero gradient everywhere, including at infinity."""
+    x = to_tensor(np.array([-np.inf, 1.0, np.inf])).requires_grad_()
+    (grad,) = torch.autograd.grad(SigmoidTransformation(slope=0.0)(x).sum(), x)
+    torch.testing.assert_close(grad, torch.zeros_like(x))
 
 
 @pytest.mark.parametrize("slope", [-2.0, -0.25, 0.25, 1.0, 3.0])

@@ -591,12 +591,16 @@ class SigmoidTransformation(MonotonicTransformation):
     def __call__(self, x: Tensor, /) -> Tensor:
         import torch
 
-        # Handle the degenerate zero-slope case to avoid 0 * inf producing NaN
+        z = 4 * self.slope * (x - self.center)
+
+        # For zero slope, map infinite inputs to the center to avoid 0 * inf = NaN.
+        # Masking (rather than returning a constant) preserves the autograd
+        # connection, floating-point output, and NaN propagation.
         if self.slope == 0.0:
-            return x.new_full(x.shape, 0.5)
+            z = torch.where(torch.isinf(x), torch.zeros_like(z), z)
 
         # NOTE: `torch.sigmoid(z)` is defined as `1 / (1 + exp(-z))`
-        return torch.sigmoid(4 * self.slope * (x - self.center))
+        return torch.sigmoid(z)
 
 
 @converter.register_structure_hook
