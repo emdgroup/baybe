@@ -521,7 +521,7 @@ class SigmoidTransformation(MonotonicTransformation):
                 DeprecationWarning,
                 stacklevel=2,
             )
-            slope = -steepness / 4
+            slope = -float(steepness) / 4
         # <<<<<<<<<< Deprecation
 
         self.__attrs_init__(center=center, slope=0.25 if slope is None else slope)

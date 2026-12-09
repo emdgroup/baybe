@@ -806,10 +806,12 @@ def test_discrete_product_constraint_mixing_raises():
         )
 
 
-def test_sigmoid_transformation_steepness_deprecation():
-    """Passing the deprecated steepness argument emits a warning."""
+@pytest.mark.parametrize("steepness", [2.0, "2.0"], ids=["float", "str"])
+def test_sigmoid_transformation_steepness_deprecation(steepness):
+    """Passing the deprecated steepness argument warns and converts it to a slope."""
     with pytest.warns(DeprecationWarning, match="steepness"):
-        SigmoidTransformation(center=1.0, steepness=2.0)
+        t = SigmoidTransformation(center=1.0, steepness=steepness)
+    assert t.slope == -0.5
 
 
 def test_sigmoid_transformation_mixing_slope_and_steepness_raises():
