@@ -500,8 +500,8 @@ class SigmoidTransformation(MonotonicTransformation):
     def __init__(
         self,
         center: float = 0.0,
-        slope: float | None = None,
         *,
+        slope: float | None = None,
         steepness: float | None = None,
     ) -> None:
         slope_name = fields(type(self)).slope.alias

@@ -368,6 +368,12 @@ def test_sigmoid_transformation_values(transformation, inputs, expected):
     _assert_transformation_values(transformation, inputs, expected)
 
 
+def test_sigmoid_slope_is_keyword_only():
+    """Passing the slope positionally raises an error."""
+    with pytest.raises(TypeError, match="positional"):
+        SigmoidTransformation(0.0, 1.0)
+
+
 @pytest.mark.parametrize("slope", [-2.0, -0.25, 0.25, 1.0, 3.0])
 def test_sigmoid_transformation_slope_matches_derivative(slope):
     """The slope parameter equals the derivative of the sigmoid at its center."""
