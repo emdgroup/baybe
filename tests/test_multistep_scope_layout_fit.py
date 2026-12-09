@@ -232,19 +232,72 @@ def test_layout_fit_rejects_zero_feature_context(n_observations) -> None:
         _make_local_surrogate(node, layout, NumericalTarget("y"), frame, "y")
 
 
-def test_layout_fit_rejects_non_gp_surrogate() -> None:
-    """A layout context accepts only Gaussian-process surrogates."""
+def test_layout_fit_supports_random_forest_surrogate() -> None:
+    """The standard surrogate fit and posterior work on a product-free layout."""
     from baybe.multistep.layout import _ConfigurationSpace, _fit_layout_surrogate
     from baybe.surrogates.random_forest import RandomForestSurrogate
+    from baybe.utils.dataframe import to_tensor
 
     parameters = _make_parameters()
     layout = _ConfigurationSpace.from_parameters(parameters)
     objective = NumericalTarget("y").to_objective()
     frame = _make_frame()
-    surrogate = RandomForestSurrogate()
+    surrogate = RandomForestSurrogate(
+        model_params={"n_estimators": 8, "random_state": 0}
+    )
 
-    with pytest.raises(IncompatibilityError, match="GaussianProcessSurrogate"):
-        _fit_layout_surrogate(surrogate, layout, objective, frame)
+    _fit_layout_surrogate(surrogate, layout, objective, frame)
+
+    assert surrogate._searchspace is layout
+    posterior = surrogate.posterior(frame.drop(columns="y"))
+    assert posterior.mean.shape == (len(frame), 1)
+    assert posterior.variance.shape == (len(frame), 1)
+
+    comp_posterior = surrogate._posterior_comp(
+        to_tensor(layout.transform(frame.drop(columns="y"))).unsqueeze(-2)
+    )
+    import torch
+
+    torch.testing.assert_close(posterior.mean, comp_posterior.mean.squeeze(-2))
+
+
+def test_random_forest_still_rejects_gp_prior_path() -> None:
+    """A product-free RF fit does not silently substitute a GP for its prior."""
+    from baybe.multistep.layout import _ConfigurationSpace
+    from baybe.multistep.model import _make_local_surrogate
+    from baybe.surrogates.random_forest import RandomForestSurrogate
+
+    parameter = NumericalContinuousParameter("x", bounds=(0.0, 1.0))
+    layout = _ConfigurationSpace.from_parameters((parameter,))
+    node = MultiStepNode(
+        name="root",
+        output="y",
+        inputs=(parameter,),
+        surrogate_model=RandomForestSurrogate(),
+    )
+    frame = pd.DataFrame({"x": [0.25], "y": [0.5]})
+
+    with pytest.raises(IncompatibilityError, match="required GP prior"):
+        _make_local_surrogate(node, layout, NumericalTarget("y"), frame, "y")
+
+
+def test_product_free_surrogate_fit_clears_state_after_fit_failure() -> None:
+    """A failed protocol fit does not leave a partially fitted layout context."""
+    from baybe.multistep.layout import _ConfigurationSpace, _fit_layout_surrogate
+    from baybe.surrogates.random_forest import RandomForestSurrogate
+
+    layout = _ConfigurationSpace.from_parameters(_make_parameters())
+    surrogate = RandomForestSurrogate(model_params={"n_estimators": 0})
+
+    with pytest.raises(ValueError, match="n_estimators"):
+        _fit_layout_surrogate(
+            surrogate,
+            layout,
+            NumericalTarget("y").to_objective(),
+            _make_frame(),
+        )
 
     assert surrogate._searchspace is None
+    assert surrogate._objective is None
+    assert surrogate._measurements is None
     assert surrogate._model is None

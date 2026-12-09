@@ -347,7 +347,9 @@ def test_historical_complete_process_reference_is_eligible(campaign, monkeypatch
         seen_seeds["mc"] = sampling_seed
         return object()
 
-    def optimize(model, acquisition, *, sampling_seed, num_restarts, raw_samples):
+    def optimize(
+        model, acquisition, *, sampling_seed, num_restarts, raw_samples, fixed=None
+    ):
         seen_seeds["optimizer"] = sampling_seed
         return pd.DataFrame({"x": [0.75]})
 
@@ -376,6 +378,120 @@ def test_historical_complete_process_reference_is_eligible(campaign, monkeypatch
         "mc": int(expected_seeds[0].generate_state(1, dtype="uint32")[0]),
         "optimizer": int(expected_seeds[1].generate_state(1, dtype="uint32")[0]),
     }
+
+
+def test_recommend_configuration_continues_partial_attempt_with_fixed_history(
+    monkeypatch,
+):
+    """Reuse an attempt ID and hold measured-node parameters fixed during EI."""
+    import baybe.multistep.layout.configuration as configuration_acquisition
+
+    root = MultiStepNode(
+        name="root",
+        output="root_output",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    child = MultiStepNode(
+        name="child",
+        output="utility",
+        inputs=(NumericalContinuousParameter("z", (0.0, 1.0)),),
+        parents=(root,),
+    )
+    dag = MultiStepDAG(
+        nodes=(root, child), objective=NumericalTarget("utility").to_objective()
+    )
+    campaign = MultiStepCampaign.from_dag(dag)
+    baseline_id = campaign.register_configuration({"x": 0.1, "z": 0.2}).iloc[0][
+        "experiment_id"
+    ]
+    action = campaign.get_next_configuration_action(baseline_id)
+    campaign.add_measurements(action.assign(root_output=2.0))
+    action = campaign.get_next_configuration_action(baseline_id)
+    campaign.add_measurements(action.assign(utility=4.0))
+
+    experiment_id = campaign.register_configuration({"x": 0.4, "z": 0.9}).iloc[0][
+        "experiment_id"
+    ]
+    action = campaign.get_next_configuration_action(experiment_id)
+    campaign.add_measurements(action.assign(root_output=1.0))
+
+    monkeypatch.setattr(campaign, "_fit_node_models", lambda: None)
+    monkeypatch.setattr(
+        configuration_acquisition,
+        "make_configuration_acquisition",
+        lambda *args, **kwargs: object(),
+    )
+    fixed_values = {}
+
+    def optimize(
+        model, acquisition, *, sampling_seed, num_restarts, raw_samples, fixed
+    ):
+        fixed_values.update(fixed)
+        return pd.DataFrame([{"x": 0.4, "z": 0.3}])
+
+    monkeypatch.setattr(configuration_acquisition, "optimize_configuration", optimize)
+    continued = campaign.recommend_configuration(
+        sampling_seed=13,
+        n_mc_samples=2,
+        num_restarts=1,
+        raw_samples=1,
+        experiment_id=experiment_id,
+    )
+    action = campaign.get_next_configuration_action(experiment_id)
+
+    assert fixed_values == {"x": 0.4}
+    assert continued.loc[0, "experiment_id"] == experiment_id
+    assert continued.loc[0, ["x", "z"]].tolist() == [0.4, 0.3]
+    assert action.loc[0, ["node", "z", "root_output"]].tolist() == [
+        "child",
+        0.3,
+        1.0,
+    ]
+
+
+def test_optimize_configuration_forwards_fixed_parameters(monkeypatch):
+    """Pass pinned experimental values through the public optimizer wrapper."""
+    import baybe.multistep.layout.configuration as configuration_acquisition
+
+    node = MultiStepNode(
+        name="only",
+        output="utility",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,), objective=NumericalTarget("utility").to_objective()
+    )
+    observed_fixed = {}
+
+    def optimize_comp_rep(
+        model,
+        acquisition,
+        *,
+        sampling_seed,
+        num_restarts,
+        raw_samples,
+        batch_size,
+        fixed,
+    ):
+        observed_fixed.update(fixed)
+        return torch.tensor([[0.25]], dtype=torch.double), torch.tensor(0.0)
+
+    monkeypatch.setattr(
+        configuration_acquisition,
+        "optimize_configuration_comp_rep",
+        optimize_comp_rep,
+    )
+    result = optimize_configuration(
+        SimpleNamespace(dag=dag),
+        object(),
+        sampling_seed=7,
+        num_restarts=1,
+        raw_samples=1,
+        fixed={"x": 0.25},
+    )
+
+    assert observed_fixed == {"x": 0.25}
+    assert result.to_dict(orient="records") == [{"x": 0.25}]
 
 
 def test_invalid_optimized_configuration_does_not_reserve_state(campaign, monkeypatch):

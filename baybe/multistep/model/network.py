@@ -26,7 +26,6 @@ from baybe.recommenders.pure.experimental_feasibility import (
 )
 from baybe.searchspace.core import SearchSpace
 from baybe.surrogates.base import Surrogate, SurrogateProtocol
-from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
 from baybe.targets.base import Target
 from baybe.targets.binary import BinaryTarget
 from baybe.targets.numerical import NumericalTarget
@@ -55,7 +54,6 @@ from ..layout import (
 from .fitting import (
     _condition_node_model,
     _conditioned_output_names,
-    _ensure_layout_local_surrogate,
     _interval_probability,
     _make_feasibility_searchspace,
     _make_grouped_folds,
@@ -1008,10 +1006,6 @@ class _MultiStepModelBase(_ModelBase):
                     )
                     for output_name in component.output_names:
                         template = retained.get(output_name, component.surrogate_model)
-                        _ensure_layout_local_surrogate(
-                            component_node, template, output_name
-                        )
-                        assert type(template) is GaussianProcessSurrogate
                         _validate_layout_surrogate(template, component_layout)
                 continue
             layouts[node_name] = _make_local_fit_context(
@@ -1052,8 +1046,6 @@ class _MultiStepModelBase(_ModelBase):
                 if id(template) in seen:
                     continue
                 seen.add(id(template))
-                _ensure_layout_local_surrogate(node, template, label)
-                assert type(template) is GaussianProcessSurrogate
                 _validate_layout_surrogate(template, fit_layout)
         for node_name, frame in feasibility_frames.items():
             node = self.dag.node_by_name[node_name]
@@ -1072,7 +1064,6 @@ class _MultiStepModelBase(_ModelBase):
             if predicted_mean_layout is None:
                 continue
             template = node.surrogate_model
-            _ensure_layout_local_surrogate(node, template, node.name)
             _validate_layout_surrogate(template, predicted_mean_layout)
 
     def _fit_node_frames(

@@ -765,29 +765,6 @@ def _condition_node_model(model: Model, inputs: Tensor, outputs: Tensor) -> Mode
     return _make_node_model(conditioned_models)
 
 
-def _ensure_layout_local_surrogate(
-    node: MultiStepNode, surrogate: object, label: str
-) -> None:
-    """Reject surrogates that are not verified for product-free layouts.
-
-    Args:
-        node: The node whose output is fitted.
-        surrogate: The configured or retained surrogate instance.
-        label: The output label used in the error message.
-
-    Raises:
-        IncompatibilityError: If the surrogate is not the built-in Gaussian process
-            surrogate. The feasibility classifier is not an output regressor and is
-            fitted exclusively through its separate cross-fit path.
-    """
-    if type(surrogate) is not GaussianProcessSurrogate:
-        raise IncompatibilityError(
-            f"Node '{node.name}' uses surrogate '{type(surrogate).__name__}' for "
-            f"output '{label}', which is not verified to operate as a product-free "
-            "output regressor. Use the built-in Gaussian process surrogate."
-        )
-
-
 def _predicted_mean_template_used(node: MultiStepNode, frame: pd.DataFrame) -> bool:
     """Tell whether one frame reaches the auxiliary ``PREDICTED_MEAN`` template.
 
@@ -870,8 +847,6 @@ def _make_local_surrogate(
     """
     objective = target.to_objective()
     surrogate = deepcopy(node.surrogate_model if template is None else template)
-    if isinstance(fit_context, _ConfigurationSpace):
-        _ensure_layout_local_surrogate(node, surrogate, label)
     if len(measurements) >= 2:
         if isinstance(fit_context, _ConfigurationSpace):
             _fit_layout_surrogate(surrogate, fit_context, objective, measurements)

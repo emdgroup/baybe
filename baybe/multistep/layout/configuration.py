@@ -2188,6 +2188,7 @@ def optimize_configuration(
     num_restarts: int,
     raw_samples: int,
     batch_size: int = 1,
+    fixed: Mapping[str, Any] | None = None,
 ) -> pd.DataFrame:
     """Optimize complete configurations over a factorized DAG parameter space.
 
@@ -2198,6 +2199,7 @@ def optimize_configuration(
         num_restarts: Positive number of continuous optimizer restarts.
         raw_samples: Number of raw initial candidates, at least ``num_restarts``.
         batch_size: Number of configurations to optimize together.
+        fixed: Experimental parameter values to hold fixed.
 
     Returns:
         One row per configuration in DAG parameter declaration order.
@@ -2222,6 +2224,7 @@ def optimize_configuration(
         num_restarts=num_restarts,
         raw_samples=raw_samples,
         batch_size=batch_size,
+        fixed=fixed,
     )
     configurations = pd.concat(
         [configuration_from_comp_rep(configuration_space, row) for row in point],

@@ -353,6 +353,47 @@ def test_sample_configuration_is_seeded_and_reserves_state(campaign):
     }
 
 
+def test_sample_configuration_continues_partial_attempt_and_pins_history(campaign):
+    """Resample only unmeasured parameters without losing the process history."""
+    registered = campaign.register_configuration({"x": 0.25, "z": 0.75})
+    experiment_id = registered.iloc[0]["experiment_id"]
+    campaign.get_next_configuration_action(experiment_id)
+    campaign.add_measurements(_root_measurement(experiment_id, 3.0))
+    expected = MultiStepCampaign.from_dag(campaign.dag).sample_configuration(
+        sampling_seed=73
+    )
+
+    continued = campaign.sample_configuration(
+        sampling_seed=73, experiment_id=experiment_id
+    )
+    action = campaign.get_next_configuration_action(experiment_id)
+
+    assert continued.loc[0, "experiment_id"] == experiment_id
+    assert continued.loc[0, "x"] == 0.25
+    assert continued.loc[0, "z"] == expected.loc[0, "z"]
+    assert action.loc[0, ["node", "z", "root_output"]].tolist() == [
+        "child",
+        expected.loc[0, "z"],
+        3.0,
+    ]
+    assert campaign.data._experiment_counter == 1
+    assert len(campaign.data.measurements_of_experiment(experiment_id)) == 1
+
+
+def test_configuration_continuation_rejects_pending_action_without_mutation(campaign):
+    """Do not replace a configuration while its action is awaiting measurement."""
+    experiment_id = campaign.register_configuration({"x": 0.25, "z": 0.75}).iloc[0][
+        "experiment_id"
+    ]
+    campaign.get_next_configuration_action(experiment_id)
+    before = campaign.data
+
+    with pytest.raises(IncompatibilityError, match="pending node action"):
+        campaign.sample_configuration(sampling_seed=73, experiment_id=experiment_id)
+
+    assert campaign.data is before
+
+
 def test_parameterless_configuration_has_a_row_and_executable_action():
     """Execute a parameterless child with the reserved parent output as history."""
     root = MultiStepNode(
@@ -453,6 +494,9 @@ def test_unknown_feasibility_blocks_configuration_rollout():
 
     with pytest.raises(IncompatibilityError, match="Feasibility.*unknown"):
         campaign.get_next_configuration_action(experiment_id)
+
+    with pytest.raises(IncompatibilityError, match="unknown or failed"):
+        campaign.sample_configuration(sampling_seed=13, experiment_id=experiment_id)
 
 
 def test_repeated_real_configuration_measurements_are_stored(campaign):

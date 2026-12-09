@@ -1,12 +1,10 @@
-"""Private compatibility shim for fitting Gaussian processes on factorized layouts.
+"""Private compatibility shim for fitting surrogates on factorized layouts.
 
 The generic surrogate API is intentionally unaware of the product-free input
 layout and requires a real :class:`~baybe.searchspace.core.SearchSpace`. This
-module bridges the gap for
-:class:`~baybe.surrogates.gaussian_process.core.GaussianProcessSurrogate`, using
-the same scaling, transformation, component resolution, and cache semantics as
-the regular fit path. It is not a general search-space replacement: layout fits
-accept only Gaussian-process surrogates.
+module bridges the gap for Gaussian processes and delegates other fits through
+the standard surrogate protocol. The layout is not a general search-space
+replacement.
 """
 
 from __future__ import annotations
@@ -30,7 +28,7 @@ from baybe.exceptions import (
 from baybe.objectives.base import Objective
 from baybe.parameters.categorical import TaskParameter
 from baybe.searchspace.core import SearchSpace
-from baybe.surrogates.base import _IDENTITY_TRANSFORM, SurrogateProtocol
+from baybe.surrogates.base import _IDENTITY_TRANSFORM, Surrogate, SurrogateProtocol
 from baybe.surrogates.gaussian_process.components.kernel import ICMKernelFactory
 from baybe.surrogates.gaussian_process.core import (
     GaussianProcessSurrogate,
@@ -178,24 +176,26 @@ def _make_model_context(
 
 
 def _validate_layout_surrogate(surrogate: object, context: _FitInputContext, /) -> None:
-    """Reject non-Gaussian-process surrogates on a product-free layout.
+    """Validate the capabilities required to fit on a product-free layout.
 
     Args:
         surrogate: The configured or retained surrogate instance.
         context: The actual fit context.
 
     Raises:
-        IncompatibilityError: If a layout context receives a surrogate that is not a
-            :class:`~baybe.surrogates.gaussian_process.core.GaussianProcessSurrogate`.
+        IncompatibilityError: If the surrogate does not implement the required
+            protocol methods or the layout has no computational input feature.
     """
     if not isinstance(context, _ConfigurationSpace):
         return
-    if not isinstance(surrogate, GaussianProcessSurrogate):
+    if not all(
+        callable(getattr(surrogate, method, None)) for method in ("fit", "to_botorch")
+    ):
         raise IncompatibilityError(
-            f"Surrogate '{type(surrogate).__name__}' is not supported on the "
-            "product-free input layout. Use a GaussianProcessSurrogate or the real "
-            "search-space fit path."
+            f"Surrogate '{type(surrogate).__name__}' does not implement the "
+            "SurrogateProtocol methods required by the product-free input layout."
         )
+    _require_layout_features(context)
 
 
 def _require_layout_features(layout: _ConfigurationSpace, /) -> None:
@@ -304,8 +304,7 @@ def _fit_layout_surrogate(
     operate without any generic-surrogate changes.
 
     Args:
-        surrogate: The built-in Gaussian process surrogate or its classifier
-            subclass.
+        surrogate: The surrogate to fit.
         layout: The product-free input layout of the fitting context.
         objective: The objective to be optimized.
         measurements: The training data in experimental representation.
@@ -313,17 +312,31 @@ def _fit_layout_surrogate(
     Raises:
         IncompatibleSurrogateError: If the objective needs a multi-output model that
             the surrogate does not support.
-        IncompatibilityError: If the surrogate or a component factory is not verified
-            for the product-free input layout, or if the layout has no input feature.
+        IncompatibilityError: If the surrogate lacks the required fit capability or
+            the layout has no input feature.
         ValueError: If the layout contains task parameters but the selected surrogate
             model type does not support transfer learning.
     """
+    _validate_layout_surrogate(surrogate, layout)
+
     if not isinstance(surrogate, GaussianProcessSurrogate):
-        raise IncompatibleSurrogateError(
-            f"Surrogate '{type(surrogate).__name__}' is not supported on the "
-            "product-free input layout. Use a GaussianProcessSurrogate or the real "
-            "search-space fit path."
-        )
+        try:
+            surrogate.fit(cast(SearchSpace, layout), objective, measurements)
+        except Exception:
+            if isinstance(surrogate, Surrogate):
+                for attribute in (
+                    "_searchspace",
+                    "_objective",
+                    "_measurements",
+                    "_measurements_hash",
+                    "_input_scaler",
+                    "_output_scaler",
+                ):
+                    setattr(surrogate, attribute, None)
+                if hasattr(surrogate, "_model"):
+                    surrogate._model = None
+            raise
+        return
     if objective._is_multi_model and not surrogate.supports_multi_output:
         raise IncompatibleSurrogateError(
             f"You attempted to train a single-output surrogate in a "
@@ -357,8 +370,6 @@ def _fit_layout_surrogate(
         )
 
     handle_missing_values(measurements, [t.name for t in objective.targets])
-
-    _validate_layout_surrogate(surrogate, layout)
 
     surrogate._searchspace = cast(SearchSpace, layout)
     surrogate._objective = objective

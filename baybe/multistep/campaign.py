@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import cattrs
 import numpy as np
 import pandas as pd
-from attrs import define, field, setters
+from attrs import define, evolve, field, setters
 from attrs.validators import ge, in_, instance_of, le
 
 from baybe.acquisition.base import AcquisitionFunction
@@ -711,7 +711,9 @@ class MultiStepCampaign(SerialMixin):
                 f"failure training modes; unsupported nodes: {unsupported_modes}."
             )
 
-    def _has_open_process_context(self) -> bool:
+    def _has_open_process_context(
+        self, *, exclude_experiment_id: str | None = None
+    ) -> bool:
         """Return whether any known process context is incomplete and active."""
         identifiers = set(self.data._contexts)
         identifiers.update(
@@ -720,6 +722,8 @@ class MultiStepCampaign(SerialMixin):
             if measurement.experiment_id is not None
         )
         for experiment_id in identifiers:
+            if experiment_id == exclude_experiment_id:
+                continue
             context = self.data._contexts.get(experiment_id)
             if context is None:
                 bindings = self.data.experiment_bindings(experiment_id)
@@ -746,6 +750,85 @@ class MultiStepCampaign(SerialMixin):
             if context.bindings or context.pending:
                 return True
         return False
+
+    def _configuration_continuation(
+        self, experiment_id: str
+    ) -> tuple[_Experiment, dict[str, Any]]:
+        """Validate an idle partial configuration and pin its measured parameters."""
+        self.data.validate(
+            self.dag, numerical_measurements_must_be_within_tolerance=False
+        )
+        context = self.data._contexts.get(experiment_id)
+        if context is None or context.configuration is None:
+            raise IncompatibilityError(
+                f"Experiment '{experiment_id}' is not a known full configuration."
+            )
+        if context.closed or self.data.is_experiment_complete(self.dag, experiment_id):
+            raise IncompatibilityError(
+                f"Configuration '{experiment_id}' is not an incomplete active attempt."
+            )
+        if context.pending:
+            raise IncompatibilityError(
+                f"Configuration '{experiment_id}' has a pending node action."
+            )
+        if not context.bindings:
+            raise IncompatibilityError(
+                f"Configuration '{experiment_id}' has no measured node to continue."
+            )
+        for node_name, ref in context.bindings.items():
+            if (
+                _get_feasibility_label(
+                    self.dag.node_by_name[node_name],
+                    self.data.get_evaluation(self.dag, ref),
+                )
+                is not True
+            ):
+                raise IncompatibilityError(
+                    f"Feasibility of node '{node_name}' in configuration "
+                    f"'{experiment_id}' is unknown or failed; execution is blocked."
+                )
+        if self._has_open_process_context(exclude_experiment_id=experiment_id):
+            raise IncompatibilityError(
+                "A configuration cannot be continued while another process "
+                "context is open."
+            )
+
+        fixed = {
+            name: context.configuration[name]
+            for node_name in context.bindings
+            for name in self.dag.owned_parameter_names(node_name)
+        }
+        return context, fixed
+
+    def _replace_configuration(
+        self,
+        experiment_id: str,
+        context: _Experiment,
+        configuration: Mapping[str, Any],
+        fixed: Mapping[str, Any],
+    ) -> pd.DataFrame:
+        """Update a partial configuration without changing its process identity."""
+        configuration_space = self.dag._configuration_space
+        configuration_copy = dict(configuration)
+        configuration_space.validate(configuration_copy)
+        if any(configuration_copy[name] != value for name, value in fixed.items()):
+            raise IncompatibilityError(
+                "A configuration continuation changed a measured parameter."
+            )
+
+        contexts = dict(self.data._contexts)
+        contexts[experiment_id] = evolve(context, configuration=configuration_copy)
+        updated_data = self.data.with_process_state(
+            contexts, self.data._experiment_counter
+        )
+        updated_data.validate(
+            self.dag, numerical_measurements_must_be_within_tolerance=False
+        )
+        self.data = updated_data
+        return pd.DataFrame(
+            [{EXPERIMENT_ID: experiment_id, **configuration_copy}],
+            columns=[EXPERIMENT_ID, *configuration_space.parameter_names],
+        )
 
     def _has_open_configuration(self) -> bool:
         """Return whether a reserved complete configuration is still active."""
@@ -827,11 +910,15 @@ class MultiStepCampaign(SerialMixin):
         self.data = updated_data
         return result
 
-    def sample_configuration(self, *, sampling_seed: int) -> pd.DataFrame:
-        """Uniformly sample and reserve one complete numeric configuration.
+    def sample_configuration(
+        self, *, sampling_seed: int, experiment_id: str | None = None
+    ) -> pd.DataFrame:
+        """Uniformly sample a complete configuration or its unmeasured parameters.
 
         Args:
             sampling_seed: Non-negative integer seed for the local sampler.
+            experiment_id: Optional partial configuration to continue. Measured
+                parameters remain fixed and the process identity is retained.
 
         Returns:
             A one-row frame containing the new ``experiment_id`` and all own
@@ -844,18 +931,28 @@ class MultiStepCampaign(SerialMixin):
             ValueError: If ``sampling_seed`` is negative.
         """
         self._validate_configuration_prerequisites()
-        if self._has_open_process_context():
+        if experiment_id is None and self._has_open_process_context():
             raise IncompatibilityError(
                 "A new full configuration cannot start while another process "
                 "context is open."
             )
-        self.dag._configuration_space.validate_numerical_parameters()
-        configuration = self.dag._configuration_space.sample(
-            sampling_seed=sampling_seed
+        configuration_space = self.dag._configuration_space
+        configuration_space.validate_numerical_parameters()
+        context = None
+        fixed: dict[str, Any] = {}
+        if experiment_id is not None:
+            context, fixed = self._configuration_continuation(experiment_id)
+        configuration = cast(
+            dict[str, Any],
+            configuration_space.sample(sampling_seed=sampling_seed).iloc[0].to_dict(),
         )
-        return self.register_configuration(
-            cast(dict[str, Any], configuration.iloc[0].to_dict())
-        )
+        if experiment_id is not None:
+            assert context is not None
+            configuration.update(fixed)
+            return self._replace_configuration(
+                experiment_id, context, configuration, fixed
+            )
+        return self.register_configuration(configuration)
 
     def recommend_configuration(
         self,
@@ -866,6 +963,7 @@ class MultiStepCampaign(SerialMixin):
         n_mc_samples: int = 512,
         num_restarts: int = 20,
         raw_samples: int = 1024,
+        experiment_id: str | None = None,
     ) -> pd.DataFrame:
         """Fit the network and reserve one complete configuration by ordinary EI.
 
@@ -883,6 +981,8 @@ class MultiStepCampaign(SerialMixin):
             n_mc_samples: Positive number of posterior samples for EI.
             num_restarts: Positive number of optimizer restarts.
             raw_samples: Number of optimizer raw starts, at least ``num_restarts``.
+            experiment_id: Optional partial configuration to continue. Measured
+                parameters remain fixed and the process identity is retained.
 
         Returns:
             A one-row dataframe with ``experiment_id`` and every owned parameter
@@ -921,11 +1021,17 @@ class MultiStepCampaign(SerialMixin):
             raise ValueError("raw_samples must be at least num_restarts.")
 
         self._validate_configuration_prerequisites()
-        if self._has_open_process_context() or self._has_open_configuration():
+        context = None
+        fixed: dict[str, Any] = {}
+        if experiment_id is None and (
+            self._has_open_process_context() or self._has_open_configuration()
+        ):
             raise IncompatibilityError(
                 "A new complete configuration cannot be recommended while another "
                 "process context is open."
             )
+        if experiment_id is not None:
+            context, fixed = self._configuration_continuation(experiment_id)
         configuration_space = self.dag._configuration_space
         configuration_space.validate_numerical_parameters()
         resolved_acquisition = validate_configuration_optimization_api(
@@ -982,9 +1088,15 @@ class MultiStepCampaign(SerialMixin):
             sampling_seed=optimizer_seed,
             num_restarts=num_restarts,
             raw_samples=raw_samples,
+            fixed=fixed,
         )
         configuration = cast(dict[str, Any], candidate.iloc[0].to_dict())
         configuration_space.validate(configuration)
+        if experiment_id is not None:
+            assert context is not None
+            return self._replace_configuration(
+                experiment_id, context, configuration, fixed
+            )
         return self.register_configuration(configuration)
 
     def recommend_configurations(
