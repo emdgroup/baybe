@@ -553,8 +553,9 @@ class SigmoidTransformation(MonotonicTransformation):
 
         Raises:
             ValueError: If the input given as anchors does not represent two points.
-            ValueError: If the ordinates of the anchors are not in the unit interval.
-            ValueError: If the anchor points share an abscissa or an ordinate.
+            ValueError: If the y-coordinates of the anchors are not in the unit
+                interval.
+            ValueError: If the anchor points share an x- or a y-coordinate.
 
         Returns:
             A sigmoid transformation passing through the specified anchor points.
@@ -583,17 +584,17 @@ class SigmoidTransformation(MonotonicTransformation):
 
         if not ((0.0 < y1 < 1.0) and (0.0 < y2 < 1.0)):
             raise ValueError(
-                f"The ordinates of the anchor points must be in the open "
+                f"The y-coordinates of the anchor points must be in the open "
                 f"interval (0, 1). Given: {y1=} and {y2=}."
             )
         if x1 == x2:
             raise ValueError(
-                f"The abscissas of the anchor points must be distinct. "
+                f"The x-coordinates of the anchor points must be distinct. "
                 f"Given: {x1=} and {x2=}."
             )
         if y1 == y2:
             raise ValueError(
-                f"The ordinates of the anchor points must be distinct. "
+                f"The y-coordinates of the anchor points must be distinct. "
                 f"Given: {y1=} and {y2=}."
             )
 

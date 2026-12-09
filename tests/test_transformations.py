@@ -420,8 +420,8 @@ def test_sigmoid_transformation_from_anchors(anchors, expected_slope_sign):
         param([(0.0, 0.5), (1.0, 1.0)], "open interval", id="upper-bound"),
         param([(0.0, -0.1), (1.0, 0.5)], "open interval", id="below-interval"),
         param([(0.0, 0.5), (1.0, 1.1)], "open interval", id="above-interval"),
-        param([(0.0, 0.1), (0.0, 0.6)], "abscissas", id="duplicate-abscissa"),
-        param([(0.0, 0.5), (1.0, 0.5)], "ordinates", id="duplicate-ordinate"),
+        param([(0.0, 0.1), (0.0, 0.6)], "x-coordinates", id="duplicate-x"),
+        param([(0.0, 0.5), (1.0, 0.5)], "y-coordinates.*distinct", id="duplicate-y"),
     ],
 )
 def test_sigmoid_transformation_from_anchors_rejects_invalid_anchors(anchors, match):
