@@ -261,8 +261,8 @@ def test_layout_fit_supports_random_forest_surrogate() -> None:
     torch.testing.assert_close(posterior.mean, comp_posterior.mean.squeeze(-2))
 
 
-def test_random_forest_still_rejects_gp_prior_path() -> None:
-    """A product-free RF fit does not silently substitute a GP for its prior."""
+def test_random_forest_rejects_empty_data_without_protocol_prior() -> None:
+    """An empty RF fit does not invent a prior or substitute a GP."""
     from baybe.multistep.layout import _ConfigurationSpace
     from baybe.multistep.model import _make_local_surrogate
     from baybe.surrogates.random_forest import RandomForestSurrogate
@@ -275,9 +275,9 @@ def test_random_forest_still_rejects_gp_prior_path() -> None:
         inputs=(parameter,),
         surrogate_model=RandomForestSurrogate(),
     )
-    frame = pd.DataFrame({"x": [0.25], "y": [0.5]})
+    frame = pd.DataFrame(columns=("x", "y"))
 
-    with pytest.raises(IncompatibilityError, match="required GP prior"):
+    with pytest.raises(IncompatibilityError, match="protocol-level prior"):
         _make_local_surrogate(node, layout, NumericalTarget("y"), frame, "y")
 
 

@@ -841,13 +841,15 @@ def _make_local_surrogate(
         The independent local surrogate for the current data state.
 
     Raises:
-        IncompatibilityError: If fewer than two observations are available for a
-            surrogate without GP-prior support, if the configured GP prior cannot
+        IncompatibilityError: If no observations are available for a surrogate
+            without protocol-level prior support, if the configured GP prior cannot
             be represented, or if the local layout has no input feature.
     """
     objective = target.to_objective()
     surrogate = deepcopy(node.surrogate_model if template is None else template)
-    if len(measurements) >= 2:
+    if len(measurements) >= 2 or (
+        len(measurements) == 1 and not isinstance(surrogate, GaussianProcessSurrogate)
+    ):
         if isinstance(fit_context, _ConfigurationSpace):
             _fit_layout_surrogate(surrogate, fit_context, objective, measurements)
         else:
@@ -857,7 +859,7 @@ def _make_local_surrogate(
     if not isinstance(surrogate, GaussianProcessSurrogate):
         raise IncompatibilityError(
             f"Node '{node.name}' uses surrogate '{type(surrogate).__name__}', which "
-            f"does not support the required GP prior for output '{label}' with "
+            f"does not provide a protocol-level prior for output '{label}' with "
             f"{len(measurements)} usable measurement(s)."
         )
 

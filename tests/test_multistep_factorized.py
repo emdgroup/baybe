@@ -547,6 +547,45 @@ def test_product_free_network_fits_random_forest_and_returns_posterior(monkeypat
     assert torch.isfinite(node_posterior.variance).all()
 
 
+def test_product_free_network_fits_one_random_forest_observation():
+    """The network uses an RF's regular fit for one real cold-start row."""
+    import torch
+
+    from baybe.multistep.model import MultiStepModel
+    from baybe.surrogates.random_forest import RandomForestSurrogate
+    from baybe.utils.dataframe import to_tensor
+
+    parameter = NumericalContinuousParameter("x", bounds=(0.0, 1.0))
+    node = MultiStepNode(
+        name="root",
+        output="y",
+        inputs=(parameter,),
+        surrogate_model=RandomForestSurrogate(
+            model_params={"n_estimators": 8, "random_state": 0}
+        ),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,), objective=SingleTargetObjective(NumericalTarget("y"))
+    )
+    frame = pd.DataFrame({"x": [0.4], "y": [0.7]})
+    model = MultiStepModel(dag=dag)
+
+    model._fit_node_data_with_priors({"root": frame}, {})
+
+    surrogate = model._node_surrogates["root"]["y"]
+    assert surrogate._measurements.equals(frame)
+    posterior = surrogate.posterior(frame.drop(columns="y"))
+    assert torch.isfinite(posterior.mean).all()
+    assert torch.isfinite(posterior.variance).all()
+
+    layout = _ConfigurationSpace.from_parameters((parameter,))
+    node_posterior = model.get_node_model("root").posterior(
+        to_tensor(layout.transform(frame.drop(columns="y"))).unsqueeze(0)
+    )
+    assert torch.isfinite(node_posterior.mean).all()
+    assert torch.isfinite(node_posterior.variance).all()
+
+
 def _make_oof_classifier_case(mode):
     """Build numeric-output feasibility data with real success and failure rows."""
     from baybe.multistep.dag import FeasibilityCondition
