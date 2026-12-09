@@ -87,12 +87,17 @@ class DiscreteFilteringConstraint(DiscreteConstraint, ABC):
     specification instead defines which entries are **removed** and the complement is
     kept.
 
-    Subclasses implement ``_to_matching_expr`` for row-wise constraints or
+    Subclasses implement ``_to_matching_expr`` for expression-based constraints or
     ``_to_matching_mask`` for frame-wise constraints.
     """
 
     exclude: bool = field(default=False, kw_only=True, validator=instance_of(bool))
     """Whether to invert the selection (keep the complement of the specification)."""
+
+    @property
+    def _is_rowwise(self) -> bool:
+        """Whether selection of a row is independent of the other rows."""
+        return False
 
     def __call__(
         self, df: IntoDataFrameT | IntoLazyFrameT, /
@@ -168,13 +173,13 @@ class DiscreteFilteringConstraint(DiscreteConstraint, ABC):
 
     @classproperty
     def _has_expression_implementation(cls) -> bool:
-        """Whether this constraint can be represented by a row-wise expression."""
+        """Whether this constraint can be represented by an expression."""
         return (
             cls._to_matching_expr is not DiscreteFilteringConstraint._to_matching_expr
         )
 
     def _to_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
-        """Return a row-wise expression identifying rows to keep.
+        """Return an expression identifying rows to keep.
 
         Args:
             schema: The schema of the incoming dataframe.
@@ -186,7 +191,7 @@ class DiscreteFilteringConstraint(DiscreteConstraint, ABC):
         return ~matching if self.exclude else matching
 
     def _to_matching_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
-        """Return a row-wise expression identifying matching rows.
+        """Return an expression identifying matching rows.
 
         Args:
             schema: The schema of the incoming dataframe.

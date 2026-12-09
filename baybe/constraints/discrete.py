@@ -38,7 +38,7 @@ from baybe.constraints.conditions import (
     _TOLERANCE_OPERATORS,
     Condition,
     LogicOperator,
-    SubSelectionCondition,  # noqa: F401 (used in doctests)
+    SubSelectionCondition,
     ThresholdCondition,
     ThresholdOperator,
 )
@@ -185,6 +185,14 @@ class DiscreteSelectionConstraint(DiscreteFilteringConstraint):
                 f"condition per parameter, but got {len(conditions)} conditions for "
                 f"{len(self.parameters)} parameters."
             )
+
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return all(
+            type(condition) in (SubSelectionCondition, ThresholdCondition)
+            for condition in self.conditions
+        )
 
     @override
     def _can_evaluate(self, available: set[str], /) -> bool:
@@ -346,6 +354,11 @@ class DiscreteLinearConstraint(DiscreteFilteringConstraint):
                 f"'{self.operator}'."
             )
 
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
+
     @override
     def _to_matching_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
         validate_all_instance(
@@ -490,6 +503,11 @@ class DiscreteProductConstraint(DiscreteFilteringConstraint):
                 f"operator '{self.operator}'."
             )
 
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
+
     @override
     def _to_matching_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
         validate_all_instance(
@@ -605,6 +623,11 @@ class DiscreteRepetitionLimitConstraint(DiscreteFilteringConstraint):
                 f"the number of parameters ({n_params}) to impose a meaningful "
                 f"constraint, but got {self.n_max_repetitions}."
             )
+
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
 
     @override
     def _can_evaluate(self, available: set[str], /) -> bool:
@@ -1096,6 +1119,11 @@ class DiscreteCardinalityConstraint(  # pyrefly: ignore[invalid-inheritance]
 
     numerical_only: ClassVar[bool] = True
     # See base class.
+
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
 
     @override
     def _can_evaluate(self, available: set[str], /) -> bool:
