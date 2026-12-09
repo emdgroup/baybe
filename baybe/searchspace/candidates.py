@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import warnings
 from collections.abc import Collection
 from typing import Protocol, assert_never, runtime_checkable
 
@@ -206,11 +207,17 @@ class ProductCandidates(CandidatesProtocol):
                     assert_never(filter_)  # type: ignore
             return evolve(self, filters=self.filters + (inverted,))
 
-        # TODO: Support complemented filter combinations via a composite
-        #  constraint. For row-wise filters, this is a disjunction (De Morgan).
-        raise NotImplementedError(
-            "Complementing multiple filters is not supported for product candidates."
+        # TODO: Complementing a conjunction of row-wise filters amounts to a
+        #   disjunction (De Morgan), which is not yet expressible symbolically.
+        #   A composite constraint could would this gap; until then, use a lazy table.
+        warnings.warn(
+            "Setting 'exclude=True' with multiple filters currently requires "
+            "eager materialization of the Cartesian product for non-lazy dataframe "
+            "backends, which can result in significant computational overhead.",
+            UserWarning,
+            stacklevel=2,
         )
+        return _filter_candidates(self, *filters, exclude=exclude)
 
     @override
     def _to_lazy(self) -> nw.LazyFrame:
