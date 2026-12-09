@@ -178,14 +178,12 @@ class ProductCandidates(CandidatesProtocol):
 
     @override
     def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
+        if not filters:
+            raise ValueError("At least one filter must be provided.")
+
         _validate_filters(filters, self.parameters)
         if not exclude:
             return evolve(self, filters=self.filters + tuple(filters))
-
-        if not filters:
-            # TODO: https://github.com/narwhals-dev/narwhals/issues/4118
-            empty = nw.col(self.parameters[0].name).is_null() & False
-            return evolve(self, filters=self.filters + (empty,))
 
         if len(filters) == 1:
             filter_ = filters[0]

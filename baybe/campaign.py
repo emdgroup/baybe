@@ -469,8 +469,8 @@ class Campaign(SerialMixin):
         """In-/exclude certain discrete points in/from the candidate set.
 
         Args:
-            *filters: One or more filter criteria determining the candidates subset
-                to be in-/excluded. Multiple filters are combined conjunctively
+            *filters: Filter criteria determining the candidates subset to be
+                in-/excluded. Multiple filters are combined conjunctively
                 (logical AND).
             exclude: If ``True``, the specified candidates are excluded.
                 If ``False``, the candidates are considered for recommendation.
@@ -503,8 +503,14 @@ class Campaign(SerialMixin):
 
         self.clear_cache()
 
-        filtered = self.searchspace.discrete.filter(*filters, exclude=complement)
-        points_nw = nw.maybe_reset_index(filtered._get_candidates().collect())
+        discrete = self.searchspace.discrete
+        if filters:
+            candidates = discrete.filter(*filters, exclude=complement)._get_candidates()
+        else:
+            candidates = discrete._get_candidates()
+            if complement:
+                candidates = candidates.head(0)
+        points_nw = nw.maybe_reset_index(candidates.collect())
 
         if not dry_run:
             if exclude and not points_nw.is_empty():
