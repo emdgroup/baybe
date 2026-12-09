@@ -11,6 +11,7 @@ from narwhals.testing import assert_frame_equal as assert_nw_frame_equal
 from pandas.testing import assert_frame_equal
 
 from baybe.constraints import DiscreteLinearConstraint
+from baybe.constraints._rowwise import _RowwiseExpression
 from baybe.constraints.conditions import SubSelectionCondition
 from baybe.constraints.discrete import DiscreteSelectionConstraint
 from baybe.parameters import (
@@ -292,6 +293,29 @@ def fixture_candidates(request):
                 True: {"disc": [2.0, 2.0], "disc2": [0.0, 10.0]},
             },
             id="nullable-expr",
+        ),
+        pytest.param(
+            [_RowwiseExpression(["disc"], nw.col("disc") == 1)],
+            {
+                False: {"disc": [1.0, 1.0], "disc2": [0.0, 10.0]},
+                True: {"disc": [2.0, 2.0], "disc2": [0.0, 10.0]},
+            },
+            id="rowwise-expr",
+        ),
+        pytest.param(
+            [
+                _RowwiseExpression(
+                    ["disc"],
+                    nw.when(nw.col("disc") == 1)
+                    .then(True)
+                    .otherwise(nw.lit(None, dtype=nw.Boolean)),
+                )
+            ],
+            {
+                False: {"disc": [1.0, 1.0], "disc2": [0.0, 10.0]},
+                True: {"disc": [2.0, 2.0], "disc2": [0.0, 10.0]},
+            },
+            id="nullable-rowwise-expr",
         ),
         pytest.param(
             [c_sum],
