@@ -22,7 +22,7 @@ from narwhals.stable.v2.typing import IntoDataFrame, IntoSeries
 from narwhals.testing import assert_frame_equal
 
 from baybe.constraints.base import DiscreteFilteringConstraint
-from baybe.exceptions import InputDataTypeWarning
+from baybe.exceptions import IncompatibleArgumentError, InputDataTypeWarning
 from baybe.serialization import converter
 from baybe.settings import active_settings
 from baybe.utils._types import _NarwhalsFrame
@@ -68,6 +68,61 @@ def _to_narwhals_frame(dataframe: IntoFrame | _NarwhalsFrame, /) -> _NarwhalsFra
     else:
         frame = nw.from_native(dataframe)
     return nw.maybe_reset_index(frame)
+
+
+# TODO: https://github.com/emdgroup/baybe/issues/974
+#  Replace this temporary join-key workaround when proper dtype compatibility and
+#  coercion semantics have been defined
+def _align_join_key_dtypes(
+    left: nw.LazyFrame, right: nw.LazyFrame, columns: Collection[str], /
+) -> tuple[nw.LazyFrame, nw.LazyFrame]:
+    """Align join-key dtypes using the configured dataframe float precision.
+
+    Args:
+        left: The left side of the join.
+        right: The right side of the join.
+        columns: The join key columns.
+
+    Returns:
+        The two lazyframes with compatible join key dtypes.
+    """
+    left_schema = left.collect_schema()
+    right_schema = right.collect_schema()
+    float_casts: dict[str, type[nw.dtypes.NumericType]] = {}
+    right_casts: dict[str, nw.dtypes.DType] = {}
+
+    for column in columns:
+        if column not in left_schema or column not in right_schema:
+            continue
+
+        left_dtype = left_schema[column]
+        right_dtype = right_schema[column]
+        if left_dtype == right_dtype:
+            continue
+
+        if (left_dtype.is_integer() and right_dtype.is_float()) or (
+            left_dtype.is_float() and right_dtype.is_integer()
+        ):
+            float_casts[column] = active_settings.DTypeFloatDataFrame
+        else:
+            right_casts[column] = left_dtype
+
+    if float_casts:
+        left = left.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in float_casts.items()
+        )
+        right = right.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in float_casts.items()
+        )
+    if right_casts:
+        right = right.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in right_casts.items()
+        )
+
+    return left, right
 
 
 def _unstructure_filter(filter_: Filter, /) -> dict[str, Any]:
@@ -502,7 +557,12 @@ def _filter_by_dataframe(
     Raises:
         ValueError: If the right dataframe has no columns, if its columns are missing
             from the left frame, or if tolerance columns are missing from the right.
+        IncompatibleArgumentError: If the dataframes use different backends.
     """
+    if nw.get_native_namespace(left) != nw.get_native_namespace(right):
+        raise IncompatibleArgumentError(
+            "The dataframe filter and the filtered frame must use the same backend."
+        )
     columns = set(right.columns)
     if not columns:
         raise ValueError("The right dataframe must have at least one column.")
@@ -520,9 +580,11 @@ def _filter_by_dataframe(
 
     how = "anti" if exclude else "semi"
     if not tolerances:
-        if isinstance(left, nw.LazyFrame):
-            return left.join(right.lazy(), on=right.columns, how=how)
-        return left.join(right, on=right.columns, how=how)
+        left_lazy, right_lazy = _align_join_key_dtypes(
+            left.lazy(), right.lazy(), right.columns
+        )
+        result = left_lazy.join(right_lazy, on=right.columns, how=how)
+        return result if isinstance(left, nw.LazyFrame) else result.collect()
 
     if right.is_empty():
         return left if exclude else left.head(0)
@@ -742,6 +804,7 @@ def _filter_dataframe(
     matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
     if not exclude:
         return matched
+    lf, matched = _align_join_key_dtypes(lf, matched, lf.columns)
     return lf.join(matched, on=lf.columns, how="anti")
 
 
@@ -937,10 +1000,23 @@ def _df_with_backend(obj: _SeriesOrFrameT, backend: IntoBackend, /) -> _SeriesOr
     if incoming == target:
         return obj
 
+    if {incoming, target} == {nw.Implementation.PANDAS, nw.Implementation.POLARS}:
+        import polars as pl
+
+        native_obj = obj.to_native()
+        if incoming == nw.Implementation.POLARS:
+            converted = native_obj.to_pandas()
+        else:
+            converted = pl.from_pandas(native_obj, rechunk=False, nan_to_null=True)
+
+        if isinstance(obj, nw.Series):
+            return nw.from_native(converted, series_only=True)
+        return nw.from_native(converted)
+
     if isinstance(obj, nw.Series):
         name = obj.name
-        return nw.from_dict(obj.to_frame().to_dict(), backend=backend)[name]  # type: ignore[return-value]
-    return nw.from_dict(obj.to_dict(), backend=backend)  # type: ignore[return-value]
+        return nw.from_dict(obj.to_frame().to_dict(), backend=backend)[name]
+    return nw.from_dict(obj.to_dict(), backend=backend)
 
 
 def _df_equals(

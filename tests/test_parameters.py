@@ -51,6 +51,12 @@ def _list(name, values):
     return list(values)
 
 
+def test_categorical_parameter_rejects_mixed_string_and_boolean_values():
+    """Reject categorical domains that mix strings and Booleans."""
+    with pytest.raises(TypeError, match="must be either all strings or all Booleans"):
+        CategoricalParameter(name="mixed", values=[True, "a"])
+
+
 @pytest.mark.parametrize(
     ("index_select", "series_factory"),
     [

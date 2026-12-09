@@ -12,7 +12,12 @@ from attrs.validators import instance_of
 from typing_extensions import override
 
 from baybe.constraints.base import DiscreteFilteringConstraint
-from baybe.utils.dataframe import _df_equals, _filter_by_dataframe, _to_narwhals_frame
+from baybe.utils.dataframe import (
+    _df_equals,
+    _df_with_backend,
+    _filter_by_dataframe,
+    _to_narwhals_frame,
+)
 
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import FrameT, IntoDataFrame
@@ -102,7 +107,9 @@ class _DataFrameConstraint(DiscreteFilteringConstraint):
         }
         return _filter_by_dataframe(
             df,
-            self.dataframe.select(columns),
+            _df_with_backend(
+                self.dataframe.select(columns), nw.get_native_namespace(df)
+            ),
             exclude=self.exclude,
             tolerances=tolerances,
         )

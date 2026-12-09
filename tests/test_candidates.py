@@ -196,6 +196,7 @@ def test_product_candidates_generation(filters, expected):
             dict(zip((parameter.name for parameter in parameters), zip(*expected))),
             backend=active_settings.default_dataframe_backend,
         ),
+        check_row_order=False,
         check_dtypes=False,
     )
 
@@ -235,6 +236,7 @@ def _assert_candidate_rows(
     assert_nw_frame_equal(
         candidates._to_lazy().collect(backend=nw.get_native_namespace(expected_df)),
         expected_df,
+        check_row_order=False,
     )
 
 
@@ -333,6 +335,46 @@ def test_candidates_filter_dataframe(candidates):
     _assert_candidate_rows(filtered, {"disc": [1.0, 2.0], "disc2": [0.0, 10.0]})
 
 
+@pytest.mark.parametrize(
+    "dataframe_factory", [pd.DataFrame, pl.DataFrame], ids=["pandas", "polars"]
+)
+@pytest.mark.parametrize(
+    "candidate_kind", ["table", "product"], ids=["table", "product"]
+)
+@pytest.mark.parametrize(
+    ("filter_values", "filter_dtype", "exclude", "expected"),
+    [
+        pytest.param([1.5], "float64", False, [], id="fractional-filter"),
+        pytest.param(
+            [1.5], "float64", True, [(1.0,), (2.0,)], id="fractional-complement"
+        ),
+        pytest.param([1.5, 2.0], "float64", False, [(2.0,)], id="exact-match"),
+        pytest.param([1.5, 2.0], "float64", True, [(1.0,)], id="exact-complement"),
+        pytest.param([1], "int64", False, [(1.0,)], id="integer-filter"),
+    ],
+)
+def test_candidates_filter_mixed_numeric_dataframe(
+    dataframe_factory, candidate_kind, filter_values, filter_dtype, exclude, expected
+):
+    """Mixed integer/float filters work across candidate representations."""
+    parameter = NumericalDiscreteParameter("x", [1, 2])
+    backend = "pandas" if dataframe_factory is pd.DataFrame else "polars"
+    with Settings(default_dataframe_backend=backend):
+        if candidate_kind == "table":
+            candidates = TableCandidates(
+                [parameter],
+                dataframe_factory({"x": pd.Series([1, 2], dtype="int64")}),
+            )
+        else:
+            candidates = ProductCandidates([parameter])
+        filter_df = dataframe_factory(
+            {"x": pd.Series(filter_values, dtype=filter_dtype)}
+        )
+        result = candidates.filter(filter_df, exclude=exclude)._to_lazy().collect()
+
+    assert result.rows() == expected
+
+
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize(
     "filter_",
@@ -359,6 +401,13 @@ def test_null_candidates_filter_invalid(filter_):
     """Unsupported filter criteria raise a TypeError instead of being ignored."""
     with pytest.raises(TypeError, match="as 'filters'"):
         NullCandidates().filter(filter_)
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+def test_candidates_filter_unknown_dataframe_column(candidates, exclude):
+    """Dataframe filters cannot reference unknown parameters."""
+    with pytest.raises(ValueError, match="do not correspond to any parameter"):
+        candidates.filter(pd.DataFrame({"unknown": [1]}), exclude=exclude)
 
 
 @pytest.mark.parametrize(

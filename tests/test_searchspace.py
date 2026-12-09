@@ -22,6 +22,7 @@ from baybe.constraints.base import DiscreteConstraint
 from baybe.exceptions import (
     EmptySearchSpaceError,
     IncompatibilityError,
+    IncompatibleArgumentError,
     InputDataTypeWarning,
 )
 from baybe.parameters import (
@@ -36,6 +37,7 @@ from baybe.searchspace import (
     SubspaceContinuous,
     SubspaceDiscrete,
 )
+from baybe.searchspace.utils import _make_filtered_cartesian_product
 from baybe.settings import Settings
 from baybe.utils.basic import is_all_instance
 
@@ -268,6 +270,23 @@ def test_from_simplex_uses_only_active_values(backend, single_precision):
             if parameter.is_numerical:
                 expected = np.asarray(parameter.active_values).dtype
                 assert column.to_numpy().dtype == expected
+
+
+def test_cartesian_product_rejects_lazy_initial_backend_conversion():
+    """Reject lazy initial frames that would need cross-backend conversion."""
+    parameters = [CategoricalParameter(name="letter", values=["a", "b"])]
+    initial_df = nw.from_dict({"initial": [0, 1]}, backend="pandas").lazy()
+
+    with pytest.raises(
+        IncompatibleArgumentError,
+        match="backend of a lazy initial dataframe is not supported.*collecting it",
+    ):
+        _make_filtered_cartesian_product(
+            parameters,
+            [],
+            initial_df=initial_df,
+            backend=nw.Implementation.POLARS,
+        )
 
 
 def test_continuous_searchspace_creation_from_bounds():

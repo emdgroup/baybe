@@ -29,11 +29,15 @@ decorrelations = st.one_of(
 )
 """A strategy that generates decorrelation settings."""
 
-parameter_names = st.text(min_size=1)
+parameter_names = st.text(
+    alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"),
+    min_size=1,
+)
 """A strategy that generates parameter names."""
 
-categories = st.lists(
-    st.one_of(st.text(min_size=1), st.booleans()), min_size=2, unique=True
+categories = st.one_of(
+    st.lists(st.text(min_size=1), min_size=2, unique=True),
+    st.lists(st.booleans(), min_size=2, unique=True),
 )
 """A strategy that generates parameter categories."""
 
@@ -193,10 +197,15 @@ def task_parameters(draw: st.DrawFn):
     """Generate :class:`baybe.parameters.categorical.TaskParameter`."""
     name = draw(parameter_names)
     values = draw(categories)
-    active_values = draw(_active_values(values))
     param_metadata = draw(measurable_metadata())
     override_transfer_learning_mode = draw(
         st.one_of(st.none(), st.sampled_from(TransferLearningMode))
+    )
+    # RGPE requires a single target task
+    active_values = (
+        [draw(st.sampled_from(values))]
+        if override_transfer_learning_mode is TransferLearningMode.RGPE
+        else draw(_active_values(values))
     )
     return TaskParameter(
         name=name,
