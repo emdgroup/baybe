@@ -668,6 +668,9 @@ def _filter_by_dataframe(
         matched = joined.select(list(columns)).unique()
         result = _join_with_aligned_dtypes(left_lazy, matched, list(columns), how=how)
     else:
+        # IMPROVE: This creates one expression per matching row. When candidates use
+        #   discrete parameter values, measurements could be matched to those values
+        #   within tolerance before filtering, allowing an exact join instead.
         row_exprs = [tolerance_match(row) for row in right.iter_rows(named=True)]
         matching = nw.any_horizontal(*row_exprs, ignore_nulls=True)
         result = left_lazy.filter(~matching if exclude else matching)
