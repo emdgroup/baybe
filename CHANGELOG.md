@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
   the attribute immutable. Serialization is unaffected
+- `get_parameters_by_name` of search spaces and subspaces now raises an error for
+  names that do not belong to them instead of silently skipping them
 
 ### Fixed
 - `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
