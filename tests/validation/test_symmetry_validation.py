@@ -442,6 +442,18 @@ def test_searchspace_context(searchspace, mechanism, symmetry, error, msg):
             "require a constant mean function",
             id="input_dependent_mean",
         ),
+        param(
+            ["n1", "n2"],
+            {
+                "kernel_or_factory": gpytorch.kernels.LinearKernel(),
+                "symmetries": [
+                    DependencySymmetry("n1", ThresholdCondition(0.0, ">"), ["n2"])
+                ],
+            },
+            ValueError,
+            "require stationary kernels",
+            id="nonstationary_affected_kernel",
+        ),
     ],
 )
 def test_gp_configuration(monkeypatch, searchspace, gp_kwargs, error, msg):

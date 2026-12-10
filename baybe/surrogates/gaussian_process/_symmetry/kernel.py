@@ -44,10 +44,8 @@ def make_symmetric_kernel(
     1. Dependencies: Inputs are only correlated if they share the same pattern of
        active and inactive dependencies, in which case the affected parameters of the
        inactive dependencies are fixed to a constant, so that the kernel no longer
-       depends on their actual values. For stationary base kernels, this is equivalent
-       to dropping these parameters. The effect of the constant on nonstationary
-       kernels is explained in
-       :class:`~baybe.surrogates.gaussian_process.components._gpytorch.DependencyGatedKernel`.
+       depends on their actual values. Since the kernels acting on affected parameters
+       must be stationary, this is equivalent to dropping these parameters.
     2. Permutations: The hyperparameters of permuted positions are shared and the
        kernel is summed over all permutations of its second input.
     3. Mirrors: The kernel is summed over all reflections of both inputs.
@@ -71,6 +69,7 @@ def make_symmetric_kernel(
     permutations = [s for s in symmetries if isinstance(s, PermutationSymmetry)]
     mirrors = [s for s in symmetries if isinstance(s, MirrorSymmetry)]
     n_columns = len(searchspace.comp_rep_columns)
+    _validate_stationarity(kernel, dependencies, searchspace, n_columns)
     slots = [_get_permutation_slots(s, searchspace) for s in permutations]
     index_maps = [_make_permutation_index_maps(s, n_columns) for s in slots]
 
@@ -93,6 +92,48 @@ def make_symmetric_kernel(
         )
         kernel = MirrorInvariantKernel(kernel, column, center)
     return kernel
+
+
+def _validate_stationarity(
+    kernel: GPyTorchKernel,
+    dependencies: Sequence[DependencySymmetry],
+    searchspace: SearchSpace,
+    n_columns: int,
+) -> None:
+    """Validate that the kernels acting on affected parameters are stationary.
+
+    Only then, fixing the affected parameters of inactive dependencies is equivalent to
+    dropping them. Stationarity is determined via GPyTorch's ``is_stationary``, which
+    defaults to whether a kernel has a lengthscale.
+
+    Args:
+        kernel: The kernel to validate.
+        dependencies: The dependency symmetries.
+        searchspace: The search space the kernel operates on.
+        n_columns: The total number of computational columns.
+
+    Raises:
+        ValueError: If a nonstationary kernel acts on an affected parameter.
+    """
+    from gpytorch.kernels import Kernel as GPyTorchKernel
+
+    affected = {
+        column
+        for d in dependencies
+        for name in d.affected_parameter_names
+        for column in searchspace.get_comp_rep_parameter_indices(name)
+    }
+    for k, columns in iter_gpytorch_kernel_tree(kernel, n_columns):
+        is_leaf = not any(
+            isinstance(m, GPyTorchKernel) for m in k.modules() if m is not k
+        )
+        if is_leaf and affected & set(columns) and not k.is_stationary:
+            raise ValueError(
+                f"Dependency symmetries enforced via kernel construction require "
+                f"stationary kernels on the affected parameters, since only then the "
+                f"values of inactive parameters are ignored. However, a kernel of type "
+                f"'{type(k).__name__}' acts on affected parameters."
+            )
 
 
 def _get_permutation_slots(
