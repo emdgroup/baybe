@@ -94,6 +94,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed `exclusion_constraints` example to `selection_constraints`
 - `DiscreteProductConstraint` now uses `operator`/`rhs`/`tolerance` instead of
   `condition`
+- `get_parameters_by_name` of search spaces and subspaces now returns the parameters
+  in the order of the given names instead of the order of the search space
 
 ### Deprecations
 - `DiscreteExcludeConstraint` in favor of
