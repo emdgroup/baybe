@@ -237,18 +237,18 @@ def test_dataframe_filter_rejects_no_columns():
 
 
 @pytest.mark.parametrize(
-    "tolerances",
+    ("left_columns", "right_columns"),
     [
-        param({"d": 0.1}, id="tolerance_column_missing_everywhere"),
-        param({"a": 0.1}, id="tolerance_column_missing_from_right"),
+        param(["b"], ["b"], id="missing-both"),
+        param(["a", "b"], ["b"], id="missing-right"),
     ],
 )
-def test_dataframe_filter_invalid_tolerance_columns(tolerances):
-    """Tolerance columns must be present in the right dataframe."""
-    left = nw.from_native(pd.DataFrame({"a": [1, 2, 3], "b": [10, 20, 30]}))
-    right = nw.from_native(pd.DataFrame({"b": [1]}))
-    with pytest.raises(ValueError, match="Tolerance columns must be present"):
-        _filter_by_dataframe(left, right, tolerances, exclude=True)
+def test_dataframe_filter_invalid_tolerance_columns(left_columns, right_columns):
+    """Columns with specified tolerances must be present in both frames."""
+    left = nw.from_native(pd.DataFrame(columns=left_columns))
+    right = nw.from_native(pd.DataFrame(columns=right_columns))
+    with pytest.raises(ValueError, match="tolerances must be present in both.*a"):
+        _filter_by_dataframe(left, right, {"a": 0.1}, exclude=True)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])

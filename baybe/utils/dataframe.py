@@ -566,9 +566,9 @@ def _filter_by_dataframe(
         DataFrameBackendError: If the dataframes use different backends.
         ValueError: If the right dataframe has no columns.
         ValueError: If a right dataframe column is missing from the left frame.
-        ValueError: If a tolerance column is missing from the right dataframe.
-        ValueError: If a tolerance column in the left frame has a non-numeric dtype.
-        ValueError: If a tolerance column in the right frame has a non-numeric dtype.
+        ValueError: If a column with a specified tolerance is missing from either frame.
+        ValueError: If a column with a specified tolerance in either frame has a
+            non-numeric dtype.
     """
     left_backend = nw.get_native_namespace(left)
     right_backend = nw.get_native_namespace(right)
@@ -591,7 +591,8 @@ def _filter_by_dataframe(
     tolerances = {} if tolerances is None else tolerances
     if missing := set(tolerances) - columns:
         raise ValueError(
-            f"Tolerance columns must be present in the right dataframe: {missing}"
+            "Columns with specified tolerances must be present in both the filtered "
+            f"frame and the matching dataframe. Missing columns: {missing}"
         )
 
     how = "anti" if exclude else "semi"
