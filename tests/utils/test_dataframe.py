@@ -165,6 +165,53 @@ def test_dataframe_filter_exact_duplicates(exclude, dataframe_constructor):
     assert sorted(result.rows()) == ([(2,)] if exclude else [(1,), (1,), (3,)])
 
 
+@pytest.mark.parametrize(
+    "left_key, right_key",
+    [
+        param(
+            pd.Series(["a", "b"], dtype="category"),
+            pd.Series(["a", "z"]),
+            id="pd-cat",
+        ),
+        param(
+            pl.Series(["a", "b"], dtype=pl.Categorical),
+            pl.Series(["a", "z"]),
+            id="pl-cat",
+        ),
+        param(
+            pl.Series(["a", "b"], dtype=pl.Enum(["a", "b"])),
+            pl.Series(["a", "z"]),
+            id="pl-enum",
+        ),
+    ],
+)
+def test_dataframe_filter_categorical_dtypes(left_key, right_key):
+    """Categorical and string join keys match by value."""
+    constructor = pd.DataFrame if isinstance(left_key, pd.Series) else pl.DataFrame
+    left = nw.from_native(constructor({"key": left_key}))
+    right = nw.from_native(constructor({"key": right_key}))
+    result = _filter_by_dataframe(left, right)
+    assert result.rows() == [("a",)]
+    assert result.schema == left.schema
+    if isinstance(left_key, pd.Series):
+        assert result.to_native()["key"].dtype == left_key.dtype
+
+
+def test_dataframe_filter_numeric_pandas_categorical():
+    """Numeric categorical values must not match their string representations."""
+    string = nw.from_native(pd.DataFrame({"key": ["1"]}))
+    categorical = nw.from_native(pd.DataFrame({"key": pd.Categorical([1])}))
+    assert _filter_by_dataframe(string, categorical).is_empty()
+
+
+def test_dataframe_filter_mixed_numeric_keys():
+    """Mixed exact and fuzzy matching retains numeric join-key alignment."""
+    left = nw.from_native(pl.DataFrame({"key": [1, 2], "value": [1.0, 2.0]}))
+    right = nw.from_native(pl.DataFrame({"key": [1.0], "value": [1.0]}))
+    result = _filter_by_dataframe(left, right, {"value": 0.1})
+    assert result.rows() == [(1.0, 1.0)]
+
+
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize("exact_column", [False, True], ids=["fuzzy", "mixed"])
 def test_dataframe_filter_fuzzy_matching(exclude, exact_column, dataframe_constructor):

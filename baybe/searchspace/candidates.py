@@ -26,9 +26,9 @@ from baybe.utils._types import _NarwhalsFrame
 from baybe.utils.basic import to_tuple
 from baybe.utils.dataframe import (
     Filter,
-    _align_join_key_dtypes,
     _df_equals,
     _filter_dataframe,
+    _join_with_aligned_dtypes,
     _to_narwhals_frame,
     _validate_filter_types,
 )
@@ -359,8 +359,7 @@ def _get_invalid_configurations(
         )
     )
     valid = _filter_dataframe(in_grid, *candidates.filters)
-    lf, valid = _align_join_key_dtypes(lf, valid, names)
-    return lf.join(valid, on=names, how="anti")
+    return _join_with_aligned_dtypes(lf, valid, names, how="anti")
     # <<<<<
 
 

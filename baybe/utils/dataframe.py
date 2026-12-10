@@ -73,18 +73,24 @@ def _to_narwhals_frame(dataframe: IntoFrame | _NarwhalsFrame, /) -> _NarwhalsFra
 # TODO: https://github.com/emdgroup/baybe/issues/974
 #  Replace this temporary join-key workaround when proper dtype compatibility and
 #  coercion semantics have been defined
-def _align_join_key_dtypes(
-    left: nw.LazyFrame, right: nw.LazyFrame, columns: Collection[str], /
-) -> tuple[nw.LazyFrame, nw.LazyFrame]:
-    """Align join-key dtypes using the configured dataframe float precision.
+def _join_with_aligned_dtypes(
+    left: nw.LazyFrame,
+    right: nw.LazyFrame,
+    columns: Sequence[str],
+    /,
+    *,
+    how: Literal["semi", "anti", "inner"],
+) -> nw.LazyFrame:
+    """Join frames with compatible key dtypes, preserving categorical columns.
 
     Args:
         left: The left side of the join.
         right: The right side of the join.
         columns: The join key columns.
+        how: The join strategy.
 
     Returns:
-        The two lazyframes with compatible join key dtypes.
+        The joined lazyframe.
 
     Raises:
         ValueError: If a join key has incompatible dtypes.
@@ -93,8 +99,11 @@ def _align_join_key_dtypes(
     right_schema = right.collect_schema()
     float_casts: dict[str, type[nw.dtypes.NumericType]] = {}
     right_casts: dict[str, nw.dtypes.DType] = {}
+    used_names = set(left_schema.names()) | set(right_schema.names())
+    keys = list(columns)
+    temporary_keys = []
 
-    for column in columns:
+    for i, column in enumerate(columns):
         if column not in left_schema or column not in right_schema:
             continue
 
@@ -109,6 +118,19 @@ def _align_join_key_dtypes(
             float_casts[column] = active_settings.DTypeFloatDataFrame
         elif left_dtype.is_numeric() and right_dtype.is_numeric():
             right_casts[column] = left_dtype
+        elif isinstance(
+            left_dtype, (nw.String, nw.Categorical, nw.Enum)
+        ) and isinstance(right_dtype, (nw.String, nw.Categorical, nw.Enum)):
+            key = f"__baybe_join_key_{i}"
+            while key in used_names:
+                key += "_"
+            used_names.add(key)
+            keys[i] = key
+            temporary_keys.append(key)
+            left = left.with_columns(nw.col(column).cast(nw.Categorical).alias(key))
+            right = right.with_columns(
+                nw.col(column).cast(nw.Categorical).alias(key)
+            ).drop(column)
         else:
             raise ValueError(
                 f"Join key {column!r} has incompatible dtypes: "
@@ -130,7 +152,7 @@ def _align_join_key_dtypes(
             for column, dtype in right_casts.items()
         )
 
-    return left, right
+    return left.join(right, on=keys, how=how).drop(*temporary_keys)
 
 
 def _unstructure_filter(filter_: Filter, /) -> dict[str, Any]:
@@ -597,10 +619,9 @@ def _filter_by_dataframe(
 
     how = "anti" if exclude else "semi"
     if not tolerances:
-        left_lazy, right_lazy = _align_join_key_dtypes(
-            left.lazy(), right.lazy(), right.columns
+        result = _join_with_aligned_dtypes(
+            left.lazy(), right.lazy(), right.columns, how=how
         )
-        result = left_lazy.join(right_lazy, on=right.columns, how=how)
         return result if isinstance(left, nw.LazyFrame) else result.collect()
 
     if non_numeric := sorted(
@@ -638,15 +659,14 @@ def _filter_by_dataframe(
 
     left_lazy = left.lazy()
     if exact_cols:
-        left_lazy, right_lazy = _align_join_key_dtypes(
-            left_lazy, right.lazy(), exact_cols
+        joined = _join_with_aligned_dtypes(
+            left_lazy, right.lazy(), list(exact_cols), how="inner"
         )
-        joined = left_lazy.join(right_lazy, how="inner", on=list(exact_cols))
         joined = joined.filter(
             tolerance_match({col: nw.col(f"{col}_right") for col in fuzzy_cols})
         )
         matched = joined.select(list(columns)).unique()
-        result = left_lazy.join(matched, how=how, on=list(columns))
+        result = _join_with_aligned_dtypes(left_lazy, matched, list(columns), how=how)
     else:
         row_exprs = [tolerance_match(row) for row in right.iter_rows(named=True)]
         matching = nw.any_horizontal(*row_exprs, ignore_nulls=True)
@@ -841,8 +861,7 @@ def _filter_dataframe(
     matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
     if not exclude:
         return matched
-    lf, matched = _align_join_key_dtypes(lf, matched, lf.columns)
-    return lf.join(matched, on=lf.columns, how="anti")
+    return _join_with_aligned_dtypes(lf, matched, lf.columns, how="anti")
 
 
 def arrays_to_dataframes(
