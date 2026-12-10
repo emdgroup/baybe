@@ -57,7 +57,8 @@ from baybe.targets._deprecated import (
 )
 from baybe.targets.base import Target
 from baybe.targets.binary import BinaryTarget
-from baybe.transformations.basic import AffineTransformation
+from baybe.transformations import Transformation
+from baybe.transformations.basic import AffineTransformation, SigmoidTransformation
 from baybe.utils.dataframe import create_fake_input
 from baybe.utils.random import set_random_seed, temporary_seed
 
@@ -803,3 +804,58 @@ def test_discrete_product_constraint_mixing_raises():
             operator=">=",
             condition=ThresholdCondition(threshold=30.0, operator=">="),
         )
+
+
+@pytest.mark.parametrize("steepness", [2.0, "2.0"], ids=["float", "str"])
+def test_sigmoid_transformation_steepness_deprecation(steepness):
+    """Passing the deprecated steepness argument warns and converts it to a slope."""
+    with pytest.warns(DeprecationWarning, match="steepness"):
+        t = SigmoidTransformation(center=1.0, steepness=steepness)
+    assert t.slope == -0.5
+
+
+def test_sigmoid_transformation_mixing_slope_and_steepness_raises():
+    """Passing both slope and steepness raises."""
+    with pytest.raises(ValueError, match="Cannot specify both"):
+        SigmoidTransformation(slope=1.0, steepness=1.0)
+
+
+def test_sigmoid_transformation_steepness_attribute_deprecation():
+    """The deprecated steepness attribute warns and returns the legacy value."""
+    t = SigmoidTransformation(slope=0.5)
+    with pytest.warns(DeprecationWarning, match="steepness"):
+        assert t.steepness == -2.0
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [SigmoidTransformation, Transformation],
+    ids=["concrete", "abstract"],
+)
+def test_sigmoid_transformation_legacy_deserialization(annotation):
+    """Legacy serialized sigmoid transformations emit a warning."""
+    payload = {"type": "SigmoidTransformation", "center": 1.0, "steepness": 2.0}
+
+    with pytest.warns(DeprecationWarning, match="steepness"):
+        converter.structure(deepcopy(payload), annotation)
+
+
+def test_sigmoid_transformation_positional_steepness_deprecation():
+    """A second positional argument is interpreted as deprecated steepness."""
+    with pytest.warns(DeprecationWarning, match="steepness"):
+        t = SigmoidTransformation(1.0, 2.0)
+    assert t == SigmoidTransformation(center=1.0, slope=-0.5)
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "error", "match"),
+    [
+        param((0.0, 1.0, 2.0), {}, TypeError, "at most two", id="too_many"),
+        param((0.0, 1.0), {"steepness": 1.0}, TypeError, "multiple", id="duplicate"),
+        param((0.0, 1.0), {"slope": 1.0}, ValueError, "Cannot specify", id="mixed"),
+    ],
+)
+def test_sigmoid_transformation_invalid_positional_usage(args, kwargs, error, match):
+    """Invalid combinations of positional and keyword arguments raise."""
+    with pytest.raises(error, match=match):
+        SigmoidTransformation(*args, **kwargs)

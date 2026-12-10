@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
   the attribute immutable. Serialization is unaffected
+- The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
+  former default (`steepness=1`) was decreasing. Code or configurations relying on
+  the default must now explicitly set `slope=-0.25` to preserve the old behavior
 
 ### Fixed
 - Serialization of nested pure recommenders no longer silently drops
@@ -30,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   center, which caused `OptimizationGradientError` during recommendation
 - `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
   constraint filtering
+- `SigmoidTransformation` now uses `slope` instead of `steepness`, where `slope`
+  denotes the actual slope of the curve at its center. This fixes the inverted sign
+  convention so that positive slopes produce increasing transformations.
+- `SigmoidTransformation.from_anchors` now raises an error for anchor points sharing
+  an x- or a y-coordinate instead of silently creating an invalid transformation
 
 ### Added
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
@@ -99,6 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DiscreteSumConstraint` in favor of `DiscreteLinearConstraint`
 - `DiscreteProductConstraint(condition=ThresholdCondition(...))` in favor of
   `DiscreteProductConstraint(operator=..., rhs=...)`
+- `SigmoidTransformation.steepness` in favor of `SigmoidTransformation.slope`
+- Passing a second positional argument to `SigmoidTransformation` (interpreted as
+  the legacy `steepness`) in favor of the keyword argument `slope`
 
 ## [0.15.2] - 2026-11-13
 ### Fixed
