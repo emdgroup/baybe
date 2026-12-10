@@ -211,7 +211,7 @@ def test_hyperrectangle_searchspace_creation():
     ("names", "expected", "error", "match"),
     [
         param(["x"], ("x",), None, None, id="exact_match"),
-        param(("x_cont", "x"), ("x", "x_cont"), None, None, id="discrete_first"),
+        param(("x_cont", "x"), ("x_cont", "x"), None, None, id="input_order"),
         param("x", None, ValueError, "not a string", id="string"),
     ],
 )

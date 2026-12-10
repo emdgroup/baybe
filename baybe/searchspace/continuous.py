@@ -750,26 +750,27 @@ class SubspaceContinuous(SerialMixin):
         return pd.DataFrame(index=index).reset_index()
 
     def get_parameters_by_name(
-        self, names: Collection[str]
+        self, names: Sequence[str]
     ) -> tuple[NumericalContinuousParameter, ...]:
         """Return parameters with the specified names.
 
         Args:
-            names: Collection of parameter names.
+            names: Sequence of parameter names.
 
         Raises:
-            ValueError: If a single string is passed instead of a collection of names.
+            ValueError: If a single string is passed instead of a sequence of names.
 
         Returns:
-            The named parameters, in the order of the subspace parameters
-            (independent of the order of the given names).
+            The named parameters, in the order of the given names. Names not
+            belonging to the subspace are skipped.
         """
         if isinstance(names, str):
             raise ValueError(
-                f"'names' must be a collection of parameter names, not a string. "
+                f"'names' must be a sequence of parameter names, not a string. "
                 f"Use ('{names}',) to select a single parameter."
             )
-        return tuple(p for p in self.parameters if p.name in names)
+        by_name = {p.name: p for p in self.parameters}
+        return tuple(by_name[n] for n in names if n in by_name)
 
 
 # Register deserialization hook

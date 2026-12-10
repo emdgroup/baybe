@@ -540,19 +540,24 @@ class SearchSpace(SerialMixin):
 
         return comp_rep
 
-    def get_parameters_by_name(self, names: Collection[str]) -> tuple[Parameter, ...]:
+    def get_parameters_by_name(self, names: Sequence[str]) -> tuple[Parameter, ...]:
         """Return parameters with the specified names.
 
         Args:
-            names: Collection of parameter names.
+            names: Sequence of parameter names.
 
         Returns:
-            The named parameters, in the order of the search space parameters
-            (independent of the order of the given names).
+            The named parameters, in the order of the given names. Names not
+            belonging to the search space are skipped.
         """
-        return self.discrete.get_parameters_by_name(
-            names
-        ) + self.continuous.get_parameters_by_name(names)
+        # Each subspace returns its matches in input order, which only needs to be
+        # restored across the two subspaces
+        by_name = {
+            p.name: p
+            for p in self.discrete.get_parameters_by_name(names)
+            + self.continuous.get_parameters_by_name(names)
+        }
+        return tuple(by_name[n] for n in names if n in by_name)
 
     def _drop_parameters(self, names: Collection[str], /) -> _ReducedSearchSpace:
         """Return a reduced search space without the named parameters.
