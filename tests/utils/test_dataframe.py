@@ -251,6 +251,18 @@ def test_dataframe_filter_invalid_tolerance_columns(tolerances):
         _filter_by_dataframe(left, right, tolerances, exclude=True)
 
 
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_dataframe_filter_non_numeric_tolerance(side, dataframe_constructor):
+    """Fuzzy matching rejects non-numeric columns on either side."""
+    left_data = {"A": ["1" if side == "left" else 1.0]}
+    right_data = {"A": ["1" if side == "right" else 1.0]}
+    left = nw.from_native(dataframe_constructor(left_data), eager_only=True)
+    right = nw.from_native(dataframe_constructor(right_data), eager_only=True)
+    frame_name = "filtered frame" if side == "left" else "matching dataframe"
+    with pytest.raises(ValueError, match=f"numerical.*{frame_name}.*A"):
+        _filter_by_dataframe(left, right, {"A": 0.1})
+
+
 def test_measurement_singletons():
     """Correct treatment of rows with unmeasured targets."""
     df = pd.DataFrame(

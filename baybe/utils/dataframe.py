@@ -563,9 +563,12 @@ def _filter_by_dataframe(
         The filtered frame.
 
     Raises:
-        ValueError: If the right dataframe has no columns, if its columns are missing
-            from the left frame, or if tolerance columns are missing from the right.
         DataFrameBackendError: If the dataframes use different backends.
+        ValueError: If the right dataframe has no columns.
+        ValueError: If a right dataframe column is missing from the left frame.
+        ValueError: If a tolerance column is missing from the right dataframe.
+        ValueError: If a tolerance column in the left frame has a non-numeric dtype.
+        ValueError: If a tolerance column in the right frame has a non-numeric dtype.
     """
     left_backend = nw.get_native_namespace(left)
     right_backend = nw.get_native_namespace(right)
@@ -579,7 +582,8 @@ def _filter_by_dataframe(
     if not columns:
         raise ValueError("The right dataframe must have at least one column.")
 
-    if missing := columns - set(left.collect_schema().names()):
+    left_schema = left.collect_schema()
+    if missing := columns - set(left_schema.names()):
         raise ValueError(
             f"The right dataframe contains columns missing from the left: {missing}"
         )
@@ -598,8 +602,25 @@ def _filter_by_dataframe(
         result = left_lazy.join(right_lazy, on=right.columns, how=how)
         return result if isinstance(left, nw.LazyFrame) else result.collect()
 
+    if non_numeric := sorted(
+        column for column in tolerances if not left_schema[column].is_numeric()
+    ):
+        raise ValueError(
+            f"Columns with matching tolerances must be numerical in the filtered "
+            f"frame: {non_numeric}."
+        )
+
     if right.is_empty():
         return left if exclude else left.head(0)
+
+    right_schema = right.schema
+    if non_numeric := sorted(
+        column for column in tolerances if not right_schema[column].is_numeric()
+    ):
+        raise ValueError(
+            f"Columns with matching tolerances must be numerical in the matching "
+            f"dataframe: {non_numeric}."
+        )
 
     fuzzy_cols = set(tolerances)
     exact_cols = columns - fuzzy_cols
