@@ -135,7 +135,7 @@ Reflections that leave the parameter range are unproblematic.
 A {class}`~baybe.symmetries.dependency.DependencySymmetry` is enforced in two steps:
 
 1. **Fixing:** In each input, the affected parameters of all inactive dependencies are
-   set to a constant, so that their values do not matter.
+   set to a constant, so that the kernel no longer depends on their actual values.
 2. **Masking:** Only inputs with the same *activity pattern*, i.e. the same combination
    of active and inactive dependencies, are correlated. All other pairs get a kernel
    value of zero.
@@ -167,8 +167,10 @@ The resulting kernel matrix contains $k$ on the fixed inputs for equal patterns
 | $e$ | $k(\tilde{e},\tilde{a})$ | $0$                      | $0$                      | $0$                      | $k(\tilde{e},\tilde{e})$ |
 
 Since $\tilde{b} = \tilde{c}$, the inputs $b$ and $c$ are indistinguishable, i.e. their
-different values of $s$ have no effect. The causing parameter itself is not fixed, so
-$d$ is still distinguished from $b$ and $c$ via $f$. Masking ensures that the constant
+different values of $s$ have no effect. For stationary base kernels, fixing is thus
+equivalent to dropping $s$, while for nonstationary ones, the constant itself still
+enters the kernel value. The causing parameter itself is not fixed, so $d$ is still
+distinguished from $b$ and $c$ via $f$. Masking ensures that the constant
 is never compared with an actual value of $s$.
 
 Since each input is fixed according to its own pattern, a single evaluation of $k$ on
