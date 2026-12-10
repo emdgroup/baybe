@@ -500,13 +500,26 @@ class SigmoidTransformation(MonotonicTransformation):
     def __init__(
         self,
         center: float = 0.0,
-        *,
+        *args: float,
         slope: float | None = None,
         steepness: float | None = None,
     ) -> None:
         slope_name = fields(type(self)).slope.alias
 
         # >>>>>>>>>> Deprecation
+        # A second positional argument used to denote the steepness
+        if args:
+            if len(args) > 1:
+                raise TypeError(
+                    f"'{type(self).__name__}' accepts at most two positional "
+                    f"arguments. Given: {len(args) + 1}."
+                )
+            if steepness is not None:
+                raise TypeError(
+                    "Got multiple values for the deprecated 'steepness' argument."
+                )
+            steepness = args[0]
+
         if steepness is not None:
             if slope is not None:
                 raise ValueError(
@@ -514,10 +527,11 @@ class SigmoidTransformation(MonotonicTransformation):
                     f"'steepness'."
                 )
             warnings.warn(
-                f"The 'steepness' argument of '{type(self).__name__}' is deprecated. "
-                f"Use '{slope_name}' instead. The provided value is converted to "
-                f"'{slope_name} = -steepness / 4' to preserve the transformation "
-                f"behavior.",
+                f"The 'steepness' argument of '{type(self).__name__}' (passed by "
+                f"keyword or as second positional argument) is deprecated. Use the "
+                f"keyword argument '{slope_name}' instead. The provided value is "
+                f"converted to '{slope_name} = -steepness / 4' to preserve the "
+                f"transformation behavior.",
                 DeprecationWarning,
                 stacklevel=2,
             )

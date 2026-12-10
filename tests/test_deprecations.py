@@ -838,3 +838,24 @@ def test_sigmoid_transformation_legacy_deserialization(annotation):
 
     with pytest.warns(DeprecationWarning, match="steepness"):
         converter.structure(deepcopy(payload), annotation)
+
+
+def test_sigmoid_transformation_positional_steepness_deprecation():
+    """A second positional argument is interpreted as deprecated steepness."""
+    with pytest.warns(DeprecationWarning, match="steepness"):
+        t = SigmoidTransformation(1.0, 2.0)
+    assert t == SigmoidTransformation(center=1.0, slope=-0.5)
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "error", "match"),
+    [
+        param((0.0, 1.0, 2.0), {}, TypeError, "at most two", id="too_many"),
+        param((0.0, 1.0), {"steepness": 1.0}, TypeError, "multiple", id="duplicate"),
+        param((0.0, 1.0), {"slope": 1.0}, ValueError, "Cannot specify", id="mixed"),
+    ],
+)
+def test_sigmoid_transformation_invalid_positional_usage(args, kwargs, error, match):
+    """Invalid combinations of positional and keyword arguments raise."""
+    with pytest.raises(error, match=match):
+        SigmoidTransformation(*args, **kwargs)

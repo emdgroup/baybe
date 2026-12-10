@@ -368,12 +368,6 @@ def test_sigmoid_transformation_values(transformation, inputs, expected):
     _assert_transformation_values(transformation, inputs, expected)
 
 
-def test_sigmoid_slope_is_keyword_only():
-    """Passing the slope positionally raises an error."""
-    with pytest.raises(TypeError, match="positional"):
-        SigmoidTransformation(0.0, 1.0)
-
-
 def test_sigmoid_zero_slope_gradient():
     """A zero-slope sigmoid has zero gradient everywhere, including at infinity."""
     x = to_tensor(np.array([-np.inf, 1.0, np.inf])).requires_grad_()
