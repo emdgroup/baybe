@@ -16,8 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
   the attribute immutable. Serialization is unaffected
-- All optional arguments of `SigmoidTransformation` after `center` are now
-  keyword-only
 - The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
   former default (`steepness=1`) was decreasing. Code or configurations relying on
   the default must now explicitly set `slope=-0.25` to preserve the old behavior
@@ -110,6 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DiscreteProductConstraint(condition=ThresholdCondition(...))` in favor of
   `DiscreteProductConstraint(operator=..., rhs=...)`
 - `SigmoidTransformation.steepness` in favor of `SigmoidTransformation.slope`
+- Passing a second positional argument to `SigmoidTransformation` (interpreted as
+  the legacy `steepness`) in favor of the keyword argument `slope`
 
 ## [0.15.2] - 2026-11-13
 ### Fixed
