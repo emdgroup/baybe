@@ -207,7 +207,7 @@ class ProductCandidates(CandidatesProtocol):
 
         # TODO: Complementing a conjunction of row-wise filters amounts to a
         #   disjunction (De Morgan), which is not yet expressible symbolically.
-        #   A composite constraint could would this gap; until then, use a lazy table.
+        #   A composite constraint could close this gap; until then, use a lazy table.
         warnings.warn(
             "Setting 'exclude=True' with multiple filters currently requires "
             "eager materialization of the Cartesian product for non-lazy dataframe "
