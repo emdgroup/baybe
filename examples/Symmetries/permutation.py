@@ -81,9 +81,10 @@ plt.tight_layout()
 plt.show()
 # fmt: on
 
-# The plot shows the function we want to minimize. The dashed red line illustrates the
-# permutation invariance, which is similar to a mirror symmetry, just not along any of
-# the parameter axes but along the diagonal. We can also see several local minima.
+# The plot at the bottom of this example shows the function we want to minimize. The
+# dashed red line illustrates the permutation invariance, which is similar to a mirror
+# symmetry, just not along any of the parameter axes but along the diagonal. We can
+# also see several local minima.
 
 # Such a situation can be challenging for optimization algorithms if no information
 # about the invariance is considered. BayBE offers several ways to account for it:
