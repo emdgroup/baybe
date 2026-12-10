@@ -234,7 +234,9 @@ class Campaign(SerialMixin):
                 backend=active_settings.default_dataframe_backend,
             ).to_native()
 
-        combined = nw.maybe_reset_index(nw.concat(self._measurements, how="vertical"))
+        # TODO: Use "vertical" once fixed https://github.com/emdgroup/baybe/issues/830
+        combined = nw.maybe_reset_index(nw.concat(self._measurements, how="diagonal"))
+
         # Clone to prevent aliasing: the returned native frame would otherwise share
         # storage with the stored measurement batches
         return combined.clone().to_native()
