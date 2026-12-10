@@ -300,6 +300,9 @@ class DependencyGatedKernel(Kernel):
                 parameter.
         """
         patterns = torch.zeros(x.shape[:-1], dtype=torch.long, device=x.device)
+        # IMPROVE: The activity is recovered by matching the encoded causing columns,
+        #   since kernels only see numerical inputs. Passing the activity pattern as an
+        #   additional model input would make the matching obsolete.
         for d, columns in enumerate(self.causing_columns):
             encodings = getattr(self, f"encodings_{d}").to(x)
             # Compare each input with each of the v known values on the causing
