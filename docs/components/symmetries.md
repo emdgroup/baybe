@@ -97,6 +97,9 @@ hyperparameters found during model fitting.
 * For dependencies, the computational representation of the causing parameter must
   reveal whether a dependency is active, which can be violated by decorrelated
   encodings.
+* Kernels acting on parameters affected by a dependency must be stationary (as
+  determined by GPyTorch's `is_stationary`), since only then fixing their values is
+  equivalent to dropping them.
 * The mean function must be constant (or constant per task in transfer learning),
   since otherwise the predictions are not invariant.
 * In the {attr}`~baybe.parameters.enum.TransferLearningMode.RGPE` mode, each per-task
@@ -167,10 +170,9 @@ The resulting kernel matrix contains $k$ on the fixed inputs for equal patterns
 | $e$ | $k(\tilde{e},\tilde{a})$ | $0$                      | $0$                      | $0$                      | $k(\tilde{e},\tilde{e})$ |
 
 Since $\tilde{b} = \tilde{c}$, the inputs $b$ and $c$ are indistinguishable, i.e. their
-different values of $s$ have no effect. For stationary base kernels, fixing is thus
-equivalent to dropping $s$, while for nonstationary ones, the constant itself still
-enters the kernel value. The causing parameter itself is not fixed, so $d$ is still
-distinguished from $b$ and $c$ via $f$. Masking ensures that the constant
+different values of $s$ have no effect, i.e. fixing is equivalent to dropping $s$. The
+causing parameter itself is not fixed, so $d$ is still distinguished from $b$ and $c$
+via $f$. Masking ensures that the constant
 is never compared with an actual value of $s$.
 
 Since each input is fixed according to its own pattern, a single evaluation of $k$ on

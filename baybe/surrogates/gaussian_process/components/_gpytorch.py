@@ -192,11 +192,9 @@ class DependencyGatedKernel(Kernel):
         ``k(b, c) = k(b, b)``. Input ``a`` has a different pattern than ``b`` and
         ``c`` and is thus uncorrelated with both.
 
-    Fixing the columns makes the kernel independent of the values of inactive
-    parameters. For stationary base kernels, which only depend on differences of
-    their inputs, this is equivalent to dropping these columns. For nonstationary
-    base kernels, the constant :attr:`fill_value` still enters the kernel value and
-    can thus affect the correlation between inputs of the same pattern.
+    The base kernel must be stationary in the affected columns, so that fixing them is
+    equivalent to dropping them. This is validated by
+    :func:`~baybe.surrogates.gaussian_process._symmetry.make_symmetric_kernel`.
 
     The activity of a dependency is determined by matching the input columns of its
     causing parameter against known encodings.
