@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
   former default (`steepness=1`) was decreasing. Code or configurations relying on
   the default must now explicitly set `slope=-0.25` to preserve the old behavior
+- `get_parameters_by_name` of search spaces and subspaces now raises an error for
+  names that do not belong to them instead of silently skipping them
 
 ### Fixed
 - `DiscreteDependenciesConstraint` now rejects causing parameters that are among their

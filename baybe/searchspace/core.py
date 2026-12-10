@@ -546,18 +546,32 @@ class SearchSpace(SerialMixin):
         Args:
             names: Sequence of parameter names.
 
+        Raises:
+            ValueError: If a single string is passed instead of a sequence of names.
+            ValueError: If any of the names does not belong to the search space.
+
         Returns:
-            The named parameters, in the order of the given names. Names not
-            belonging to the search space are skipped.
+            The named parameters, in the order of the given names.
         """
-        # Each subspace returns its matches in input order, which only needs to be
-        # restored across the two subspaces
+        if isinstance(names, str):
+            raise ValueError(
+                f"'names' must be a sequence of parameter names, not a string. "
+                f"Use ('{names}',) to select a single parameter."
+            )
+        if unknown := [n for n in names if n not in self.parameter_names]:
+            raise ValueError(
+                f"The '{self.__class__.__name__}' has no parameters named {unknown}."
+            )
+        # Each subspace only receives its own names, and the input order is restored
+        # across the two subspaces afterward
+        discrete = [n for n in names if n in self.discrete.parameter_names]
+        continuous = [n for n in names if n in self.continuous.parameter_names]
         by_name = {
             p.name: p
-            for p in self.discrete.get_parameters_by_name(names)
-            + self.continuous.get_parameters_by_name(names)
+            for p in self.discrete.get_parameters_by_name(discrete)
+            + self.continuous.get_parameters_by_name(continuous)
         }
-        return tuple(by_name[n] for n in names if n in by_name)
+        return tuple(by_name[n] for n in names)
 
     def _drop_parameters(self, names: Collection[str], /) -> _ReducedSearchSpace:
         """Return a reduced search space without the named parameters.

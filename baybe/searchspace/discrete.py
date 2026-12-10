@@ -849,18 +849,22 @@ class SubspaceDiscrete(SerialMixin):
 
         Raises:
             ValueError: If a single string is passed instead of a sequence of names.
+            ValueError: If any of the names does not belong to the subspace.
 
         Returns:
-            The named parameters, in the order of the given names. Names not
-            belonging to the subspace are skipped.
+            The named parameters, in the order of the given names.
         """
         if isinstance(names, str):
             raise ValueError(
                 f"'names' must be a sequence of parameter names, not a string. "
                 f"Use ('{names}',) to select a single parameter."
             )
+        if unknown := [n for n in names if n not in self.parameter_names]:
+            raise ValueError(
+                f"The '{self.__class__.__name__}' has no parameters named {unknown}."
+            )
         by_name = {p.name: p for p in self.parameters}
-        return tuple(by_name[n] for n in names if n in by_name)
+        return tuple(by_name[n] for n in names)
 
 
 def validate_simplex_subspace_from_config(specs: dict, _) -> None:
