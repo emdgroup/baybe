@@ -283,6 +283,31 @@ def test_dependency_gated_kernel_inputs(inputs, match):
         DependencyGatedKernel(gpytorch.kernels.RBFKernel(), *inputs)
 
 
+def test_dependency_gated_kernel_matrix():
+    """Inputs with different activity patterns are uncorrelated."""
+    # Dependency "f active -> s matters", where f is encoded as 0 (inactive) or 1
+    kernel = DependencyGatedKernel(
+        gpytorch.kernels.RBFKernel(),
+        affected_columns=[[1]],
+        causing_columns=[[0]],
+        encodings=[torch.tensor([[0.0], [1.0]])],
+        activities=[torch.tensor([False, True])],
+    )
+
+    # Columns (f, s)
+    a = [1.0, 0.3]  # active
+    b = [0.0, 0.7]  # inactive
+    c = [0.0, 0.2]  # inactive, differs from b only in the ignored s
+    d = [1.0, 0.6]  # active
+    K = kernel(torch.tensor([a, b, c, d])).to_dense().detach()
+
+    active = torch.tensor([True, False, False, True])
+    same_pattern = active[:, None] == active[None, :]
+    assert (K[~same_pattern] == 0).all()  # different patterns: uncorrelated
+    assert (K[same_pattern] > 0).all()  # equal patterns: correlated
+    assert torch.equal(K[1], K[2])  # b and c are indistinguishable
+
+
 @pytest.mark.parametrize(
     ("parameter_names", "symmetries"),
     [
