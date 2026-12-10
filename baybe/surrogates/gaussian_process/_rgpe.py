@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import reduce
 from operator import add
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 
+import narwhals.stable.v2 as nw
 import torch
 from attrs import astuple, define, field
 from attrs.validators import gt, instance_of, le
@@ -19,7 +20,7 @@ from gpytorch.likelihoods import GaussianLikelihood
 from linear_operator.operators import LinearOperator
 from torch import Tensor
 from torch.nn import ModuleList
-from typing_extensions import Self, override
+from typing_extensions import override
 
 from baybe.exceptions import NoMeasurementsError
 
@@ -489,7 +490,15 @@ def _split_by_task(
     assert len(task_param.active_values) == 1
     (target_value,) = task_param.active_values
 
-    codes = task_param.comp_df.iloc[:, 0]
+    codes = dict(
+        zip(
+            task_param.values,
+            nw.from_native(task_param.transform(), eager_only=True)
+            .get_column(task_param.name)
+            .to_list(),
+            strict=True,
+        )
+    )
     task_column = train_x[:, searchspace.task_idx]
     target_mask = task_column == float(codes[target_value])
     source_masks = tuple(

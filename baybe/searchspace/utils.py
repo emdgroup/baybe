@@ -2,18 +2,33 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, TypeVar
 
+import narwhals.stable.v2 as nw
 import numpy as np
-import pandas as pd
+from narwhals.stable.v2.dependencies import is_into_dataframe
 
-from baybe.constraints import DISCRETE_CONSTRAINTS_FILTERING_ORDER
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
+from baybe.exceptions import IncompatibleArgumentError
 from baybe.parameters.base import DiscreteParameter
+from baybe.settings import active_settings
+from baybe.utils.dataframe import (
+    Filter,
+    _apply_filter,
+    _df_with_backend,
+    _filter_dataframe,
+    _infer_backend,
+    _partition_filters,
+)
 
 if TYPE_CHECKING:
-    import polars as pl
+    from narwhals.stable.v2.typing import (
+        EagerAllowed,
+        IntoBackend,
+        IntoDataFrame,
+        IntoFrame,
+    )
 
 _T = TypeVar("_T")
 
@@ -51,7 +66,7 @@ def optimize_parameter_order(
     parameters: Sequence[DiscreteParameter],
     constraints: Sequence[DiscreteConstraint],
 ) -> list[DiscreteParameter]:
-    """Determine a heuristic parameter ordering for incremental space construction.
+    """Determine a heuristic parameter ordering for Cartesian-product construction.
 
     Parameters involved in constraints are placed first, ordered so that the
     parameters completing the most constraints come earliest. Parameters not
@@ -110,253 +125,194 @@ def optimize_parameter_order(
     return ordered
 
 
-def parameter_cartesian_prod_polars(
-    parameters: Sequence[DiscreteParameter],
-    initial_ldf: pl.LazyFrame | None = None,
-) -> pl.LazyFrame:
-    """Create the Cartesian product of discrete parameter values using Polars.
+def _can_apply_filter(frame: nw.LazyFrame, filter_: nw.Expr | IntoDataFrame, /) -> bool:
+    """Indicate whether a non-constraint filter can be applied to the frame."""
+    if isinstance(filter_, nw.Expr):
+        try:
+            frame.select(filter_).collect_schema()
+        except nw.exceptions.ColumnNotFoundError:
+            return False
+        return True
+
+    available = set(frame.collect_schema().names())
+    return set(nw.from_native(filter_, eager_only=True).columns) <= available
+
+
+def _apply_evaluable_filters(
+    frame: nw.LazyFrame,
+    filters: Sequence[Filter],
+    *,
+    sequential: bool = False,
+) -> tuple[nw.LazyFrame, list[Filter]]:
+    """Apply evaluable filters and return those still pending.
 
     Args:
-        parameters: List of discrete parameter objects.
-        initial_ldf: An optional starting lazy dataframe. When provided, the
-            given parameters are cross-joined into it.
+        frame: The frame to filter.
+        filters: The filters to consider.
+        sequential: If ``True``, stop at the first filter that cannot yet be fully
+            applied so that the given order is preserved. Otherwise, all evaluable
+            filters are applied.
 
     Returns:
-        A lazy dataframe containing all possible discrete parameter value combinations.
+        The filtered frame and the filters that are not yet fully applied.
+
+    Raises:
+        RuntimeError: If a constraint cannot be evaluated despite all required columns
+            being available.
     """
-    from baybe._optional.polars import polars as pl
-
-    # Convert each parameter to a lazy dataframe for cross-join operation
-    param_frames = [pl.LazyFrame({p.name: p.active_values}) for p in parameters]
-
-    # Determine the starting frame
-    if initial_ldf is not None:
-        res = initial_ldf
-    elif param_frames:
-        res = param_frames.pop(0)
-    else:
-        return pl.LazyFrame()
-
-    # Cross-join remaining parameter frames
-    for frame in param_frames:
-        res = res.join(frame, how="cross", force_parallel=True)
-
-    return res
-
-
-def parameter_cartesian_prod_pandas(
-    parameters: Sequence[DiscreteParameter],
-) -> pd.DataFrame:
-    """Create the Cartesian product of discrete parameter values using Pandas.
-
-    Args:
-        parameters: List of discrete parameter objects.
-
-    Returns:
-        A dataframe containing all possible discrete parameter value combinations.
-    """
-    if not parameters:
-        return pd.DataFrame()
-
-    index = pd.MultiIndex.from_product(
-        [p.active_values for p in parameters], names=[p.name for p in parameters]
-    )
-    ret = pd.DataFrame(index=index).reset_index()
-
-    return ret
-
-
-def parameter_cartesian_prod_pandas_constrained(
-    parameters: Sequence[DiscreteParameter],
-    constraints: Sequence[DiscreteConstraint],
-    initial_df: pd.DataFrame | None = None,
-) -> pd.DataFrame:
-    """Build a Cartesian product of parameters with incremental constraint filtering.
-
-    Instead of creating the full Cartesian product and then filtering, this
-    function cross-merges parameters one by one, applying constraint filters
-    as early as possible. This significantly reduces memory usage and
-    construction time for highly constrained spaces.
-
-    Parameters are ordered so that constrained parameters come first, enabling
-    constraints to fire early when the intermediate dataframe is still small.
-
-    Args:
-        parameters: The discrete parameters to combine.
-        constraints: The discrete constraints to apply.
-        initial_df: An optional starting dataframe. When provided, the given
-            parameters are cross-merged into it (its columns count as already
-            available for constraint evaluation).
-
-    Returns:
-        A dataframe containing all valid parameter combinations.
-    """
-    # Filter to constraints that should be applied during creation
-    filtering_constraints = [
-        c for c in constraints if isinstance(c, DiscreteFilteringConstraint)
-    ]
-
-    # Fast path: no constraints and no initial dataframe
-    if not filtering_constraints and initial_df is None:
-        return parameter_cartesian_prod_pandas(parameters)
-
-    # Compute optimal parameter order
-    ordered_params = optimize_parameter_order(parameters, filtering_constraints)
-
-    # Determine which parameter names each constraint needs for completion
-    pending: list[tuple[DiscreteFilteringConstraint, set[str]]] = [
-        (c, c._required_parameters) for c in filtering_constraints
-    ]
-
-    # Initialize the dataframe
-    df = pd.DataFrame() if initial_df is None else initial_df
-
-    # Original column order for final reindexing
-    original_columns = (list(initial_df.columns) if initial_df is not None else []) + [
-        p.name for p in parameters
-    ]
-
-    # Incremental cross-merge loop
-    for param in ordered_params:
-        param_df = pd.DataFrame({param.name: param.active_values})
-        if df.empty:
-            df = param_df
+    available = set(frame.collect_schema().names())
+    pending: list[Filter] = []
+    for index, filter_ in enumerate(filters):
+        if isinstance(filter_, DiscreteFilteringConstraint):
+            missing = filter_._required_parameters - available
+            evaluable = filter_._can_evaluate(available)
+            if not evaluable and not missing:
+                raise RuntimeError(
+                    f"{filter_.__class__.__name__} at index position {index} cannot "
+                    f"be evaluated even though all required columns are available."
+                )
         else:
-            df = pd.merge(df, param_df, how="cross")
+            missing = set()
+            evaluable = _can_apply_filter(frame, filter_)
 
-        available = set(df.columns)
-        still_pending: list[tuple[DiscreteFilteringConstraint, set[str]]] = []
+        if evaluable:
+            frame = _apply_filter(frame, filter_)
 
-        for constraint, all_params in pending:
-            idxs = constraint.get_invalid(df, allow_missing=True)
-            df.drop(index=idxs, inplace=True)
-
-            if not (all_params <= available):
-                still_pending.append((constraint, all_params))
-
-        pending = still_pending
-
-    # Apply any remaining constraints whose parameters were already present
-    # in the initial_df (i.e., no new parameters were needed to complete them)
-    if pending and not df.empty:
-        available = set(df.columns)
-        for constraint, all_params in pending:
-            if all_params <= available:
-                idxs = constraint.get_invalid(df)
-                df.drop(index=idxs, inplace=True)
-
-    # Reorder columns and reset index
-    if original_columns:
-        df = df[original_columns]
-    df.reset_index(drop=True, inplace=True)
-
-    return df
+        if missing or not evaluable:
+            if sequential:
+                return frame, list(filters[index:])
+            pending.append(filter_)
+    return frame, pending
 
 
-def _apply_constraint_filter_pandas(
-    df: pd.DataFrame, constraints: Collection[DiscreteFilteringConstraint]
-) -> pd.DataFrame:
-    """Remove discrete search space entries based on constraints.
-
-    The filtering is done inplace, but the modified object is still returned.
-
-    Args:
-        df: The data in experimental representation to be modified inplace.
-        constraints: Filtering constraints to apply.
-
-    Returns:
-        The filtered dataframe.
-    """
-    for constraint in constraints:
-        idxs = constraint.get_invalid(df)
-        df.drop(index=idxs, inplace=True)
-    df.reset_index(inplace=True, drop=True)
-
-    return df
-
-
-def _apply_constraint_filter_polars(
-    ldf: pl.LazyFrame,
-    constraints: Sequence[DiscreteFilteringConstraint],
-) -> pl.LazyFrame:
-    """Remove discrete search space entries based on constraints.
-
-    Args:
-        ldf: The data in experimental representation to be filtered.
-        constraints: Filtering constraints to apply.
-
-    Returns:
-        The Polars lazyframe with undesired rows removed.
-    """
-    schema = ldf.collect_schema()
-    for c in constraints:
-        to_keep = c.get_invalid_polars(schema).not_()
-        ldf = ldf.filter(to_keep)
-
-    return ldf
-
-
-def build_constrained_product(
+def _make_filtered_cartesian_product(
     parameters: Sequence[DiscreteParameter],
-    constraints: Sequence[DiscreteConstraint],
-    initial_df: pd.DataFrame | None = None,
-) -> pd.DataFrame:
-    """Build a constrained Cartesian product, using Polars if configured.
+    filters: Sequence[Filter],
+    initial_df: IntoFrame | None = None,
+    *,
+    backend: EagerAllowed | None = None,
+    incremental: bool = True,
+) -> nw.LazyFrame:
+    """Create a filtered Cartesian product.
 
-    Partitions constraints by Polars support and builds the product accordingly.
-    Parameters covered by Polars-capable constraints are cross-joined and
-    filtered in Polars first, then the remaining parameters and constraints are
-    handled via incremental pandas filtering.
+    Commutative filters are applied before non-commutative filters, preserving the
+    provided order within each group.
 
     Args:
         parameters: The discrete parameters to combine.
-        constraints: The discrete constraints to apply during construction.
-        initial_df: An optional starting dataframe whose columns count as
-            already available for constraint evaluation.
+        filters: The filters to apply to the product.
+        initial_df: An optional starting frame, whose columns are cross-joined with the
+            parameter values. Lazy frames must already use the construction backend.
+        backend: An optional backend to use while constructing the product. If omitted,
+            the backend is inferred from the initial frame (when provided) or from the
+            active settings (when no initial frame is provided).
+        incremental: If ``True``, apply constraints as soon as they can be evaluated.
+            Set to ``False`` to build the full Cartesian product before filtering.
 
     Returns:
-        A dataframe containing all valid parameter combinations.
+        The filtered Narwhals lazy frame.
+
+    Raises:
+        ValueError: If the initial dataframe contains a column with the same name as
+            one of the parameters.
+        IncompatibleArgumentError: If a lazy initial dataframe requires cross-backend
+            conversion.
     """
-    from baybe.settings import active_settings
+    # Resolve backends
+    construction_backend: IntoBackend = backend or _infer_backend(initial_df)
+    return_backend = active_settings.default_dataframe_backend
 
-    filtering_constraints = sorted(
-        (c for c in constraints if isinstance(c, DiscreteFilteringConstraint)),
-        key=lambda x: DISCRETE_CONSTRAINTS_FILTERING_ORDER.index(x.__class__),
-    )
-
-    remaining_params = list(parameters)
-    remaining_constraints = list(filtering_constraints)
-
-    if active_settings.use_polars_for_constraints:
-        from baybe._optional.polars import polars as pl
-
-        polars_constraints = [
-            c for c in filtering_constraints if c.has_polars_implementation
-        ]
-
-        # Determine which parameters are needed by Polars-capable constraints
-        polars_param_names: set[str] = set()
-        for c in polars_constraints:
-            polars_param_names.update(c._required_parameters)
-        polars_params = [p for p in parameters if p.name in polars_param_names]
-
-        if polars_params:
-            initial_ldf = (
-                pl.from_pandas(initial_df).lazy() if initial_df is not None else None
+    # Prepare the optional starting frame
+    initial_columns: list[str] = []
+    if initial_df is not None:
+        initial_frame = nw.from_native(initial_df)
+        initial_columns = initial_frame.columns
+        initial_column_names = set(initial_columns)
+        parameter_names = {parameter.name for parameter in parameters}
+        if overlap := initial_column_names.intersection(parameter_names):
+            raise ValueError(
+                "The column names of the initial dataframe must be disjoint from the "
+                f"parameter names, but these names overlap: {sorted(overlap)}."
             )
-            lazy_df = parameter_cartesian_prod_polars(
-                polars_params, initial_ldf=initial_ldf
-            )
-            lazy_df = _apply_constraint_filter_polars(lazy_df, polars_constraints)
-            initial_df = lazy_df.collect().to_pandas()
 
-            remaining_params = [
-                p for p in parameters if p.name not in polars_param_names
-            ]
-            remaining_constraints = [
-                c for c in filtering_constraints if not c.has_polars_implementation
-            ]
+        if initial_frame.implementation != nw.Implementation.from_backend(
+            construction_backend
+        ):
+            if isinstance(initial_frame, nw.LazyFrame):
+                raise IncompatibleArgumentError(
+                    "Changing the backend of a lazy initial dataframe is not "
+                    "supported because conversion would require collecting it."
+                )
+            initial_frame = _df_with_backend(initial_frame, construction_backend)
+    else:
+        initial_frame = None
 
-    return parameter_cartesian_prod_pandas_constrained(
-        remaining_params, remaining_constraints, initial_df=initial_df
-    )
+    # Normalize dataframe filters
+    filters = [
+        _df_with_backend(
+            # TODO: https://github.com/narwhals-dev/narwhals/issues/4064
+            # pyrefly: ignore[no-matching-overload]
+            nw.from_native(filter_, eager_only=True),
+            construction_backend,
+        )
+        if is_into_dataframe(filter_)
+        else filter_
+        for filter_ in filters
+    ]
+
+    # Prepare one frame per parameter
+    constraints = [f for f in filters if isinstance(f, DiscreteFilteringConstraint)]
+    ordered_parameters = optimize_parameter_order(parameters, constraints)
+    frames = [
+        nw.from_dict(
+            {parameter.name: parameter.active_values}, backend=construction_backend
+        ).lazy()
+        for parameter in ordered_parameters
+    ]
+
+    if initial_frame is not None:
+        frames.insert(0, initial_frame.lazy())
+
+    if not frames:
+        return nw.from_dict({}, backend=return_backend).lazy()
+
+    # Construct the product and apply filters
+    product = frames[0]
+    if not incremental:
+        for frame in frames[1:]:
+            product = product.join(frame, how="cross")
+        product = _filter_dataframe(product, *filters)
+
+    else:
+        commutative_filters, non_commutative_filters = _partition_filters(filters)
+        pending_commutative = list(commutative_filters)
+        pending_non_commutative = list(non_commutative_filters)
+
+        for next_frame in [None, *frames[1:]]:
+            if next_frame is not None:
+                product = product.join(next_frame, how="cross")
+
+            if pending_commutative:
+                product, pending_commutative = _apply_evaluable_filters(
+                    product, pending_commutative
+                )
+            if not pending_commutative and pending_non_commutative:
+                product, pending_non_commutative = _apply_evaluable_filters(
+                    product, pending_non_commutative, sequential=True
+                )
+
+        # The full schema is now available, so remaining filters cannot become
+        # evaluable later. Apply them once to raise the usual error for invalid filters.
+        pending_filters = [*pending_commutative, *pending_non_commutative]
+        if pending_filters:
+            product = _filter_dataframe(product, *pending_filters)
+
+    # Restore the original column order after parameter reordering
+    if parameters:
+        columns = [*initial_columns, *(parameter.name for parameter in parameters)]
+        product = product.select(columns)
+
+    # Return the product in the configured backend
+    if nw.Implementation.from_backend(construction_backend) != return_backend:
+        return _df_with_backend(product.collect(), return_backend).lazy()
+    return product

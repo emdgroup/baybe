@@ -1,16 +1,17 @@
-"""Tests comparing naive vs incremental constrained Cartesian product construction."""
+"""Tests comparing optimized vs unoptimized constrained product construction."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from functools import partial
+from itertools import product
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pytest
-from pandas.testing import assert_frame_equal
+from narwhals.testing import assert_frame_equal as assert_nw_frame_equal
 
 from baybe.constraints import (
-    DISCRETE_CONSTRAINTS_FILTERING_ORDER,
     DiscreteCardinalityConstraint,
     DiscreteDependenciesConstraint,
     DiscreteLinearConstraint,
@@ -24,10 +25,13 @@ from baybe.constraints.base import DiscreteConstraint
 from baybe.parameters import CategoricalParameter, NumericalDiscreteParameter
 from baybe.parameters.base import DiscreteParameter
 from baybe.searchspace.utils import (
-    _apply_constraint_filter_pandas,
-    parameter_cartesian_prod_pandas,
-    parameter_cartesian_prod_pandas_constrained,
+    _apply_evaluable_filters,
+    _make_filtered_cartesian_product,
 )
+from baybe.settings import Settings
+from tests.constraints.utils import requires_fulltest
+
+pytestmark = requires_fulltest
 
 
 def _no_constraints_scenario() -> tuple[
@@ -209,6 +213,20 @@ def _permutation_invariance_with_dependencies_scenario() -> tuple[
     return params, constraints
 
 
+def test_incremental_filter_rejects_unevaluable_complete_constraint(monkeypatch):
+    """Raise if a constraint cannot evaluate despite all its columns being present."""
+    constraint = DiscreteLinearConstraint(["a", "b"], operator="<=", rhs=100)
+    monkeypatch.setattr(
+        DiscreteLinearConstraint,
+        "_can_evaluate",
+        lambda self, available: False,
+    )
+    frame = nw.from_dicts([{"a": 1, "b": 2}], backend=nw.Implementation.POLARS).lazy()
+
+    with pytest.raises(RuntimeError, match="all required columns are available"):
+        _apply_evaluable_filters(frame, [constraint])
+
+
 def _mixed_scenario() -> tuple[
     Sequence[DiscreteParameter], Sequence[DiscreteConstraint]
 ]:
@@ -257,7 +275,6 @@ def _mixed_scenario() -> tuple[
         pytest.param(_cardinality_scenario, id="cardinality"),
         pytest.param(_sum_scenario, id="sum"),
         pytest.param(_dependencies_scenario, id="dependencies"),
-        pytest.param(_permutation_invariance_scenario, id="permutation_invariance"),
         pytest.param(
             _permutation_invariance_with_dependencies_scenario,
             id="permutation_invariance_with_deps",
@@ -277,35 +294,73 @@ def _mixed_scenario() -> tuple[
         ),
     ],
 )
-def test_constrained_cartesian_product(scenario):
-    """Verify incremental and naive product construction produce identical results."""
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_constrained_cartesian_product(scenario, backend):
+    """Compare incremental construction against the full-product reference."""
     parameters, constraints = scenario()
 
-    # Sort constraints in the same order used by the production code. This is
-    # necessary because some constraints (e.g., PermutationInvariance with
-    # dependencies) use ``duplicated(keep="first")``, making their outcome
-    # sensitive to which rows have already been removed by earlier constraints.
-    # A fixed ordering ensures both paths operate on the same intermediate state.
-    constraints = sorted(
-        constraints,
-        key=lambda c: DISCRETE_CONSTRAINTS_FILTERING_ORDER.index(c.__class__),
+    with Settings(default_dataframe_backend=backend):
+        df_reference = nw.from_native(
+            _make_filtered_cartesian_product(parameters, constraints, incremental=False)
+        )
+        df_result = nw.from_native(
+            _make_filtered_cartesian_product(parameters, constraints, incremental=True)
+        )
+        assert (
+            df_reference.implementation
+            == df_result.implementation
+            == nw.Implementation(backend)
+        )
+
+    assert_nw_frame_equal(df_result, df_reference, check_row_order=False)
+
+
+@pytest.mark.parametrize("incremental", [False, True], ids=["full", "incremental"])
+# TODO: The constraint currently groups by value sets, ignoring multiplicities: (a, a,
+# b) and (a, b, b) are treated as equivalent even though they are not permutations. The
+# parametrization is only temporary to show the functioning and non-functioning part of
+# the constraint. Once fixed, remove it and compare sorted tuples only.
+@pytest.mark.parametrize(
+    "make_key",
+    [
+        pytest.param(frozenset, id="legacy-value-sets"),
+        pytest.param(
+            lambda row: tuple(sorted(row)),
+            id="permutations",
+            marks=pytest.mark.xfail(
+                raises=AssertionError,
+                reason="Legacy permutation filtering ignores value multiplicities.",
+                strict=True,
+            ),
+        ),
+    ],
+)
+def test_constrained_cartesian_product_permutation_invariance(
+    backend, incremental, make_key
+):
+    """Retain one valid representative per group in the Cartesian product."""
+    # TODO: Cross-join row order can differ between construction paths, and the
+    # constraint keeps the first representative, so the resulting rows need not be
+    # identical. Because our representatives do not represent the equivalency class in a
+    # deterministic way, this currently prevents a direct comparison of full and
+    # incremental results. Hence, we cannot run this test as a parametrization of
+    # `test_constrained_cartesian_product`. Once representatives are deterministic, move
+    # this scenario back into parametrization.
+    parameters, constraints = _permutation_invariance_scenario()
+    expected = {
+        make_key(row) for row in product(*(p.active_values for p in parameters))
+    }
+
+    with Settings(default_dataframe_backend=backend):
+        result = _make_filtered_cartesian_product(
+            parameters, constraints, incremental=incremental
+        ).collect()
+
+    rows = result.rows()
+    assert all(
+        all(value in p.active_values for p, value in zip(parameters, row, strict=True))
+        for row in rows
     )
-
-    # Naive approach: full product then filter
-    df_naive = parameter_cartesian_prod_pandas(parameters)
-    _apply_constraint_filter_pandas(df_naive, constraints)
-
-    # Incremental approach
-    df_incremental = parameter_cartesian_prod_pandas_constrained(
-        parameters, constraints
-    )
-
-    # Column order must be identical
-    assert list(df_incremental.columns) == list(df_naive.columns)
-
-    # Content must be identical (row order may differ)
-    cols = df_naive.columns.tolist()
-    assert_frame_equal(
-        df_incremental.sort_values(cols).reset_index(drop=True),
-        df_naive.sort_values(cols).reset_index(drop=True),
-    )
+    classes = [make_key(row) for row in rows]
+    assert len(classes) == len(expected)
+    assert set(classes) == expected

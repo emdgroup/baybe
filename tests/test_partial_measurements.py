@@ -10,6 +10,7 @@ from pytest import param
 from baybe.acquisition import qLogNEHVI
 from baybe.exceptions import IncompleteMeasurementsError
 from baybe.objectives import DesirabilityObjective, ParetoObjective
+from baybe.settings import Settings
 from baybe.targets import NumericalTarget
 from baybe.utils.dataframe import create_fake_input
 
@@ -44,6 +45,7 @@ def test_invalid_partial_measurements(campaign):
         campaign.add_measurements(measurements)
 
 
+@Settings(default_dataframe_backend="pandas")
 @pytest.mark.parametrize(
     "objective",
     [
@@ -67,11 +69,15 @@ def test_partial_measurements(ongoing_campaign):
     """  # noqa: D205
     m = ongoing_campaign.measurements
     ts = ongoing_campaign.targets
+    n_measurements = len(m)
 
     # Mark some measurements as unmeasured / failed
-    m.iloc[0, m.columns.get_loc(ts[0].name)] = np.nan
-    m.iloc[-1, m.columns.get_loc(ts[-1].name)] = np.nan
-    ongoing_campaign.update_measurements(m)
+    batch = ongoing_campaign.replace_batch(m, dry_run=True)
+    batch.iloc[0, batch.columns.get_loc(ts[0].name)] = np.nan
+    batch.iloc[-1, batch.columns.get_loc(ts[-1].name)] = np.nan
+    ongoing_campaign.replace_batch(batch)
+
+    assert len(ongoing_campaign.measurements) == n_measurements
 
     # Trigger refit
     ongoing_campaign.recommend(2)

@@ -6,6 +6,7 @@ from functools import partial
 from unittest.mock import patch
 
 import botorch.fit
+import narwhals.stable.v2 as nw
 import pandas as pd
 import pytest
 import torch
@@ -382,7 +383,7 @@ def test_from_searchspace(n_rows, constant_target):
     if constant_target:
         measurements.loc[measurements["task"] == "T", "y"] = 1.0
     searchspace = _make_searchspace()
-    context = _ModelContext(searchspace, _OBJECTIVE, measurements)
+    context = _ModelContext(searchspace, _OBJECTIVE, nw.from_native(measurements))
     train_x = to_tensor(searchspace.transform(measurements, allow_extra=True))
     train_y = to_tensor(measurements[["y"]])
     input_transform = GaussianProcessSurrogate._make_input_transform(context)
@@ -523,7 +524,7 @@ def test_posterior_mean_function():
     gp = _fit(_MEASUREMENTS)
     searchspace = _make_searchspace()
     mean_module = gp.posterior_mean_function(searchspace, _OBJECTIVE, _MEASUREMENTS)
-    context = _ModelContext(searchspace, _OBJECTIVE, _MEASUREMENTS)
+    context = _ModelContext(searchspace, _OBJECTIVE, nw.from_native(_MEASUREMENTS))
     input_transform = GaussianProcessSurrogate._make_input_transform(context)
     outcome_transform = GaussianProcessSurrogate._make_outcome_transform(
         to_tensor(_MEASUREMENTS[["y"]])

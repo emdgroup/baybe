@@ -5,11 +5,11 @@ from __future__ import annotations
 import contextlib
 import random
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 import numpy as np
 from attrs import cmp_using, define, field
-from typing_extensions import Self, deprecated
+from typing_extensions import deprecated
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -76,6 +76,11 @@ def temporary_seed(seed: int):  # noqa: DOC402
         random.setstate(state_python)
         np.random.set_state(state_np)
         torch.set_rng_state(state_torch)
+
+
+def _make_random_seed() -> int:
+    """Generate a random seed supported by all dataframe backends."""
+    return random.randrange(2**32)
 
 
 def _lazy_torch_equal(a: Tensor, b: Tensor, /) -> bool:
