@@ -757,10 +757,24 @@ class SubspaceContinuous(SerialMixin):
         Args:
             names: Sequence of parameter names.
 
+        Raises:
+            ValueError: If a single string is passed instead of a sequence of names.
+            ValueError: If any of the names does not belong to the subspace.
+
         Returns:
-            The named parameters.
+            The named parameters, in the order of the given names.
         """
-        return tuple(p for p in self.parameters if p.name in names)
+        if isinstance(names, str):
+            raise ValueError(
+                f"'names' must be a sequence of parameter names, not a string. "
+                f"Use ('{names}',) to select a single parameter."
+            )
+        if unknown := [n for n in names if n not in self.parameter_names]:
+            raise ValueError(
+                f"The '{self.__class__.__name__}' has no parameters named {unknown}."
+            )
+        by_name = {p.name: p for p in self.parameters}
+        return tuple(by_name[n] for n in names)
 
 
 # Register deserialization hook
