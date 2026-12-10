@@ -147,5 +147,5 @@ def test_dataframe_constraint_rejects_incompatible_dtypes(value, exclude, backen
     frame = nw.from_dict({"A": [1]}, backend=backend)
     matches = nw.from_dict({"A": [value]}, backend=backend)
     constraint = _DataFrameConstraint.from_dataframe(matches, exclude=exclude)
-    with pytest.raises(ValueError, match="dtype|type"):
+    with pytest.raises(ValueError, match="incompatible dtypes"):
         constraint(frame.to_native())
