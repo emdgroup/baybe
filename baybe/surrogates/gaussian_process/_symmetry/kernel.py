@@ -53,8 +53,7 @@ def make_symmetric_kernel(
     3. Mirrors: The kernel is summed over all reflections of both inputs.
 
     Args:
-        kernel: The kernel to be made invariant. Its hyperparameters of permuted
-            positions are shared in place.
+        kernel: The kernel to be made invariant. It is not modified.
         symmetries: The symmetries to enforce, validated against the search space.
         searchspace: The search space the kernel operates on.
         input_transform: The transform normalizing the kernel inputs.
@@ -75,6 +74,8 @@ def make_symmetric_kernel(
     slots = [_get_permutation_slots(s, searchspace) for s in permutations]
     index_maps = [_make_permutation_index_maps(s, n_columns) for s in slots]
 
+    # Tying modifies the kernel, which may be a user-provided object
+    kernel = deepcopy(kernel)
     _tie_permuted_hyperparameters(kernel, slots, n_columns)
     for symmetry, maps in zip(permutations, index_maps):
         _validate_permutation_invariance(kernel, maps, n_columns, symmetry)
