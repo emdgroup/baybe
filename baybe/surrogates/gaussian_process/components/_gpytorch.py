@@ -177,7 +177,8 @@ class DependencyGatedKernel(Kernel):
     inactive dependencies (``2 ** D`` possible patterns). The kernel combines:
 
     1. Fixing: The affected columns of inactive dependencies are set to
-       :attr:`fill_value`, so that their values do not matter.
+       :attr:`fill_value`, so that the kernel no longer depends on their actual
+       values.
     2. Masking: Only inputs with equal patterns are correlated, all other pairs are
        zero.
 
