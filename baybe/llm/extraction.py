@@ -15,7 +15,7 @@ _T = TypeVar("_T")
 
 _CONVERTER = cattrs.Converter()
 """Convert with required fields enforced, additional keys ignored, and primitive types
-validated strictly."""
+validated strictly, except that integers are accepted for floats."""
 
 configure_union_passthrough(int | float | str | None, _CONVERTER)
 
@@ -32,12 +32,16 @@ def _strict_int_structure_hook(obj: Any, _: type[int]) -> int:
 
 
 @_CONVERTER.register_structure_hook
-def _strict_float_structure_hook(obj: Any, _: type[float]) -> float:
+def _float_structure_hook(obj: Any, _: type[float]) -> float:
+    # LLMs often omit the decimal point for integral values. Accept ints to avoid
+    # unnecessary recovery queries; bool is excluded because it subclasses int.
     if isinstance(obj, float):
         return obj
+    if isinstance(obj, int) and not isinstance(obj, bool):
+        return float(obj)
     raise ValueError(
         f"Value '{obj}' (type: {type(obj).__name__}) is not a valid float. "
-        "Only actual 'float' instances are accepted."
+        "Only actual 'float' or 'int' instances are accepted."
     )
 
 

@@ -85,7 +85,9 @@ def test_extract_payload_ignores_extra_keys(response):
     "response",
     [
         pytest.param('{"count": "1", "ratio": 1.0, "enabled": true}', id="string_int"),
-        pytest.param('{"count": 1, "ratio": 1, "enabled": true}', id="int_for_float"),
+        pytest.param(
+            '{"count": 1, "ratio": true, "enabled": true}', id="bool_for_float"
+        ),
         pytest.param(
             '{"count": 1, "ratio": 1.0, "enabled": "false"}', id="string_bool"
         ),
@@ -95,6 +97,14 @@ def test_extract_payload_rejects_inexact_primitive_types(response):
     """Primitive values that do not match the schema types are rejected."""
     with pytest.raises(LLMMalformedResponseError):
         extract_payload(response, _TypedPayload)
+
+
+def test_extract_payload_accepts_int_for_float():
+    """JSON integers are accepted for float fields."""
+    payload = extract_payload(
+        '{"count": 1, "ratio": 1, "enabled": true}', _TypedPayload
+    )
+    assert payload == _TypedPayload(1, 1.0, True)
 
 
 @pytest.mark.parametrize(
