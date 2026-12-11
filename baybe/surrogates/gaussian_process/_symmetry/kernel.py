@@ -479,14 +479,14 @@ def _make_dependency_gate(
     symmetry: DependencySymmetry,
     searchspace: SearchSpace,
     input_transform: InputTransform,
-) -> tuple[list[int], list[int], Tensor, Tensor]:
-    """Make the lookup determining the activity of a dependency from model inputs.
+) -> tuple[list[int], Module]:
+    """Make the gate determining the activity of a dependency from model inputs.
 
     Example:
         For a one-hot encoded causing parameter ``switch`` with values
         ``("off1", "off2", "on")`` and the condition ``switch == "on"``, the result
-        contains the columns of the affected parameters, the columns of ``switch``,
-        its three normalized encodings, and the activities ``[False, False, True]``.
+        contains the columns of the affected parameters and a selection gate with the
+        normalized encoding of ``"on"``.
 
     Args:
         symmetry: The dependency symmetry.
@@ -498,15 +498,11 @@ def _make_dependency_gate(
             parameter share the same computational representation.
 
     Returns:
-        The columns of the affected parameters, the columns of the causing parameter,
-        the normalized representations of its values, and whether each value makes
-        the dependency active.
+        The columns of the affected parameters and the activity gate.
     """
     import torch
 
-    from baybe.surrogates.gaussian_process.components._gpytorch import (
-        DependencyGatedKernel,
-    )
+    from baybe.surrogates.gaussian_process.components._gpytorch import SelectionGate
 
     name = symmetry.parameter_names[0]  # The causing parameter comes first
     (parameter,) = searchspace.get_parameters_by_name((name,))
@@ -525,9 +521,7 @@ def _make_dependency_gate(
         symmetry.condition.evaluate(pd.Series(parameter.values)).to_numpy(dtype=bool)
     )
 
-    identical = torch.isclose(
-        encodings[:, None], encodings[None], rtol=0.0, atol=DependencyGatedKernel.atol
-    ).all(-1)
+    identical = (encodings[:, None] == encodings[None]).all(-1)
     if (identical & (activities[:, None] != activities[None])).any():
         raise IncompatibleSearchSpaceError(
             f"The causing parameter '{name}' of a '{symmetry.__class__.__name__}' has "
@@ -539,4 +533,4 @@ def _make_dependency_gate(
         for n in symmetry.affected_parameter_names
         for i in searchspace.get_comp_rep_parameter_indices(n)
     ]
-    return affected_columns, columns, encodings, activities
+    return affected_columns, SelectionGate(columns, encodings[activities])
