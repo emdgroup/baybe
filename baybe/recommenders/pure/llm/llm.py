@@ -63,10 +63,7 @@ class LLMRecommender(PureRecommender):
         converter=dict,
         repr=False,
         validator=(
-            deep_mapping(
-                mapping_validator=instance_of(dict),
-                key_validator=instance_of(str),
-            ),
+            deep_mapping(key_validator=instance_of(str)),
             validate_litellm_args,
         ),
     )
