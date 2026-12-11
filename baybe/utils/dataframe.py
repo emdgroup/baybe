@@ -201,7 +201,7 @@ def _is_filter(x: Any, /) -> bool:
 def _partition_filters(
     filters: Sequence[Filter], /
 ) -> tuple[list[Filter], list[Filter]]:
-    """Partition filters for row-wise-first application, preserving their order."""
+    """Partition filters for row-wise-first application, preserving group order."""
     rowwise: list[Filter] = []
     other: list[Filter] = []
     for filter_ in filters:

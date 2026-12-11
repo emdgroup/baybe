@@ -88,7 +88,7 @@ class DiscreteFilteringConstraint(DiscreteConstraint, ABC):
     kept.
 
     Subclasses implement ``_to_matching_expr`` for expression-based constraints or
-    ``_to_matching_mask`` for frame-wise constraints.
+    ``_to_matching_mask`` for mask-based constraints.
     """
 
     exclude: bool = field(default=False, kw_only=True, validator=instance_of(bool))
