@@ -35,8 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`
 - `Condition` objects are now immutable
-- `SubSelectionCondition` rejects selection entries of different types as well as
-  NaN entries
+- `SubSelectionCondition` rejects selection entries of different types
+- Discrete subset counts and iteration now include only non-empty subsets
 
 ### Added
 - `Settings.use_single_precision_dataframes` to control float precision of dataframes
@@ -163,7 +163,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subclass-specific settings when the enclosing field is annotated with an abstract
   recommender base. This also affected campaign serialization for configurations
   containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
-- Dependency and permutation constraints now reject null or NaN values
 - `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
   which previously produced order-dependent filtering results: each affected parameter
   may appear in only one group and must differ from the causing `parameters`
@@ -175,8 +174,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   center, which caused `OptimizationGradientError` during recommendation
 - `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
   constraint filtering
-- Conditions now treat null and NaN values as non-matching on all backends; NaN cannot
-  be included in a `SubSelectionCondition` selection
 - `ThresholdCondition` now rejects Boolean data instead of treating it as numerical
 - `SubSelectionCondition` now supports Boolean selection entries for both pandas and
   Polars backends; previously, they were coerced to floats, which broke Polars filtering

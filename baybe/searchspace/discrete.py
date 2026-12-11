@@ -17,7 +17,7 @@ from cattrs import IterableValidationError
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
-from baybe.constraints._rowwise import _RowwiseExpression
+from baybe.constraints._dataframe import _DataFrameConstraint
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
 from baybe.constraints.discrete import DiscreteBatchConstraint
 from baybe.exceptions import DeprecationError
@@ -35,10 +35,7 @@ from baybe.searchspace.candidates import (
     TableCandidates,
     _get_invalid_configurations,
 )
-from baybe.searchspace.utils import (
-    _make_filtered_cartesian_product,
-    select_via_flat_index,
-)
+from baybe.searchspace.utils import _make_filtered_cartesian_product
 from baybe.searchspace.validation import validate_parameters
 from baybe.serialization import SerialMixin, converter, select_constructor_hook
 from baybe.serialization.core import _CONSTRUCTOR_FIELD
@@ -770,44 +767,34 @@ class SubspaceDiscrete(SerialMixin):
 
     @property
     def n_subsets(self) -> int:
-        """The number of possible subset configurations.
+        """The number of non-empty subsets defined by the subset structure.
 
-        Returns 0 if no subset-generating constraints exist, indicating that
-        no decomposition is needed.
+        Returns 0 when there is no subset structure.
         """
-        if not self.batch_constraints:
+        if not self._has_subset_structure:
             return 0
-        return prod(
-            len(self.get_parameters_by_name([c.parameters[0]])[0].active_values)
-            for c in self.batch_constraints
-        )
+        return int(self._make_subset_keys().select(nw.len()).collect().item())
 
-    def _get_nth_subspace(self, n: int, /) -> Self:
-        """Get the n-th candidate subset via flat indexing."""
-        if not self.batch_constraints:
-            return self
+    @property
+    def _has_subset_structure(self) -> bool:
+        """Whether the subspace has a subset structure."""
+        return bool(self.batch_constraints)
 
-        parameters = [
-            self.get_parameters_by_name([constraint.parameters[0]])[0]
-            for constraint in self.batch_constraints
-        ]
-        values = select_via_flat_index(
-            n, [parameter.active_values for parameter in parameters]
-        )
-        filters = (
-            _RowwiseExpression(
-                constraint.parameters, nw.col(constraint.parameters[0]) == value
-            )
-            for constraint, value in zip(self.batch_constraints, values, strict=True)
-        )
-        return self.filter(*filters)
+    def _make_subset_keys(self) -> nw.LazyFrame:
+        """Create a lazy frame of distinct subset keys in lexicographic order."""
+        names = [constraint.parameters[0] for constraint in self.batch_constraints]
+        return self._get_candidates().select(names).unique().sort(names)
 
-    def iter_subsets(
-        self,
-        *,
-        mode: IterationMode = "ordered",
+    def _make_subset(self, key: nw.DataFrame, /) -> Self:
+        """Create the subset identified by the given subset key."""
+        return self.filter(_DataFrameConstraint.from_dataframe(key))
+
+    def iter_subsets(  # noqa: DOC201, DOC405
+        self, *, mode: IterationMode = "ordered"
     ) -> Iterator[Self]:
-        """Yield a subspace for each candidate subset.
+        """Yield each non-empty candidate subset.
+
+        Yields nothing when there is no subset structure.
 
         Args:
             mode: The iteration strategy.
@@ -820,8 +807,11 @@ class SubspaceDiscrete(SerialMixin):
         Yields:
             A discrete subspace restricted to a candidate subset.
         """
-        n = self.n_subsets if self.batch_constraints else 1
-        yield from map(self._get_nth_subspace, iter_indices(n, mode=mode))
+        if not self._has_subset_structure:
+            return
+        keys = self._make_subset_keys().collect()
+        for i in iter_indices(len(keys), mode=mode):
+            yield self._make_subset(keys[i : i + 1])
 
     def count_candidates(self) -> int:
         """Count the candidates in the subspace."""
@@ -830,6 +820,10 @@ class SubspaceDiscrete(SerialMixin):
     def _get_candidates(self) -> nw.LazyFrame:
         """Return all candidate parameter configurations as a narwhals LazyFrame."""
         return self.candidates._to_lazy()
+
+    def _has_candidates(self) -> bool:
+        """Check whether the subspace has any candidates."""
+        return not self._get_candidates().head(1).collect().is_empty()
 
     def get_candidates(self) -> IntoLazyFrame:
         """Return all candidate parameter configurations."""

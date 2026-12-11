@@ -176,7 +176,7 @@ class BotorchRecommender(BayesianRecommender):
             A dataframe containing the recommendations as a subset of rows from the
             provided experimental representation.
         """
-        if subspace_discrete.n_subsets > 0:
+        if subspace_discrete._has_subset_structure:
             return recommend_discrete_with_subsets(self, subspace_discrete, batch_size)
         return recommend_discrete_without_subsets(self, subspace_discrete, batch_size)
 
@@ -236,7 +236,7 @@ class BotorchRecommender(BayesianRecommender):
         Returns:
             The recommended points.
         """
-        if searchspace.n_subsets > 0:
+        if searchspace._has_subset_structure:
             return recommend_hybrid_with_subsets(self, searchspace, batch_size)
         return recommend_hybrid_without_subsets(self, searchspace, batch_size)
 

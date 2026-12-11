@@ -157,35 +157,6 @@ def test_dependencies_lexicographic_representatives(values, matching, exclude, b
 
 
 @pytest.mark.parametrize(
-    "data",
-    [
-        param(
-            [
-                {"switch": 1.0, "value": float("nan")},
-                {"switch": 1.0, "value": float("nan")},
-            ],
-            id="nan-in-affected-parameter",
-        ),
-        param(
-            [
-                {"switch": 1.0, "value": 1.0, "other": None},
-                {"switch": 1.0, "value": 1.0, "other": None},
-            ],
-            id="null-in-unrelated-column",
-        ),
-    ],
-)
-def test_dependencies_reject_missing_values(data, backend):
-    """Reject NaN or null in causing, affected, and unrelated columns."""
-    constraint = DiscreteDependenciesConstraint(
-        ["switch"], [ThresholdCondition(0.0, ">")], [["value"]]
-    )
-    frame = nw.from_dicts(data, backend=backend)
-    with pytest.raises(ValueError, match="Null and NaN values are not supported"):
-        constraint(frame.to_native())
-
-
-@pytest.mark.parametrize(
     ("parameters", "affected", "match"),
     [
         param(

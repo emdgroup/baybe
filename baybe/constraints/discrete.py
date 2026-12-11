@@ -54,7 +54,6 @@ from baybe.utils.boolean import is_abstract
 from baybe.utils.conversion import nonstring_to_tuple
 from baybe.utils.dataframe import _df_with_backend
 from baybe.utils.validation import (
-    _validate_no_missing,
     _validate_same_dtypes,
     finite_float,
 )
@@ -906,7 +905,6 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
-        _validate_no_missing(df)
         return _make_lexicographic_mask(df, self._make_first_occurrence_matching_mask)
 
     def _make_first_occurrence_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
@@ -1031,7 +1029,6 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
         _validate_same_dtypes(df.schema, self.parameters)
         if self.dependencies is not None:
             _validate_same_dtypes(df.schema, self.dependencies.parameters)
-        _validate_no_missing(df)
         return _make_lexicographic_mask(df, self._make_first_occurrence_matching_mask)
 
     def _make_first_occurrence_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:

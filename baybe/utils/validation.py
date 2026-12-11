@@ -33,39 +33,6 @@ def _validate_same_dtypes(
         raise ValueError(f"Columns must have the same dtype, but got: {dtypes}.")
 
 
-def _validate_no_missing(df: nw.DataFrame, /) -> None:
-    """Reject null and NaN values in columns used to identify duplicate rows.
-
-    These constraints use row values as equality keys, and NaN is not equal to itself.
-    Missing values therefore cannot be compared consistently across dataframe backends.
-
-    Args:
-        df: The dataframe to validate.
-
-    Raises:
-        ValueError: If the dataframe contains null or NaN values.
-    """
-    checks = []
-    for name, dtype in df.schema.items():
-        missing = nw.col(name).is_null()
-        if dtype.is_numeric() and not dtype.is_decimal():
-            missing = missing | nw.col(name).is_nan()
-        checks.append(missing.any().alias(name))
-
-    if not checks:
-        return
-
-    checked = df.select(checks)
-    missing_by_column = zip(checked.columns, checked.row(0), strict=True)
-    if columns := sorted(
-        name for name, has_missing in missing_by_column if has_missing
-    ):
-        raise ValueError(
-            "Null and NaN values are not supported when applying this constraint; "
-            f"found missing values in columns {columns}."
-        )
-
-
 def validate_not_nan(self: Any, attribute: Attribute, value: Any) -> None:
     """Attrs-compatible validator to forbid 'nan' values."""
     if isinstance(value, float) and math.isnan(value):

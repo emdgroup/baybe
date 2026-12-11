@@ -5,12 +5,13 @@ from __future__ import annotations
 import gc
 import warnings
 from collections.abc import Collection
-from typing import Protocol, assert_never, runtime_checkable
+from typing import Protocol, assert_never, get_args, runtime_checkable
 
 import narwhals.stable.v2 as nw
 from attr.validators import deep_iterable, instance_of, min_len
 from attrs import Attribute, cmp_using, define, evolve, field
 from narwhals.stable.v2.dependencies import is_into_dataframe
+from narwhals.typing import LazyAllowed
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
@@ -26,9 +27,9 @@ from baybe.utils._types import _NarwhalsFrame
 from baybe.utils.basic import to_tuple
 from baybe.utils.dataframe import (
     Filter,
-    _align_join_key_dtypes,
     _df_equals,
     _filter_dataframe,
+    _join_with_aligned_dtypes,
     _to_narwhals_frame,
     _validate_filter_types,
 )
@@ -195,7 +196,7 @@ class ProductCandidates(CandidatesProtocol):
                 case DiscreteFilteringConstraint():
                     inverted = evolve(filter_, exclude=not filter_.exclude)
                 case nw.Expr():
-                    inverted = ~filter_.fill_null(False)
+                    inverted = ~filter_
                 case _ if is_into_dataframe(filter_):
                     inverted = _DataFrameConstraint.from_dataframe(
                         filter_, exclude=True
@@ -207,14 +208,17 @@ class ProductCandidates(CandidatesProtocol):
 
         # TODO: Complementing a conjunction of row-wise filters amounts to a
         #   disjunction (De Morgan), which is not yet expressible symbolically.
-        #   A composite constraint could would this gap; until then, use a lazy table.
-        warnings.warn(
-            "Setting 'exclude=True' with multiple filters currently requires "
-            "eager materialization of the Cartesian product for non-lazy dataframe "
-            "backends, which can result in significant computational overhead.",
-            UserWarning,
-            stacklevel=2,
-        )
+        #   A composite constraint could close this gap; until then, use a lazy table.
+        backend = active_settings.default_dataframe_backend
+        if backend not in get_args(LazyAllowed):
+            warnings.warn(
+                "Setting 'exclude=True' with multiple filters on an eager-only backend "
+                f"like '{backend}' currently requires eager materialization of product "
+                "spaces before applying the exclusion filters, which can result in "
+                "significant computational overhead.",
+                UserWarning,
+                stacklevel=2,
+            )
         return _filter_candidates(self, *filters, exclude=exclude)
 
     @override
@@ -233,8 +237,8 @@ class TableCandidates(CandidatesProtocol):
     """Class for managing candidates provided in a tabular format.
 
     .. warning::
-        Lazy input receives schema validation only. Content defects (e.g., missing
-        values, invalid parameter values, or duplicate configurations) are not detected.
+        Lazy input receives schema validation only. Content defects (e.g., invalid
+        parameter values or duplicate configurations) are not detected.
         If content validation is required, use an eager frame for automatic validation
         or validate lazy input manually before use.
     """
@@ -359,8 +363,7 @@ def _get_invalid_configurations(
         )
     )
     valid = _filter_dataframe(in_grid, *candidates.filters)
-    lf, valid = _align_join_key_dtypes(lf, valid, names)
-    return lf.join(valid, on=names, how="anti")
+    return _join_with_aligned_dtypes(lf, valid, names, how="anti")
     # <<<<<
 
 

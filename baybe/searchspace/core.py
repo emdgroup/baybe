@@ -6,6 +6,7 @@ import gc
 import warnings
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from enum import Enum
+from itertools import repeat
 from typing import TYPE_CHECKING, ClassVar, Self, assert_never
 
 import narwhals.stable.v2 as nw
@@ -322,19 +323,28 @@ class SearchSpace(SerialMixin):
 
     @property
     def n_subsets(self) -> int:
-        """Total number of subset configurations.
+        """The number of subsets defined by the subset structure.
 
-        Returns 0 if no subset constraints exist on either side.
-        When only one side has constraints, the other does not contribute to
-        the count.
+        Returns 0 when there is no subset structure.
         """
-        d = self.discrete.n_subsets
-        c = self.continuous.n_subsets
-        if d == 0 == c:
+        if not self._has_subset_structure:
             return 0
-        return max(d, 1) * max(c, 1)
+        n_discrete = (
+            self.discrete.n_subsets if self.discrete._has_subset_structure else 1
+        )
+        n_continuous = (
+            self.continuous.n_subsets if self.continuous._has_subset_structure else 1
+        )
+        return n_discrete * n_continuous
 
-    def _iter_subset_pairs(
+    @property
+    def _has_subset_structure(self) -> bool:
+        """Whether the search space has a subset structure."""
+        return (
+            self.discrete._has_subset_structure or self.continuous._has_subset_structure
+        )
+
+    def _iter_subset_pairs(  # noqa: DOC201, DOC405
         self,
         *,
         mode: IterationMode = "ordered",
@@ -363,9 +373,29 @@ class SearchSpace(SerialMixin):
         #     avoid materializing the full continuous subset product but can yield
         #     duplicates; use lazy continuous iteration to preserve unique subsets.
 
+        if not self._has_subset_structure:
+            return
+
+        discrete_keys = (
+            self.discrete._make_subset_keys().collect()
+            if self.discrete._has_subset_structure
+            else None
+        )
+        n_discrete_subsets = (
+            len(discrete_keys)
+            if discrete_keys is not None
+            else int(self.discrete.is_empty or self.discrete._has_candidates())
+        )
+        if not n_discrete_subsets:
+            return
+
         match mode:
             case "with_replacement":
-                discrete_subsets = self.discrete.iter_subsets(mode="with_replacement")
+                discrete_subsets = (
+                    self.discrete.iter_subsets(mode="with_replacement")
+                    if self.discrete._has_subset_structure
+                    else repeat(self.discrete)
+                )
                 continuous_subsets = self.continuous.inactive_parameter_combinations(
                     mode="replace"
                 )
@@ -373,13 +403,22 @@ class SearchSpace(SerialMixin):
                     yield next(discrete_subsets), next(continuous_subsets)
 
             case "ordered" | "shuffled":
-                n_continuous_subsets = max(self.continuous.n_subsets, 1)
-                for combined_subset_idx in iter_indices(self.n_subsets or 1, mode=mode):
+                n_continuous_subsets = (
+                    self.continuous.n_subsets
+                    if self.continuous._has_subset_structure
+                    else 1
+                )
+                n_combined = n_discrete_subsets * n_continuous_subsets
+                for combined_subset_idx in iter_indices(n_combined, mode=mode):
                     discrete_subset_idx, continuous_subset_idx = divmod(
                         combined_subset_idx, n_continuous_subsets
                     )
                     yield (
-                        self.discrete._get_nth_subspace(discrete_subset_idx),
+                        self.discrete
+                        if discrete_keys is None
+                        else self.discrete._make_subset(
+                            discrete_keys[discrete_subset_idx : discrete_subset_idx + 1]
+                        ),
                         self.continuous._get_nth_inactive_combination(
                             continuous_subset_idx
                         ),

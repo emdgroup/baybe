@@ -110,7 +110,7 @@ def _subset_signatures(subsets: Iterable[SubspaceDiscrete]) -> list[tuple[float,
     """Extract the constrained parameter values identifying each subset."""
     signatures = []
     for subspace in subsets:
-        rows = subspace._get_candidates().select("d0", "d1").unique().collect().rows()
+        rows = subspace._make_subset_keys().collect().rows()
         assert len(rows) == 1
         signatures.append(tuple(float(value) for value in rows[0]))
     return signatures
