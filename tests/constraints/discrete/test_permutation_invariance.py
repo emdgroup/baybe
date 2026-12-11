@@ -72,33 +72,6 @@ def test_permutation_invariance(exclude, backend):
 
 
 @pytest.mark.parametrize(
-    "data",
-    [
-        param(
-            [
-                {"a": float("nan"), "b": 1.0},
-                {"a": float("nan"), "b": 1.0},
-            ],
-            id="nan-in-permutation-parameter",
-        ),
-        param(
-            [
-                {"a": "x", "b": "x", "other": None},
-                {"a": "x", "b": "x", "other": None},
-            ],
-            id="null-in-unrelated-column",
-        ),
-    ],
-)
-def test_permutation_invariance_rejects_missing_values(data, backend):
-    """Reject NaN or null in permutation and unrelated columns."""
-    constraint = DiscretePermutationInvarianceConstraint(["a", "b"])
-    frame = nw.from_dicts(data, backend=backend)
-    with pytest.raises(ValueError, match="Null and NaN values are not supported"):
-        constraint(frame.to_native())
-
-
-@pytest.mark.parametrize(
     "expected_indices",
     [
         param((0,), id="legacy-set-semantics"),

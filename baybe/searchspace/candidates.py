@@ -195,7 +195,7 @@ class ProductCandidates(CandidatesProtocol):
                 case DiscreteFilteringConstraint():
                     inverted = evolve(filter_, exclude=not filter_.exclude)
                 case nw.Expr():
-                    inverted = ~filter_.fill_null(False)
+                    inverted = ~filter_
                 case _ if is_into_dataframe(filter_):
                     inverted = _DataFrameConstraint.from_dataframe(
                         filter_, exclude=True
@@ -233,8 +233,8 @@ class TableCandidates(CandidatesProtocol):
     """Class for managing candidates provided in a tabular format.
 
     .. warning::
-        Lazy input receives schema validation only. Content defects (e.g., missing
-        values, invalid parameter values, or duplicate configurations) are not detected.
+        Lazy input receives schema validation only. Content defects (e.g., invalid
+        parameter values or duplicate configurations) are not detected.
         If content validation is required, use an eager frame for automatic validation
         or validate lazy input manually before use.
     """

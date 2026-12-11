@@ -54,7 +54,6 @@ from baybe.utils.boolean import is_abstract
 from baybe.utils.conversion import nonstring_to_tuple
 from baybe.utils.dataframe import _df_with_backend
 from baybe.utils.validation import (
-    _validate_no_missing,
     _validate_same_dtypes,
     finite_float,
 )
@@ -847,7 +846,6 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
-        _validate_no_missing(df)
         schema = df.schema
         dependencies = self._affected_dependencies()
         other = [name for name in df.columns if name not in self._required_parameters]
@@ -966,7 +964,6 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
         _validate_same_dtypes(df.schema, self.parameters)
         if self.dependencies is not None:
             _validate_same_dtypes(df.schema, self.dependencies.parameters)
-        _validate_no_missing(df)
         columns = df.columns
         params = [name for name in self.parameters if name in columns]
         params_idx = [columns.index(name) for name in params]
