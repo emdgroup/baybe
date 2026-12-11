@@ -1,6 +1,7 @@
 """Tests for validation utilities."""
 
 import narwhals.stable.v2 as nw
+import pandas as pd
 import pytest
 
 from baybe.parameters import (
@@ -8,7 +9,6 @@ from baybe.parameters import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
 )
-from baybe.settings import active_settings
 from baybe.utils.validation import validate_parameter_input
 
 _CAT = CategoricalParameter("p", ["a", "b"])
@@ -108,8 +108,17 @@ _RANGE_CHECK = {"numerical_measurements_must_be_within_tolerance": True}
         ),
     ],
 )
-def test_validate_parameter_input(parameters, data, options, error):
+def test_validate_parameter_input(
+    parameters, data, options, error, dataframe_constructor
+):
     """Invalid parameter input raises an appropriate error."""
-    dataframe = nw.from_dict(data, backend=active_settings.default_dataframe_backend)
+    dataframe = nw.from_native(dataframe_constructor(data), eager_only=True)
     with pytest.raises(error.__class__, match=str(error)):
-        validate_parameter_input(dataframe.to_pandas(), parameters, **options)
+        validate_parameter_input(dataframe.to_native(), parameters, **options)
+
+
+def test_validate_parameter_input_duplicate_columns():
+    """Duplicate column names raise a validation error."""
+    dataframe = pd.DataFrame(columns=["p", "p"])
+    with pytest.raises(ValueError, match="duplicate column names"):
+        validate_parameter_input(dataframe, [_CAT])

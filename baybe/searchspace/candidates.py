@@ -278,9 +278,8 @@ class TableCandidates(CandidatesProtocol):
             #   them to avoid scanning or materializing the input.
             return
 
-        dataframe = value.to_pandas()
         validate_parameter_input(
-            dataframe,
+            value.to_native(),
             self.parameters,
             allow_extra=False,
             allow_empty=True,
@@ -293,7 +292,7 @@ class TableCandidates(CandidatesProtocol):
         #   `validate_parameter_input` would be needed, i.e. the current tolerance
         #   handling argument is useless here
         for parameter in self.parameters:
-            if invalid := set(dataframe[parameter.name]) - set(parameter.active_values):
+            if invalid := set(value[parameter.name]) - set(parameter.active_values):
                 raise ValueError(
                     f"The provided dataframe contains values for parameter "
                     f"'{parameter.name}' that are not among its active values. "

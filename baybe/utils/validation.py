@@ -16,7 +16,7 @@ from baybe.exceptions import IncompleteMeasurementsError
 from baybe.settings import active_settings
 
 if TYPE_CHECKING:
-    from narwhals.stable.v2.typing import IntoDataFrameT
+    from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT
 
     from baybe.objectives.base import Objective
     from baybe.parameters.base import Parameter
@@ -158,7 +158,7 @@ def validate_objective_input(data: pd.DataFrame, objective: Objective) -> None:
 
 
 def validate_parameter_input(
-    data: pd.DataFrame,
+    data: IntoDataFrame,
     parameters: Sequence[Parameter],
     numerical_measurements_must_be_within_tolerance: bool = False,
     *,
@@ -193,34 +193,46 @@ def validate_parameter_input(
         ValueError: If a parameter contains NaN.
         TypeError: If a parameter contains non-numeric values.
     """
-    if data.empty and not allow_empty:
+    try:
+        data_nw = nw.from_native(data, eager_only=True)
+    except nw.exceptions.DuplicateError as ex:
+        raise ValueError("The input dataframe contains duplicate column names.") from ex
+
+    is_empty = data_nw.is_empty() or not data_nw.columns
+    if is_empty and not allow_empty:
         raise ValueError("The provided input dataframe cannot be empty.")
 
-    if len(data.columns) != len(set(data.columns)):
-        raise ValueError("The input dataframe contains duplicate column names.")
-
-    if missing := {p.name for p in parameters} - set(data.columns):
+    if missing := {p.name for p in parameters} - set(data_nw.columns):
         raise ValueError(
             f"The input dataframe is missing columns for the following parameters: "
             f"{missing}"
         )
 
-    if not allow_extra and (extra := set(data.columns) - {p.name for p in parameters}):
+    if not allow_extra and (
+        extra := set(data_nw.columns) - {p.name for p in parameters}
+    ):
         raise ValueError(
             f"The input dataframe contains columns that do not correspond to any "
             f"parameter: {extra}"
         )
 
-    if data.empty:
+    if is_empty:
         return
 
     for p in parameters:
-        if data[p.name].isna().any():
+        column = data_nw[p.name]
+        if column.is_null().any() or (
+            column.dtype.is_float() and column.is_nan().any()
+        ):
             raise ValueError(
                 f"The parameter '{p.name}' has missing values in the provided "
                 f"dataframe."
             )
-        if p.is_numerical and (data[p.name].dtype.kind not in "iufb"):
+        if p.is_numerical and not (
+            column.dtype.is_integer()
+            or column.dtype.is_float()
+            or column.dtype == nw.Boolean
+        ):
             raise TypeError(
                 f"The numerical parameter '{p.name}' has non-numeric entries in the "
                 f"provided dataframe."
@@ -228,15 +240,20 @@ def validate_parameter_input(
 
         # Check if all rows have valid inputs matching allowed parameter values
         if p.is_numerical:
-            valid = (
-                not numerical_measurements_must_be_within_tolerance
-                or data[p.name].map(p.is_in_range).all()
+            valid = not numerical_measurements_must_be_within_tolerance or all(
+                map(p.is_in_range, column.to_list())
             )
         else:
             from baybe.parameters.base import _EncodedDiscreteParameter
 
             assert isinstance(p, _EncodedDiscreteParameter)
-            valid = data[p.name].isin(p.values).all()
+            if (
+                isinstance(column.dtype, (nw.String, nw.Categorical, nw.Enum))
+                and isinstance(p.values[0], str)
+            ) or (column.dtype == nw.Boolean and isinstance(p.values[0], bool)):
+                valid = column.is_in(p.values).all()
+            else:
+                valid = all(value in p.values for value in column.to_list())
         if not valid:
             raise ValueError(
                 f"The provided dataframe has invalid values for parameter '{p.name}'. "
@@ -250,7 +267,7 @@ def validate_parameter_input(
 
     if (
         not allow_duplicates
-        and data.duplicated(subset=[p.name for p in parameters]).any()
+        and data_nw.select([p.name for p in parameters]).is_duplicated().any()
     ):
         raise ValueError(
             "The input dataframe must not contain duplicate parameter configurations."
@@ -304,18 +321,17 @@ def preprocess_dataframe(
     from baybe.utils.dataframe import _df_with_backend, normalize_input_dtypes
 
     df_nw = nw.from_native(df, eager_only=True)
-    df_pd = df_nw.to_pandas()
-
     if not active_settings.preprocess_dataframes:
         return df
 
     validate_parameter_input(
-        df_pd,
+        df,
         searchspace.parameters,
         numerical_measurements_must_be_within_tolerance,
         allow_extra=allow_extra,
         allow_duplicates=True,
     )
+    df_pd = df_nw.to_pandas()
     if objective is not None:
         targets = objective.targets
         validate_target_input(df_pd, targets)
