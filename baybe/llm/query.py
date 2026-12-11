@@ -36,11 +36,12 @@ def query_model(
         The raw text content of the model response.
 
     Raises:
-        ValueError: If ``litellm_args`` contains a reserved key or the arguments
-            passed to LiteLLM are invalid.
+        ValueError: If ``litellm_args`` contains a reserved key or LiteLLM raises
+            ``TypeError``/``ValueError`` locally while preparing the request.
         LLMAuthenticationError: If authentication with the provider fails.
         LLMCallError: If the call fails for another reason (e.g. network, rate
-            limiting, timeout, unknown model) before a response is produced.
+            limiting, timeout, unknown model, or arguments rejected by the provider)
+            before a response is produced.
         LLMMalformedResponseError: If a response is returned but has an unexpected
             structure or no content.
         LLMTruncatedResponseError: If the response was cut off by the output token
