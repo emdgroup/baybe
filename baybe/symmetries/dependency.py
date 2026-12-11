@@ -88,24 +88,13 @@ class DependencySymmetry(Symmetry):
     ) -> pd.DataFrame:
         # See base class.
 
-        # The 'causing' entry describes the parameters and the value
-        # for which one or more affected parameters become degenerate.
-        # 'cond' specifies for which values the affected parameter
-        # values are active, i.e. not degenerate. Hence, here we get the
-        # values that are not active, as rows containing them should be
-        # augmented.
-        param = searchspace.discrete.get_parameters_by_name((self._parameter_name,))[0]
-
-        causing_values = [
-            x
-            for x, flag in zip(
-                param.values,
-                ~self.condition.evaluate(pd.Series(param.values)),
-                strict=True,
-            )
-            if flag
-        ]
-        causing = (param.name, causing_values)
+        # The 'causing' entry contains the measured values of the causing parameter
+        # that make the dependency inactive, i.e. for which the affected parameters are
+        # degenerate. Evaluating the condition on the measured values (instead of the
+        # parameter values) also covers measurements off the parameter's value grid.
+        measured = pd.Series(measurements[self._parameter_name].unique())
+        inactive = measured[~self.condition.evaluate(measured)].tolist()
+        causing = (self._parameter_name, inactive)
 
         # The 'affected' entry describes the affected parameters and the
         # values they are allowed to take, which are all degenerate if
