@@ -23,7 +23,16 @@ def index_in_tensor(needle: torch.Tensor, haystack: torch.Tensor) -> list[int]:
         ValueError: If any row of ``needle`` has no exact match in ``haystack``.
 
     Returns:
-        The row indices into ``haystack`` for each row of ``needle``.
+        The row indices into ``haystack`` for each row of ``needle``. If a row
+        matches multiple rows in ``haystack``, the first match is returned.
+
+    Example:
+        >>> import torch
+        >>> from baybe.utils.torch import index_in_tensor
+        >>> needle = torch.tensor([[2.0], [1.0]])
+        >>> haystack = torch.tensor([[1.0], [2.0], [3.0], [2.0]])
+        >>> index_in_tensor(needle, haystack)
+        [1, 0]
     """
     match_mask = torch.cdist(needle, haystack, p=0).eq(0)
     if not match_mask.any(dim=1).all():
