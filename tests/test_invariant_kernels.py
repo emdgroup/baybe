@@ -22,15 +22,17 @@ from baybe.searchspace import SearchSpace
 from baybe.surrogates import GaussianProcessSurrogate
 from baybe.surrogates.gaussian_process._override import iter_gpytorch_kernel_tree
 from baybe.surrogates.gaussian_process._symmetry import make_symmetric_kernel
+from baybe.surrogates.gaussian_process._symmetry.kernel import _make_dependency_gate
 from baybe.surrogates.gaussian_process.components._gpytorch import (
     DependencyGatedKernel,
     PermutationInvariantKernel,
     SelectionGate,
+    ThresholdGate,
 )
 from baybe.surrogates.gaussian_process.core import _ModelContext
 from baybe.symmetries import DependencySymmetry, MirrorSymmetry, PermutationSymmetry
 from baybe.targets import NumericalTarget
-from baybe.utils.dataframe import create_fake_input
+from baybe.utils.dataframe import create_fake_input, to_tensor
 
 _PARAMETERS = {
     p.name: p
@@ -274,7 +276,13 @@ def test_dependency_gated_kernel_inputs(make, match):
         make()
 
 
-@pytest.mark.parametrize("gate", [param(_SELECTION_GATE, id="selection")])
+@pytest.mark.parametrize(
+    "gate",
+    [
+        param(_SELECTION_GATE, id="selection"),  # condition "f is 1"
+        param(ThresholdGate(0, ">", 0.5, 0.0), id="threshold"),  # condition "f > 0.5"
+    ],
+)
 def test_dependency_gated_kernel_matrix(gate):
     """Inputs with different activity patterns are uncorrelated."""
     # Dependency "f active -> s matters", where f is 0 (inactive) or 1 (active)
@@ -294,6 +302,34 @@ def test_dependency_gated_kernel_matrix(gate):
     assert (K[~same_pattern] == 0).all()  # different patterns: uncorrelated
     assert (K[same_pattern] > 0).all()  # equal patterns: correlated
     assert torch.equal(K[1], K[2])  # b and c are indistinguishable
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        param(ThresholdCondition(25, ">="), id="boundary"),
+        param(ThresholdCondition(25, "==", tolerance=2), id="tolerance"),
+    ],
+)
+def test_threshold_gate_matches_condition(condition):
+    """Threshold gates agree with the condition on raw values, on and off the grid."""
+    searchspace = SearchSpace.from_product(
+        [
+            NumericalDiscreteParameter("f", (0, 25, 50)),
+            NumericalDiscreteParameter("y", (0, 1)),
+        ]
+    )
+    symmetry = DependencySymmetry("f", condition, ["y"])
+    context = _ModelContext(
+        searchspace, NumericalTarget("t").to_objective(), pd.DataFrame()
+    )
+    transform = GaussianProcessSurrogate()._make_input_transform(context)
+    _, gate = _make_dependency_gate(symmetry, searchspace, transform)
+
+    # Values on and off the grid, incl. the threshold and the tolerance band
+    f = pd.Series([0.0, 20, 24, 25, 26, 28, 50])
+    x = transform(to_tensor(searchspace.transform(pd.DataFrame({"f": f, "y": 0}))))
+    assert gate(x).tolist() == condition.evaluate(f).tolist()
 
 
 @pytest.mark.parametrize(
