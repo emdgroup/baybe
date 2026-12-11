@@ -341,6 +341,11 @@ not factories. The surrogate kernel or factory of the
 the overridden dimensions to be excluded. Otherwise, BayBE raises
 {class}`~baybe.exceptions.IncompatibleOverrideError`.
 
+Kernel factories other than BayBE's default are called on a search space that contains
+only the non-overridden parameters. Anything such a factory derives from the search
+space, like the number of parameters, refers to these parameters only. The factory must
+return a BayBE kernel, not a GPyTorch kernel.
+
 Raw GPyTorch overrides must not specify ``active_dims``, and their ``ard_num_dims`` must
 be ``None`` or match the number of computational dimensions of the parameter. ``None``
 is preserved and does not automatically enable ARD. Like raw GPyTorch kernels used
@@ -355,8 +360,10 @@ instead. Kernel overrides of other parameters can be combined with a transfer le
 override of the task parameter, in which case their kernel factors are multiplied.
 In the {attr}`~baybe.parameters.enum.TransferLearningMode.NAIVE` and
 {attr}`~baybe.parameters.enum.TransferLearningMode.RGPE` modes, the task parameter
-contributes no kernel factor, and custom mean, likelihood and fit criterion factories
-receive the search space without the task parameter. In the
+contributes no kernel factor, and custom kernel, mean, likelihood and fit criterion
+factories receive the search space without the task parameter. The resulting mean and
+likelihood, however, are applied to inputs that still include the task parameter's
+dimension, so they should not select input dimensions by index. In the
 {attr}`~baybe.parameters.enum.TransferLearningMode.RGPE` mode, each per-task Gaussian
 process gets its own copy of the mean, kernel and likelihood and is fitted with the
 specified fit criterion.

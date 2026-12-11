@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import gc
 import warnings
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from enum import Enum
 from itertools import repeat
-from typing import TYPE_CHECKING, ClassVar, Self, assert_never
+from typing import TYPE_CHECKING, Self, assert_never
 
 import narwhals.stable.v2 as nw
 import pandas as pd
@@ -16,10 +16,9 @@ from typing_extensions import override
 
 from baybe.constraints import validate_constraints
 from baybe.constraints.base import Constraint
-from baybe.exceptions import _UnsupportedSearchSpaceAttributeError
 from baybe.parameters import TaskParameter
-from baybe.parameters.base import ContinuousParameter, DiscreteParameter, Parameter
-from baybe.searchspace.candidates import ProductCandidates, TableCandidates
+from baybe.parameters.base import Parameter
+from baybe.searchspace.candidates import ProductCandidates
 from baybe.searchspace.continuous import SubspaceContinuous
 from baybe.searchspace.discrete import (
     MemorySize,
@@ -564,119 +563,6 @@ class SearchSpace(SerialMixin):
         return self.discrete.get_parameters_by_name(
             names
         ) + self.continuous.get_parameters_by_name(names)
-
-    def _drop_parameters(self, names: Collection[str], /) -> _ReducedSearchSpace:
-        """Return a reduced search space without the named parameters.
-
-        The returned object exposes only parameter information and blocks
-        access to constraints, subspaces, and transformation.
-
-        Args:
-            names: The names of the parameters to remove.
-
-        Raises:
-            ValueError: If any name does not match a parameter in the space.
-
-        Returns:
-            A reduced search space containing only parameter information.
-        """
-        current_names = {p.name for p in self.parameters}
-        names_set = set(names)
-        if unknown := names_set - current_names:
-            raise ValueError(
-                f"Parameter name(s) {unknown} not found in the search space. "
-                f"Available: {current_names}."
-            )
-        remaining = [p for p in self.parameters if p.name not in names_set]
-
-        disc_params = [p for p in remaining if isinstance(p, DiscreteParameter)]
-        cont_params = [p for p in remaining if isinstance(p, ContinuousParameter)]
-
-        discrete = (
-            SubspaceDiscrete(
-                candidates=TableCandidates(
-                    disc_params, pd.DataFrame(columns=[p.name for p in disc_params])
-                )
-            )
-            if disc_params
-            else SubspaceDiscrete.empty()
-        )
-
-        continuous = (
-            SubspaceContinuous(parameters=cont_params)
-            if cont_params
-            else SubspaceContinuous.empty()
-        )
-
-        return _ReducedSearchSpace(discrete=discrete, continuous=continuous)
-
-
-@define(slots=False)
-class _ReducedSearchSpace(SearchSpace):
-    """A lightweight search space exposing only parameter information.
-
-    Provides access to parameter-related properties needed by kernel factory
-    calls. Blocks access to transformation, index-based lookups, and other
-    functionality requiring actual candidate data.
-
-    This class is not intended for direct construction. Use
-    :meth:`SearchSpace._drop_parameters` instead.
-    """
-
-    _ALLOWED_ATTRIBUTES: ClassVar[frozenset[str]] = frozenset(
-        {
-            "discrete",
-            "continuous",
-            "parameters",
-            "parameter_names",
-            "comp_rep_columns",
-            "constraints",
-            "type",
-            "_task_parameter",
-            "n_tasks",
-            "_get_n_comp_rep_columns",
-            "get_parameters_by_name",
-            "_ALLOWED_ATTRIBUTES",
-        }
-    )
-    """Attributes accessible on this reduced search space."""
-
-    @override
-    def __getattribute__(self, name: str):
-        """Guard attribute access, allowing only parameter-related attributes."""
-        if name.startswith("__"):
-            return object.__getattribute__(self, name)
-        allowed = object.__getattribute__(self, "_ALLOWED_ATTRIBUTES")
-        if name in allowed:
-            return object.__getattribute__(self, name)
-        raise _UnsupportedSearchSpaceAttributeError(
-            f"'{object.__getattribute__(self, '__class__').__name__}' does not "
-            f"support attribute '{name}'. Only parameter information is available."
-        )
-
-    @override
-    def _get_n_comp_rep_columns(
-        self,
-        name_or_selector: str | ParameterSelectorProtocol,
-        /,
-    ) -> int:
-        """Get the number of comp-rep columns for a parameter selection.
-
-        Args:
-            name_or_selector: Either the name of a single parameter or a selector
-                that filters parameters to be included.
-
-        Returns:
-            The number of columns in the computational representation associated
-            with the selected parameter(s).
-        """
-        if isinstance(name_or_selector, str):
-            params: list[Parameter] = [
-                p for p in self.parameters if p.name == name_or_selector
-            ]
-        else:
-            params = [p for p in self.parameters if name_or_selector(p)]
-        return sum(len(p.comp_rep_columns) for p in params)
 
 
 def to_searchspace(

@@ -129,12 +129,6 @@ def _factors_by_parameter(kernel, searchspace):
     return factors
 
 
-def _needs_full_searchspace(searchspace, objective, measurements):
-    """Return a kernel after accessing information unavailable on reduced spaces."""
-    searchspace.task_idx
-    return MaternKernel()
-
-
 @pytest.mark.parametrize(
     ("constructor", "override", "error", "match"),
     [
@@ -498,12 +492,6 @@ _VANISHING_ERROR = "requires at least one non-vanishing kernel override"
             _gpytorch_returning_factory,
             (IncompatibleOverrideError, _EXCLUDE_ERROR),
             id="factory-returning-gpytorch-kernel",
-        ),
-        param(
-            _X2_RBF,
-            _needs_full_searchspace,
-            (IncompatibleOverrideError, _EXCLUDE_ERROR),
-            id="factory-needing-full-searchspace",
         ),
         param(
             [_x("x1"), _task(_INDEX)],

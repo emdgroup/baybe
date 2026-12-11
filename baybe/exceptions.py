@@ -82,10 +82,6 @@ class IncompatibleOverrideError(IncompatibilityError):
     """An override conflicts with another specification."""
 
 
-class _UnsupportedSearchSpaceAttributeError(AttributeError):
-    """Access to a blocked attribute on a reduced search space was attempted."""
-
-
 class NonGaussianityError(Exception):
     """An operation assuming Gaussianity is attempted on a non-Gaussian distribution."""
 

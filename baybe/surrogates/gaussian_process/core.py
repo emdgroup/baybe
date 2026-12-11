@@ -7,6 +7,7 @@ import importlib
 import operator
 import os
 import warnings
+from collections.abc import Collection
 from copy import deepcopy
 from functools import partial, reduce
 from typing import TYPE_CHECKING, Any, ClassVar, Self
@@ -24,7 +25,6 @@ from baybe.exceptions import (
     IncompatibleOverrideError,
     IncompatibleSearchSpaceError,
     ModelNotTrainedError,
-    _UnsupportedSearchSpaceAttributeError,
 )
 from baybe.kernels.base import Kernel
 from baybe.kernels.basic import _VanishingKernel
@@ -508,16 +508,13 @@ class GaussianProcessSurrogate(Surrogate):
             )
             return None if spec is None else spec.to_gpytorch(searchspace)
 
-        # Any other callable factory: call it on the reduced space and reduce the
-        # returned BayBE kernel. Factories needing full-space information or
-        # returning a raw kernel are unsupported.
-        reduced_space = searchspace._drop_parameters(excluded_names)
+        # Any other callable factory: call it on the search space without the excluded
+        # parameters. The returned BayBE kernel refers to parameters by name and is
+        # converted on the full search space. Raw kernels are rejected below.
+        reduced_space = _make_searchspace_without(searchspace, excluded_names)
         try:
             returned = factory(reduced_space, context.objective, context.measurements)
-        except (
-            IncompatibleSearchSpaceError,
-            _UnsupportedSearchSpaceAttributeError,
-        ) as ex:
+        except IncompatibleSearchSpaceError as ex:
             _override.raise_incompatible_override(excluded_names, factory, ex)
         spec = _override.reduce_kernel_spec(
             returned, excluded_names, searchspace, factory
@@ -578,15 +575,11 @@ class GaussianProcessSurrogate(Surrogate):
         Resolves ``None`` fields to BayBE defaults and calls the factories with
         the given context. This handles the standard resolution path. If the task
         parameter's transfer learning mode models no task kernel, the non-kernel
-        components are built for the reduced search space without it.
+        components are built for the search space without the task parameter.
 
         Args:
             context: The model context providing searchspace, objective, and
                 measurements.
-
-        Raises:
-            IncompatibleSearchSpaceError: If a non-kernel factory cannot handle the
-                reduced search space without the task parameter.
 
         Returns:
             A tuple of (kernel, mean, likelihood, criterion).
@@ -597,26 +590,21 @@ class GaussianProcessSurrogate(Surrogate):
 
         kernel = self._resolve_kernel(context)
 
+        # Without a modeled task, the factories create single-task components
+        # FIXME[reduced-space]: These components still receive model inputs containing
+        #   the task column, so column indices derived from the passed search space
+        #   are shifted.
         searchspace = context.searchspace
         task_param = searchspace._task_parameter
         if task_param is not None and isinstance(
             task_param.override_kernel, _VanishingKernel
         ):
-            searchspace = searchspace._drop_parameters({task_param.name})
+            searchspace = _make_searchspace_without(searchspace, {task_param.name})
 
         args = (searchspace, context.objective, context.measurements)
-        # User-specified factories may access attributes that are blocked on the
-        # reduced search space
-        try:
-            mean = mean_factory(*args)
-            likelihood = likelihood_factory(*args)
-            criterion = criterion_factory(*args)
-        except _UnsupportedSearchSpaceAttributeError as ex:
-            raise IncompatibleSearchSpaceError(
-                "The mean, likelihood and fit criterion factories must support the "
-                "reduced search space without the task parameter when its kernel "
-                "vanishes."
-            ) from ex
+        mean = mean_factory(*args)
+        likelihood = likelihood_factory(*args)
+        criterion = criterion_factory(*args)
 
         return kernel, mean, likelihood, criterion
 
@@ -792,6 +780,33 @@ def _make_posterior_mean_module(
             return standardized.squeeze(-1)
 
     return _PosteriorMean()
+
+
+def _make_searchspace_without(
+    searchspace: SearchSpace, names: Collection[str], /
+) -> SearchSpace:
+    """Make a search space spanned by all parameters except the named ones.
+
+    Constraints are not carried over.
+
+    Args:
+        searchspace: The search space whose parameters are used.
+        names: The names of the parameters to exclude.
+
+    Raises:
+        ValueError: If any name does not match a parameter of the search space.
+
+    Returns:
+        The search space spanned by the remaining parameters.
+    """
+    if unknown := set(names) - set(searchspace.parameter_names):
+        raise ValueError(
+            f"Parameter name(s) {sorted(unknown)} not found in the search space. "
+            f"Available: {searchspace.parameter_names}."
+        )
+    return SearchSpace.from_product(
+        [p for p in searchspace.parameters if p.name not in names]
+    )
 
 
 # Collect leftover original slotted classes processed by `attrs.define`
