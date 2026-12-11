@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 RESERVED_LITELLM_KEYS = frozenset({"model", "messages", "stream"})
 """LiteLLM arguments controlled by BayBE that must not be overridden by users."""
 
-_SENSITIVE_KEY_TOKENS = frozenset(
+_SENSITIVE_KEY_PATTERNS = frozenset(
     {
         "key",
         "apikey",
@@ -31,7 +31,7 @@ _SENSITIVE_KEY_TOKENS = frozenset(
         "cert",
     }
 )
-"""Tokens that indicate a key name may refer to sensitive information."""
+"""Patterns that indicate a key name may refer to sensitive information."""
 
 _TOKEN_PATTERN = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 """Extract alphanumeric word runs, treating punctuation as separators."""
@@ -60,13 +60,13 @@ def find_secret_like_keys(args: Mapping[str, Any], /) -> tuple[str, ...]:
         args: The argument mapping to inspect.
 
     Returns:
-        The sorted names of the keys that contain a sensitive token.
+        The sorted names of the keys that contain a sensitive pattern.
     """
     return tuple(
         sorted(
             key
             for key in args
-            if _SENSITIVE_KEY_TOKENS.intersection(_tokenize_key(key))
+            if _SENSITIVE_KEY_PATTERNS.intersection(_tokenize_key(key))
         )
     )
 
