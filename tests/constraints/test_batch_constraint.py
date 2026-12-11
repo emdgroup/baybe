@@ -2,6 +2,8 @@
 
 from contextlib import nullcontext
 
+import narwhals.stable.v2 as nw
+import pandas as pd
 import pytest
 from pytest import param
 
@@ -11,6 +13,7 @@ from baybe.exceptions import (
     InfeasibilityError,
     UnusedObjectWarning,
 )
+from baybe.parameters import CategoricalParameter
 from baybe.parameters.numerical import NumericalDiscreteParameter
 from baybe.recommenders import BotorchRecommender
 from baybe.recommenders.pure.nonpredictive.base import NonPredictiveRecommender
@@ -18,7 +21,7 @@ from baybe.recommenders.pure.nonpredictive.sampling import (
     FPSRecommender,
     RandomRecommender,
 )
-from baybe.searchspace import SearchSpace
+from baybe.searchspace import SearchSpace, SubspaceDiscrete
 from baybe.targets import NumericalTarget
 from baybe.utils.dataframe import create_fake_input
 
@@ -107,6 +110,33 @@ def test_batch_constraint_validation_duplicate():
 def test_batch_constraint_n_subsets(constraints, expected):
     """The n_subsets property returns the correct count."""
     assert SearchSpace.from_product(_params, constraints).discrete.n_subsets == expected
+
+
+@pytest.mark.parametrize("representation", ["product", "table"])
+def test_subsets_derive_from_effective_candidates(representation):
+    """Subset counts are based on the effective candidate set."""
+    parameters = [
+        CategoricalParameter("A", ["a1", "a2", "a3"]),
+        CategoricalParameter("B", ["b1", "b2"]),
+    ]
+    constraints = [DiscreteBatchConstraint(parameters=["A"])]
+    if representation == "product":
+        subspace = SubspaceDiscrete.from_product(parameters, constraints).filter(
+            ((nw.col("A") == "a1") & (nw.col("B") == "b1"))
+            | ((nw.col("A") == "a2") & (nw.col("B") == "b2"))
+        )
+    else:
+        subspace = SubspaceDiscrete.from_dataframe(
+            pd.DataFrame({"A": ["a1", "a2"], "B": ["b1", "b2"]}),
+            parameters=parameters,
+            batch_constraints=constraints,
+        )
+
+    assert set(subspace._get_candidates().collect().rows()) == {
+        ("a1", "b1"),
+        ("a2", "b2"),
+    }
+    assert subspace.n_subsets == 2
 
 
 def test_batch_constraint_all_subsets_too_small():

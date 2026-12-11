@@ -56,7 +56,7 @@ class RandomRecommender(NonPredictiveRecommender):
                 return cont_random.to_native()
 
         # Choose a random feasible batch-constraint subset before sampling candidates
-        if searchspace.discrete.n_subsets > 0:
+        if searchspace.discrete._has_subset_structure:
             min_n_candidates = 1 if is_hybrid else batch_size
             subsets = filter(
                 lambda subset: subset.count_candidates() >= min_n_candidates,

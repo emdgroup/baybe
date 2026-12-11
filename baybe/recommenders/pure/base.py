@@ -290,7 +290,7 @@ class PureRecommender(ABC, RecommenderProtocol, SerialMixin):
 
         # Check discrete subset-generating constraint support
         if (
-            searchspace.discrete.n_subsets > 0
+            searchspace.discrete._has_subset_structure
             and not self.supports_discrete_subset_generating_constraints
         ):
             constraint_types = {
@@ -306,12 +306,13 @@ class PureRecommender(ABC, RecommenderProtocol, SerialMixin):
 
         # Check if enough candidates are left
         # TODO [15917]: This check is not perfectly correct.
-        if (not is_hybrid_space) and (
+        min_n_candidates = 1 if is_hybrid_space else batch_size
+        if (
             searchspace.discrete._get_candidates().select(nw.len()).collect().item()
-            < batch_size
+            < min_n_candidates
         ):
             raise NotEnoughPointsLeftError(
-                f"Using the current settings, there are fewer than {batch_size} "
+                f"Using the current settings, there are fewer than {min_n_candidates} "
                 f"possible data points left to recommend."
             )
 
