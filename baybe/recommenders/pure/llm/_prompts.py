@@ -3,26 +3,29 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Collection
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import narwhals.stable.v2 as nw
 import pandas as pd
+from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.constraints._dataframe import _DataFrameConstraint
-from baybe.constraints.base import Constraint, DiscreteConstraint
+from baybe.constraints.base import DiscreteConstraint
 from baybe.llm._rendering import render_template, to_json_lines, to_prompt_dict
 from baybe.llm.exceptions import LLMResponseError
 from baybe.recommenders.pure.llm._schema import _response_format
 from baybe.searchspace import SearchSpace
 from baybe.searchspace.candidates import NullCandidates, ProductCandidates
 from baybe.transformations.base import Transformation
-from baybe.utils.basic import get_subclasses, is_all_instance
+from baybe.utils.basic import get_subclasses
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from narwhals.stable.v2.typing import IntoDataFrameT
 
     from baybe.objectives.base import Objective
+    from baybe.utils.dataframe import Filter
 
 # The number of configurations taken from the search space as examples
 _N_EXAMPLE_CONFIGURATIONS = 3
@@ -64,6 +67,18 @@ PARAMETERS:
 CONSTRAINTS:
 All recommendations must satisfy the following constraints.
 {{ constraints }}
+{% endif %}
+{% if row_filters is not none %}
+
+ROW-BASED CANDIDATE FILTERS:
+The candidate configurations are additionally restricted by the following \
+row-based filters, which all apply jointly. A filter in include mode allows only \
+configurations that match at least one listed row; a filter in exclude mode \
+forbids all configurations that match any listed row. A configuration matches a \
+row if it agrees with the row in all listed columns (numerical columns with a \
+tolerance match within the given absolute deviation). Parameters not listed in \
+a filter are not restricted by it.
+{{ row_filters }}
 {% endif %}
 
 EXAMPLE CONFIGURATIONS:
@@ -126,6 +141,7 @@ class _PromptContext(TypedDict):
     pending_experiments: str | None
     recovery_instruction: str | None
     response_format: str
+    row_filters: str | None
     transformations: str | None
 
 
@@ -149,6 +165,89 @@ def _describe_transformations(objective_json: str, /) -> str | None:
     if not used:
         return None
     return "\n\n".join(f"{t.__name__}: {inspect.getdoc(t)}" for t in used)
+
+
+def _render_row_filter(
+    frame: nw.DataFrame,
+    /,
+    *,
+    include: bool,
+    tolerances: Mapping[str, float] | None = None,
+) -> str:
+    """Render a dataframe-based candidate filter as a readable text block.
+
+    Args:
+        frame: The rows defining the filter.
+        include: If ``True``, matching rows are included. If ``False``, they are
+            excluded.
+        tolerances: Optional absolute matching tolerances per column.
+
+    Returns:
+        The rendered filter block.
+    """
+    lines = [
+        f"Mode: {'include' if include else 'exclude'}",
+        f"Columns: {', '.join(frame.columns)}",
+    ]
+    if tolerances:
+        ordered = [name for name in frame.columns if name in tolerances]
+        if ordered:
+            lines.append(
+                "Tolerances (absolute, per column): "
+                + ", ".join(f"{name}={tolerances[name]}" for name in ordered)
+            )
+    lines.append("Rows:")
+    lines.append(
+        "<no rows>" if frame.is_empty() else frame.to_pandas().to_string(index=False)
+    )
+    return "\n".join(lines)
+
+
+def _describe_candidate_filters(
+    filters: tuple[Filter, ...], /
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Split candidate filters into constraint entries and row-based blocks.
+
+    Args:
+        filters: The filters stored on the discrete candidate set.
+
+    Returns:
+        The JSON-serializable constraint entries and the rendered row-filter
+        blocks.
+
+    Raises:
+        NotImplementedError: If a filter type is not supported.
+    """
+    constraint_dicts: list[dict[str, Any]] = []
+    row_filter_blocks: list[str] = []
+    for filter_ in filters:
+        if isinstance(filter_, _DataFrameConstraint):
+            if filter_.exclude and filter_.dataframe.is_empty():
+                continue
+            row_filter_blocks.append(
+                _render_row_filter(
+                    filter_.dataframe,
+                    include=not filter_.exclude,
+                    tolerances=filter_.tolerances,
+                )
+            )
+        elif is_into_dataframe(filter_):
+            row_filter_blocks.append(
+                _render_row_filter(
+                    # TODO[typing]: https://github.com/narwhals-dev/narwhals/issues/4064
+                    # pyrefly: ignore[no-matching-overload]
+                    nw.from_native(filter_, eager_only=True),
+                    include=True,
+                )
+            )
+        elif isinstance(filter_, DiscreteConstraint):
+            constraint_dicts.append(to_prompt_dict(filter_))
+        else:
+            raise NotImplementedError(
+                f"Prompt construction does not support candidate filters of type "
+                f"'{type(filter_).__name__}'."
+            )
+    return constraint_dicts, row_filter_blocks
 
 
 def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
@@ -196,9 +295,10 @@ def make_prompt(
 
     The objective, parameters and constraints are included in their serialized form,
     and the transformations used by the objective are described via their docstrings.
-    Measurements and pending experiments are restricted to their parameter and target
-    columns. In addition, a few configurations taken from the search space are
-    included as examples (see :func:`_sample_example_configurations`).
+    Dataframe-based candidate filters are rendered as row tables. Measurements and
+    pending experiments are restricted to their parameter and target columns. In
+    addition, a few configurations taken from the search space are included as
+    examples (see :func:`_sample_example_configurations`).
 
     When ``recovery`` is provided, the prompt is rendered in *recovery* mode: it
     carries the exact same context as the original query and appends a correction
@@ -226,8 +326,8 @@ def make_prompt(
         The constructed prompt.
 
     Raises:
-        NotImplementedError: If the prompt cannot be constructed due to unsupported
-            candidate set type.
+        NotImplementedError: If the prompt cannot be constructed due to an
+            unsupported candidate set or filter type.
     """
     error, original_response = recovery if recovery is not None else (None, None)
 
@@ -245,33 +345,26 @@ def make_prompt(
     parameter_names = [p.name for p in searchspace.parameters]
     target_names = [t.name for t in objective.targets] if objective is not None else []
 
-    # Extract constraints
+    # Extract candidate filters and constraints
     candidates = searchspace.discrete.candidates
-    filtering_constraints: Collection[Constraint]
+    filters: tuple[Filter, ...]
     if isinstance(candidates, NullCandidates):
-        filtering_constraints = ()
+        filters = ()
     elif isinstance(candidates, ProductCandidates):
         filters = candidates.filters
-        if not is_all_instance(filters, DiscreteConstraint):
-            raise NotImplementedError(
-                f"Prompt construction requires that all candidate filters "
-                f"are of type '{DiscreteConstraint.__name__}'."
-            )
-        if any(isinstance(f, _DataFrameConstraint) for f in filters):
-            raise NotImplementedError(
-                "Prompt construction does not support dataframe constraints."
-            )
-        filtering_constraints = filters
     else:
         raise NotImplementedError(
             f"No prompt can be constructed for the given candidate set of type "
             f"'{type(candidates).__name__}'. Only '{NullCandidates.__name__}' "
             f"and '{ProductCandidates.__name__}' are supported."
         )
-    constraints = (
-        *filtering_constraints,
-        *searchspace.discrete.batch_constraints,
-        *searchspace.continuous.constraints,
+    constraint_dicts, row_filter_blocks = _describe_candidate_filters(filters)
+    constraint_dicts.extend(
+        to_prompt_dict(c)
+        for c in (
+            *searchspace.discrete.batch_constraints,
+            *searchspace.continuous.constraints,
+        )
     )
 
     objective_json = (
@@ -286,20 +379,17 @@ def make_prompt(
             else None
         ),
         "parameters": to_json_lines(to_prompt_dict(p) for p in searchspace.parameters),
-        "constraints": (
-            to_json_lines(to_prompt_dict(c) for c in constraints)
-            if constraints
-            else None
-        ),
+        "constraints": to_json_lines(constraint_dicts) if constraint_dicts else None,
+        "row_filters": ("\n\n".join(row_filter_blocks) if row_filter_blocks else None),
         "example_configurations": _sample_example_configurations(searchspace).to_string(
             index=False
         ),
         # NOTE: Measurements and pending experiments are the only information about
-        #   earlier experiments in the prompt. Configurations that are currently not
-        #   selectable for other reasons, e.g. excluded ones or ones recommended by
-        #   another recommender but not yet measured, are not shown upfront. Proposing
-        #   them is only caught by the search space validation of the response, which
-        #   reports them to the model for the recovery attempt.
+        #   earlier experiments in the prompt. Configurations removed via candidate
+        #   filters are shown in the row-based filter section when possible;
+        #   constraints the prompt cannot express are only caught by search space
+        #   validation of the response, which reports them to the model for the
+        #   recovery attempt.
         "measurements": (
             measurements_pd[parameter_names + target_names].to_string(index=False)
             if measurements_pd is not None and not measurements_pd.empty
