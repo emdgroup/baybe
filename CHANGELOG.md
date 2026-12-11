@@ -100,6 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   built on top of `LLMRecommender`: the former warm-starts a campaign with the LLM and
   then switches to another recommender, the latter alternates between the two
 - `DataFrameBackendError` exception class
+- `InvalidRowsError` exception class for reporting invalid dataframe rows
 
 ### Changed
 - Polars 2 is now a required dependency
@@ -153,6 +154,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Discrete subsets are now represented as filtered `SubspaceDiscrete` objects instead of
   Boolean masks over a materialized candidate dataframe, enabling more efficient and
   flexible subset handling
+- Parameter validation now provides a dataframe of all invalid rows via the raised
+  exception instead of reporting only the first invalid row
 
 ### Fixed
 - `CategoricalParameter` now rejects domains mixing strings and Booleans during

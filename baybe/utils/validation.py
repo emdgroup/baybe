@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from attrs import Attribute
 
-from baybe.exceptions import IncompleteMeasurementsError
+from baybe.exceptions import IncompleteMeasurementsError, InvalidRowsError
 from baybe.settings import active_settings
 
 if TYPE_CHECKING:
@@ -191,6 +191,7 @@ def validate_parameter_input(
         ValueError: If the data contains duplicate parameter configurations and the
             corresponding check is enabled.
         ValueError: If a parameter contains NaN.
+        InvalidRowsError: If a parameter contains values outside its allowed values.
         TypeError: If a parameter contains non-numeric values.
     """
     try:
@@ -219,6 +220,7 @@ def validate_parameter_input(
     if is_empty:
         return
 
+    invalid_positions: set[int] = set()
     for p in parameters:
         column = data_nw[p.name]
         if column.is_null().any() or (
@@ -239,31 +241,44 @@ def validate_parameter_input(
             )
 
         # Check if all rows have valid inputs matching allowed parameter values
+        is_valid: Callable[[Any], bool]
         if p.is_numerical:
-            valid = not numerical_measurements_must_be_within_tolerance or all(
-                map(p.is_in_range, column.to_list())
-            )
+            if not numerical_measurements_must_be_within_tolerance:
+                continue
+            is_valid = p.is_in_range
+            valid = all(map(is_valid, column.to_list()))
         else:
             from baybe.parameters.base import _EncodedDiscreteParameter
 
             assert isinstance(p, _EncodedDiscreteParameter)
+            values = p.values
+            is_valid = values.__contains__
             if (
                 isinstance(column.dtype, (nw.String, nw.Categorical, nw.Enum))
-                and isinstance(p.values[0], str)
-            ) or (column.dtype == nw.Boolean and isinstance(p.values[0], bool)):
-                valid = column.is_in(p.values).all()
+                and isinstance(values[0], str)
+            ) or (column.dtype == nw.Boolean and isinstance(values[0], bool)):
+                valid = column.is_in(values).all()
             else:
-                valid = all(value in p.values for value in column.to_list())
+                valid = all(map(is_valid, column.to_list()))
         if not valid:
-            raise ValueError(
-                f"The provided dataframe has invalid values for parameter '{p.name}'. "
-                f"For categorical parameters, values need to exactly match a "
-                f"valid choice defined in your config. "
-                f"For numerical parameters, a match is accepted only if "
-                f"the input value is within the specified tolerance/range. Set "
-                f"the flag 'numerical_measurements_must_be_within_tolerance' "
-                f"to 'False' to disable this behavior."
+            invalid_positions.update(
+                i for i, value in enumerate(column.to_list()) if not is_valid(value)
             )
+
+    if invalid_positions:
+        raise InvalidRowsError(
+            f"The provided dataframe has {len(invalid_positions)} row(s) containing "
+            "invalid parameter values. "
+            "The invalid rows are available via the exception's 'invalid_rows' "
+            "attribute. "
+            "For categorical parameters, values need to exactly match a "
+            "valid choice defined in your config. "
+            "For numerical parameters, a match is accepted only if "
+            "the input value is within the specified tolerance/range. Set "
+            "the flag 'numerical_measurements_must_be_within_tolerance' "
+            "to 'False' to disable this behavior.",
+            data_nw[sorted(invalid_positions)].to_native(),
+        )
 
     if (
         not allow_duplicates

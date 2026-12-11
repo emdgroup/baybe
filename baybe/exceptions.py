@@ -1,6 +1,11 @@
 """Custom exceptions and warnings."""
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 ##### Warnings #####
 
@@ -53,6 +58,14 @@ class IncompatibilityError(Exception):
 
 class DataFrameBackendError(TypeError):
     """A dataframe uses a backend different from the expected one."""
+
+
+class InvalidRowsError(ValueError):
+    """An input dataframe contains invalid rows."""
+
+    def __init__(self, message: str, invalid_rows: IntoDataFrame) -> None:
+        super().__init__(message)
+        self.invalid_rows = invalid_rows
 
 
 class IncompatibleSearchSpaceError(IncompatibilityError):
