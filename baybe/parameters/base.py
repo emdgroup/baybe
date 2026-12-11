@@ -348,7 +348,7 @@ class DiscreteParameter(Parameter, ABC):
         )
         return pd.DataFrame(
             nw.from_native(self.transform(), eager_only=True).to_pandas()
-        )
+        ).set_axis(pd.Index(self.values), axis=0)
 
     def to_subspace(self) -> SubspaceDiscrete:
         """Create a one-dimensional search space from the parameter."""

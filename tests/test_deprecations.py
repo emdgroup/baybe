@@ -1433,27 +1433,41 @@ else:
 @pytest.mark.parametrize(
     "param",
     [
-        NumericalDiscreteParameter("p", [1.0, 2.0, 3.0]),
-        CategoricalParameter("p", ["a", "b"]),
-        TaskParameter("p", ["a", "b"]),
-        CustomDiscreteParameter(
-            "p",
-            data=pd.DataFrame({"d1": [1.0, 2.0], "d2": [3.0, 4.0]}, index=["a", "b"]),
-            decorrelate=False,
+        pytest.param(
+            NumericalDiscreteParameter("p", [10.0, 20.0, 30.0]), id="numerical"
+        ),
+        pytest.param(CategoricalParameter("p", ["a", "b"]), id="categorical"),
+        pytest.param(CategoricalParameter("p", [True, False]), id="categorical-bool"),
+        pytest.param(TaskParameter("p", ["a", "b"]), id="task"),
+        pytest.param(
+            CustomDiscreteParameter(
+                "p",
+                data=pd.DataFrame(
+                    {"d1": [1.0, 2.0], "d2": [3.0, 4.0]}, index=["b", "a"]
+                ),
+                decorrelate=False,
+            ),
+            id="custom",
         ),
         pytest.param(
             _substance_param,
+            id="substance",
             marks=pytest.mark.skipif(
                 not CHEM_INSTALLED, reason="Optional chem dependency not installed."
             ),
         ),
     ],
-    ids=type,
 )
-def test_deprecated_comp_df(param):
-    """Accessing ``comp_df`` on any discrete parameter emits a deprecation warning."""
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_deprecated_comp_df(param, backend):
+    """Accessing ``comp_df`` on any discrete parameter emits a deprecation warning and
+    parameter values are preserved as the dataframe index."""  # noqa
     expected = nw.from_native(param.transform(), eager_only=True).to_pandas()
-    with pytest.warns(DeprecationWarning, match="comp_df"):
+    expected = expected.set_index(pd.Index(param.values))
+    with (
+        Settings(default_dataframe_backend=backend),
+        pytest.warns(DeprecationWarning, match="comp_df"),
+    ):
         result = param.comp_df
     assert_frame_equal(result, expected)
 
