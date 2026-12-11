@@ -25,6 +25,7 @@ from baybe.surrogates.gaussian_process._symmetry import make_symmetric_kernel
 from baybe.surrogates.gaussian_process.components._gpytorch import (
     DependencyGatedKernel,
     PermutationInvariantKernel,
+    SelectionGate,
 )
 from baybe.surrogates.gaussian_process.core import _ModelContext
 from baybe.symmetries import DependencySymmetry, MirrorSymmetry, PermutationSymmetry
@@ -228,13 +229,6 @@ def test_symmetric_kernel_structure():
     ("causing", "condition", "error", "match"),
     [
         param(
-            "c",
-            SubSelectionCondition(["on"]),
-            ValueError,
-            "does not match any of the parameter's values",
-            id="unknown_encoding",
-        ),
-        param(
             "custom",
             SubSelectionCondition(["A"]),
             IncompatibleSearchSpaceError,
@@ -253,45 +247,39 @@ def test_dependency_activity_must_be_identifiable(causing, condition, error, mat
         kernel(x, x).to_dense()
 
 
-_ENCODINGS = torch.tensor([[0.0], [1.0]])
-_ACTIVITIES = torch.tensor([False, True])
+# Selection gate for the condition "f is 1", where f is encoded as 0 or 1
+_SELECTION_GATE = SelectionGate([0], torch.tensor([[1.0]]))
 
 
 @pytest.mark.parametrize(
-    ("inputs", "match"),
+    ("make", "match"),
     [
         param(
-            ([[1]], [[0]], [_ENCODINGS, _ENCODINGS], [_ACTIVITIES, _ACTIVITIES]),
-            "one entry per dependency",
+            lambda: DependencyGatedKernel(
+                gpytorch.kernels.RBFKernel(), [[1], [2]], [_SELECTION_GATE]
+            ),
+            "one gate per dependency",
             id="lengths",
         ),
         param(
-            ([[1]], [[0]], [_ENCODINGS], [_ACTIVITIES[:1]]),
-            "one row per activity",
-            id="rows",
-        ),
-        param(
-            ([[2]], [[0, 1]], [_ENCODINGS], [_ACTIVITIES]),
+            lambda: SelectionGate([0, 1], torch.tensor([[1.0]])),
             "one column per causing column",
             id="columns",
         ),
     ],
 )
-def test_dependency_gated_kernel_inputs(inputs, match):
+def test_dependency_gated_kernel_inputs(make, match):
     """Inconsistent dependency inputs are rejected at construction."""
     with pytest.raises(ValueError, match=match):
-        DependencyGatedKernel(gpytorch.kernels.RBFKernel(), *inputs)
+        make()
 
 
-def test_dependency_gated_kernel_matrix():
+@pytest.mark.parametrize("gate", [param(_SELECTION_GATE, id="selection")])
+def test_dependency_gated_kernel_matrix(gate):
     """Inputs with different activity patterns are uncorrelated."""
-    # Dependency "f active -> s matters", where f is encoded as 0 (inactive) or 1
+    # Dependency "f active -> s matters", where f is 0 (inactive) or 1 (active)
     kernel = DependencyGatedKernel(
-        gpytorch.kernels.RBFKernel(),
-        affected_columns=[[1]],
-        causing_columns=[[0]],
-        encodings=[torch.tensor([[0.0], [1.0]])],
-        activities=[torch.tensor([False, True])],
+        gpytorch.kernels.RBFKernel(), affected_columns=[[1]], gates=[gate]
     )
 
     # Columns (f, s)

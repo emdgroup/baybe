@@ -14,7 +14,7 @@ from gpytorch.means.multitask_mean import Mean
 from gpytorch.priors import LogNormalPrior
 from linear_operator.operators import LinearOperator
 from torch import Tensor
-from torch.nn import Module
+from torch.nn import Module, ModuleList
 from typing_extensions import override
 
 
@@ -170,6 +170,47 @@ class MirrorInvariantKernel(Kernel):
         )
 
 
+class SelectionGate(Module):
+    """The activity of a dependency whose condition selects a set of causing values.
+
+    An input is active if its causing columns exactly equal the encoding of a selected
+    value, mirroring the exact membership test of
+    :class:`~baybe.constraints.conditions.SubSelectionCondition`. All other inputs,
+    including values off the parameter's value grid, are inactive.
+
+    Args:
+        columns: The input columns of the causing parameter.
+        selected: The normalized encodings of the selected values, one per row.
+
+    Raises:
+        ValueError: If the encodings do not have one column per causing column.
+    """
+
+    def __init__(self, columns: Sequence[int], selected: Tensor):
+        if selected.ndim != 2 or selected.shape[-1] != len(columns):
+            raise ValueError(
+                f"The encodings of a '{self.__class__.__name__}' must have one column "
+                f"per causing column, i.e. {len(columns)} columns, but have shape "
+                f"{tuple(selected.shape)}."
+            )
+        super().__init__()
+        self.columns = list(columns)
+        self.selected: Tensor
+        self.register_buffer("selected", selected)
+
+    @override
+    def forward(self, x: Tensor, /) -> Tensor:
+        # IMPROVE: The activity is recovered by matching the encoded causing columns,
+        #   since kernels only see numerical inputs. Passing the activity pattern as an
+        #   additional model input would make the matching obsolete.
+        # Maximum deviation of each input from each selected encoding, giving shape
+        # (..., n, v) without materializing an (..., n, v, c) intermediate
+        deviations = torch.cdist(
+            x[..., self.columns], self.selected.to(x), p=float("inf")
+        )
+        return (deviations == 0).any(-1)
+
+
 class DependencyGatedKernel(Kernel):
     """A kernel ignoring the affected parameters of inactive dependencies.
 
@@ -196,32 +237,23 @@ class DependencyGatedKernel(Kernel):
     equivalent to dropping them. This is validated by
     :func:`~baybe.surrogates.gaussian_process._symmetry.make_symmetric_kernel`.
 
-    The activity of a dependency is determined by matching the input columns of its
-    causing parameter against known encodings.
+    The activity of each dependency is determined by a gate, e.g. a
+    :class:`SelectionGate`.
 
     Note:
         Shapes and indices use the following symbols: ``n`` and ``m`` are the numbers
-        of inputs in ``x1`` and ``x2``, ``c`` is the number of input columns, ``D`` is
-        the number of dependencies (indexed by ``d``), and ``v`` is the number of known
-        values of a causing parameter.
+        of inputs in ``x1`` and ``x2``, ``c`` is the number of input columns, and ``D``
+        is the number of dependencies (indexed by ``d``).
 
     Args:
         base_kernel: The kernel to be gated.
         affected_columns: The input columns of the affected parameters of each
             dependency.
-        causing_columns: The input columns of the causing parameter of each
-            dependency.
-        encodings: The known encodings of each causing parameter, one per row.
-        activities: Whether each known encoding makes its dependency active.
+        gates: The gate determining the activity of each dependency.
 
     Raises:
-        ValueError: If the number of entries differs between the dependency inputs.
-        ValueError: If the encodings of a dependency do not match its causing columns
-            and activities in shape.
+        ValueError: If the numbers of affected column sets and gates differ.
     """
-
-    atol: float = 1e-6
-    """The absolute tolerance for matching encodings."""
 
     fill_value: float = 0.0
     """The constant replacing the affected columns of inactive dependencies."""
@@ -230,42 +262,19 @@ class DependencyGatedKernel(Kernel):
         self,
         base_kernel: Kernel,
         affected_columns: Sequence[Sequence[int]],
-        causing_columns: Sequence[Sequence[int]],
-        encodings: Sequence[Tensor],
-        activities: Sequence[Tensor],
+        gates: Sequence[Module],
     ):
-        lengths = {
-            len(affected_columns),
-            len(causing_columns),
-            len(encodings),
-            len(activities),
-        }
-        if len(lengths) != 1:
+        if len(affected_columns) != len(gates):
             raise ValueError(
-                f"All dependency inputs of a '{self.__class__.__name__}' must contain "
-                f"one entry per dependency, but got {len(affected_columns)} affected "
-                f"column sets, {len(causing_columns)} causing column sets, "
-                f"{len(encodings)} encoding sets and {len(activities)} activity sets."
+                f"A '{self.__class__.__name__}' requires one gate per dependency, but "
+                f"got {len(affected_columns)} affected column sets and {len(gates)} "
+                f"gates."
             )
-        for d, (columns, encoding, activity) in enumerate(
-            zip(causing_columns, encodings, activities)
-        ):
-            if encoding.shape != (len(activity), len(columns)):
-                raise ValueError(
-                    f"The encodings of dependency {d} of a "
-                    f"'{self.__class__.__name__}' must have one row per activity and "
-                    f"one column per causing column, i.e. shape "
-                    f"{(len(activity), len(columns))}, but have shape "
-                    f"{tuple(encoding.shape)}."
-                )
 
         super().__init__()
         self.base_kernel = base_kernel
         self.affected_columns = [list(c) for c in affected_columns]
-        self.causing_columns = [list(c) for c in causing_columns]
-        for d, (encoding, activity) in enumerate(zip(encodings, activities)):
-            self.register_buffer(f"encodings_{d}", encoding)
-            self.register_buffer(f"activities_{d}", activity)
+        self.gates = ModuleList(gates)
 
     def _get_patterns(self, x: Tensor) -> Tensor:
         """Get the activity pattern index of each input.
@@ -293,30 +302,11 @@ class DependencyGatedKernel(Kernel):
 
         Returns:
             The pattern index of each input, of shape ``(..., n)``.
-
-        Raises:
-            ValueError: If an input contains an unknown encoding of a causing
-                parameter.
         """
         patterns = torch.zeros(x.shape[:-1], dtype=torch.long, device=x.device)
-        # IMPROVE: The activity is recovered by matching the encoded causing columns,
-        #   since kernels only see numerical inputs. Passing the activity pattern as an
-        #   additional model input would make the matching obsolete.
-        for d, columns in enumerate(self.causing_columns):
-            encodings = getattr(self, f"encodings_{d}").to(x)
-            # Compare each input with each of the v known values on the causing
-            # columns, giving shape (..., n, v)
-            matches = torch.isclose(
-                x[..., None, columns], encodings, rtol=0.0, atol=self.atol
-            ).all(-1)
-            if not matches.any(-1).all():
-                raise ValueError(
-                    "The input contains a value of a causing parameter of a dependency "
-                    "symmetry that does not match any of the parameter's values."
-                )
-            active = (matches & getattr(self, f"activities_{d}")).any(-1)
+        for d, gate in enumerate(self.gates):
             # Set bit d if dependency d is active (``1 << d`` has only bit d set)
-            patterns |= active.long() << d
+            patterns |= gate(x).long() << d
         return patterns
 
     def _fix_inactive(self, x: Tensor, patterns: Tensor) -> Tensor:
