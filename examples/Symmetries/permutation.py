@@ -70,21 +70,21 @@ zz = df_plot["f"].values.reshape(xx.shape)
 line_vals = np.linspace(LBOUND, UBOUND, 2)
 
 # fmt: off
-fig, ax = plt.subplots(figsize=(7.5, 6))
-contour = ax.contourf(xx, yy, zz, levels=50, cmap="viridis")
-fig.colorbar(contour, ax=ax)
-ax.plot(line_vals, line_vals, "r--", alpha=0.5, linewidth=2)
-ax.set_title("Ground Truth: $f(x, y)$ = $f(y, x)$ (Permutation Invariant)")
-ax.set_xlabel("x")
-ax.set_ylabel("y")
-plt.tight_layout()
-plt.show()
+fig, axs = plt.subplot_mosaic(
+    [[".", "truth", "truth", "."], ["No", "No", "Yes", "Yes"]], figsize=(15, 12)
+)
+contour = axs["truth"].contourf(xx, yy, zz, levels=50, cmap="viridis")
+fig.colorbar(contour, ax=axs["truth"])
+axs["truth"].plot(line_vals, line_vals, "r--", alpha=0.5, linewidth=2)
+axs["truth"].set_title("Ground Truth: $f(x, y)$ = $f(y, x)$ (Permutation Invariant)")
+axs["truth"].set_xlabel("x")
+axs["truth"].set_ylabel("y")
 # fmt: on
 
-# The plot at the bottom of this example shows the function we want to minimize. The
-# dashed red line illustrates the permutation invariance, which is similar to a mirror
-# symmetry, just not along any of the parameter axes but along the diagonal. We can
-# also see several local minima.
+# The top panel of the figure at the bottom of this example shows the function we want
+# to minimize. The dashed red line illustrates the permutation invariance, which is
+# similar to a mirror symmetry, just not along any of the parameter axes but along the
+# diagonal. We can also see several local minima.
 
 # Such a situation can be challenging for optimization algorithms if no information
 # about the invariance is considered. BayBE offers several ways to account for it:
@@ -183,12 +183,12 @@ results[["Model", "Constrained"]] = results["Scenario"].str.split("|", expand=Tr
 
 # ## Results
 
-# Let us visualize the optimization process, with and without the constraint:
+# Let us visualize the optimization process, with and without the constraint, in the
+# bottom panels of the figure:
 
-fig, axs = plt.subplots(1, 2, figsize=(15, 6), sharey=True)
-for ax, (constrained, title) in zip(
-    axs, [("No", "Without Constraint"), ("Yes", "With Constraint")]
-):
+axs["Yes"].sharey(axs["No"])
+for constrained, title in [("No", "Without Constraint"), ("Yes", "With Constraint")]:
+    ax = axs[constrained]
     sns.lineplot(
         data=results[results["Constrained"] == constrained],
         x="# Experiments",
@@ -204,6 +204,8 @@ for ax, (constrained, title) in zip(
     ax.set_ylim(ax.get_ylim()[0], 3)
     ax.set_title(title)
 plt.tight_layout()
+if not SMOKE_TEST:
+    fig.savefig("permutation.svg")
 plt.show()
 
 # Each panel compares the four models on one of the search spaces. Comparing the
