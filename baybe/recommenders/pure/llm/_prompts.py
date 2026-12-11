@@ -203,6 +203,39 @@ def _render_row_filter(
     return "\n".join(lines)
 
 
+# NOTE: Expressions wrapping Python callables can have non-deterministic reprs
+#   containing memory addresses. Such expressions are replaced by a fixed note so
+#   that prompts never contain addresses.
+_OPAQUE_EXPRESSION_MARKERS = (
+    "<function",
+    "<lambda",
+    " at 0x",
+    "map_batches(",
+)
+
+
+def _expression_to_prompt_dict(expression: nw.Expr, /) -> dict[str, Any]:
+    """Describe a filter expression for the prompt.
+
+    Args:
+        expression: The filter expression to describe.
+
+    Returns:
+        A JSON-serializable description of the expression.
+    """
+    text = str(expression)
+    if any(marker in text for marker in _OPAQUE_EXPRESSION_MARKERS):
+        return {
+            "type": "Expression",
+            "include": True,
+            "note": (
+                "This filter cannot be displayed. Some configurations that "
+                "satisfy all listed constraints may still be unavailable."
+            ),
+        }
+    return {"type": "Expression", "include": True, "expression": text}
+
+
 def _describe_candidate_filters(
     filters: tuple[Filter, ...], /
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -240,6 +273,8 @@ def _describe_candidate_filters(
                     include=True,
                 )
             )
+        elif isinstance(filter_, nw.Expr):
+            constraint_dicts.append(_expression_to_prompt_dict(filter_))
         elif isinstance(filter_, DiscreteConstraint):
             constraint_dicts.append(to_prompt_dict(filter_))
         else:
@@ -295,10 +330,11 @@ def make_prompt(
 
     The objective, parameters and constraints are included in their serialized form,
     and the transformations used by the objective are described via their docstrings.
-    Dataframe-based candidate filters are rendered as row tables. Measurements and
-    pending experiments are restricted to their parameter and target columns. In
-    addition, a few configurations taken from the search space are included as
-    examples (see :func:`_sample_example_configurations`).
+    Dataframe-based candidate filters are rendered as row tables, and expression
+    filters as best-effort descriptions. Measurements and pending experiments are
+    restricted to their parameter and target columns. In addition, a few
+    configurations taken from the search space are included as examples (see
+    :func:`_sample_example_configurations`).
 
     When ``recovery`` is provided, the prompt is rendered in *recovery* mode: it
     carries the exact same context as the original query and appends a correction

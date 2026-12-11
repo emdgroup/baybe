@@ -3,6 +3,7 @@
 import warnings
 from unittest.mock import MagicMock, patch
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 import pytest
 from pytest import param
@@ -399,12 +400,20 @@ def test_recommend_with_campaign_default_flags():
             ["Cat", "B"],
             id="dataframe",
         ),
+        param(
+            nw.col("Cat") == "B",
+            False,
+            ['"Expression"'],
+            ["ROW-BASED CANDIDATE FILTERS"],
+            None,
+            id="expression",
+        ),
     ],
 )
 def test_recommend_with_candidate_filter(
     filter_, exclude, expected_present, expected_absent, expected_rows
 ):
-    """The recommender supports dataframe candidate filters."""
+    """The recommender supports dataframe and expression candidate filters."""
     filtered = (
         make_discrete_searchspace()
         .discrete.filter(filter_, exclude=exclude)
