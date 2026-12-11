@@ -37,7 +37,9 @@ class LLMRecommender(PureRecommender):
     """Recommender that uses a language model to recommend new experimental points.
 
     Measurements and pending experiments passed to :meth:`recommend` are included in
-    the prompt.
+    the prompt. Candidate filters are described in the prompt as well: dataframe-based
+    filters are rendered as candidate rows, while expression-based filters are described
+    on a best-effort basis.
     """
 
     # Class variables

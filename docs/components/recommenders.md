@@ -145,15 +145,12 @@ authentication, {class}`~baybe.llm.exceptions.LLMCallError` otherwise.
 
 ```{admonition} Limitations
 :class: warning
-The LLM prompt can only describe discrete search spaces that are Cartesian products
-with constraint-based filters, such as those created by
-{meth}`~baybe.searchspace.core.SearchSpace.from_product`. Explicit candidate tables
-(created by {meth}`~baybe.searchspace.discrete.SubspaceDiscrete.from_dataframe` or
-{meth}`~baybe.searchspace.discrete.SubspaceDiscrete.from_simplex`) and spaces filtered
-with Narwhals expressions or dataframe filters are not supported and raise an
-{class}`~baybe.exceptions.IncompatibilityError`. Components whose behavior is defined
-by arbitrary Python callables cannot be described either. Constraints on continuous
-parameters cannot be validated.
+The prompt describes the search space, including its candidate filters, on a
+best-effort basis (see
+{class}`~baybe.recommenders.pure.llm.llm.LLMRecommender`). If the search space or a
+component cannot be represented, recommendation raises an
+{class}`~baybe.exceptions.IncompatibilityError`. Compliance with continuous
+constraints cannot be validated.
 ```
 
 ## Meta Recommenders
