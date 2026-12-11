@@ -1,6 +1,7 @@
 """Tests for LLM prompt construction."""
 
 import inspect
+import json
 
 import narwhals.stable.v2 as nw
 import pandas as pd
@@ -26,6 +27,7 @@ from baybe.parameters import (
     NumericalDiscreteParameter,
 )
 from baybe.recommenders.pure.llm._prompts import (
+    _expression_to_prompt_dict,
     _sample_example_configurations,
     make_prompt,
 )
@@ -405,6 +407,95 @@ def test_make_prompt_row_filters(
     assert rows == expected_rows
     for text in expected_absent:
         assert text not in prompt
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+@pytest.mark.parametrize(
+    ("searchspace", "expected_present", "expected_absent"),
+    [
+        param(
+            _DISCRETE_SS.discrete.filter(nw.col("Cat") == "A").to_searchspace(),
+            ['"type": "Expression"', '"include": true', "col(Cat)"],
+            ["ROW-BASED CANDIDATE FILTERS"],
+            id="simple",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                nw.col("Cat") == "A", exclude=True
+            ).to_searchspace(),
+            ["__invert__", '"include": true'],
+            ["ROW-BASED CANDIDATE FILTERS"],
+            id="negated",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                (nw.col("Cat") == "A").name.map(lambda n: n)
+            ).to_searchspace(),
+            ["This filter cannot be displayed."],
+            ["0x", "name.map", "<lambda", "ROW-BASED CANDIDATE FILTERS"],
+            id="opaque",
+        ),
+    ],
+)
+def test_make_prompt_expression_filters(searchspace, expected_present, expected_absent):
+    """Expression filters are rendered as best-effort constraint descriptions."""
+    prompt = make_prompt(
+        batch_size=1, searchspace=searchspace, experiment_description=_DESCRIPTION
+    )
+    for text in expected_present:
+        assert text in prompt
+    for text in expected_absent:
+        assert text not in prompt
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+def test_expression_to_prompt_dict_opaque():
+    """Opaque callables are replaced by a fixed note without addresses."""
+    result = _expression_to_prompt_dict(
+        nw.col("Cat").map_batches(lambda s: s == "A", return_dtype=nw.Boolean())
+    )
+    assert result["type"] == "Expression"
+    assert result["include"] is True
+    assert "This filter cannot be displayed." in result["note"]
+    assert "expression" not in result
+    assert "0x" not in json.dumps(result)
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+def test_make_prompt_mixed_filters():
+    """Constraints, expressions, and dataframe filters appear in their sections."""
+    searchspace = SearchSpace.from_product(
+        _DISCRETE_SS.parameters,
+        [
+            DiscreteSelectionConstraint(
+                ["Cat"], [SubSelectionCondition(["C"])], exclude=True
+            )
+        ],
+    )
+    searchspace = (
+        searchspace.discrete.filter(nw.col("Cat") == "A")
+        .filter(pd.DataFrame({"Num": [1.0]}), exclude=True)
+        .filter(pd.DataFrame({"Cat": ["B"]}), exclude=True)
+        .to_searchspace()
+    )
+    prompt = make_prompt(
+        batch_size=1, searchspace=searchspace, experiment_description=_DESCRIPTION
+    )
+
+    constraints_start = prompt.index("CONSTRAINTS:")
+    constraints_end = prompt.index("ROW-BASED CANDIDATE FILTERS:")
+    constraints_section = prompt[constraints_start:constraints_end]
+    assert "DiscreteSelectionConstraint" in constraints_section
+    assert "Expression" in constraints_section
+    assert constraints_section.index(
+        "DiscreteSelectionConstraint"
+    ) < constraints_section.index("Expression")
+    assert "Mode:" not in constraints_section
+
+    row_section = _get_row_filter_section(prompt)
+    assert "Expression" not in row_section
+    assert row_section.count("Mode: exclude") == 2
+    assert "\n\nMode: exclude" in row_section
 
 
 @pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
