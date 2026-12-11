@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from functools import partial
-from itertools import product
 
 import narwhals.stable.v2 as nw
 import numpy as np
@@ -275,6 +274,7 @@ def _mixed_scenario() -> tuple[
         pytest.param(_cardinality_scenario, id="cardinality"),
         pytest.param(_sum_scenario, id="sum"),
         pytest.param(_dependencies_scenario, id="dependencies"),
+        pytest.param(_permutation_invariance_scenario, id="permutation_invariance"),
         pytest.param(
             _permutation_invariance_with_dependencies_scenario,
             id="permutation_invariance_with_deps",
@@ -313,54 +313,3 @@ def test_constrained_cartesian_product(scenario, backend):
         )
 
     assert_nw_frame_equal(df_result, df_reference, check_row_order=False)
-
-
-@pytest.mark.parametrize("incremental", [False, True], ids=["full", "incremental"])
-# TODO: The constraint currently groups by value sets, ignoring multiplicities: (a, a,
-# b) and (a, b, b) are treated as equivalent even though they are not permutations. The
-# parametrization is only temporary to show the functioning and non-functioning part of
-# the constraint. Once fixed, remove it and compare sorted tuples only.
-@pytest.mark.parametrize(
-    "make_key",
-    [
-        pytest.param(frozenset, id="legacy-value-sets"),
-        pytest.param(
-            lambda row: tuple(sorted(row)),
-            id="permutations",
-            marks=pytest.mark.xfail(
-                raises=AssertionError,
-                reason="Legacy permutation filtering ignores value multiplicities.",
-                strict=True,
-            ),
-        ),
-    ],
-)
-def test_constrained_cartesian_product_permutation_invariance(
-    backend, incremental, make_key
-):
-    """Retain one valid representative per group in the Cartesian product."""
-    # TODO: Cross-join row order can differ between construction paths, and the
-    # constraint keeps the first representative, so the resulting rows need not be
-    # identical. Because our representatives do not represent the equivalency class in a
-    # deterministic way, this currently prevents a direct comparison of full and
-    # incremental results. Hence, we cannot run this test as a parametrization of
-    # `test_constrained_cartesian_product`. Once representatives are deterministic, move
-    # this scenario back into parametrization.
-    parameters, constraints = _permutation_invariance_scenario()
-    expected = {
-        make_key(row) for row in product(*(p.active_values for p in parameters))
-    }
-
-    with Settings(default_dataframe_backend=backend):
-        result = _make_filtered_cartesian_product(
-            parameters, constraints, incremental=incremental
-        ).collect()
-
-    rows = result.rows()
-    assert all(
-        all(value in p.active_values for p, value in zip(parameters, row, strict=True))
-        for row in rows
-    )
-    classes = [make_key(row) for row in rows]
-    assert len(classes) == len(expected)
-    assert set(classes) == expected

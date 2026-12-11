@@ -105,9 +105,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Polars 2 is now a required dependency
 - Product candidate spaces and simplex expansions are constructed with Polars while
   returning dataframes in the backend configured by the user
-- Discrete filters are now applied by commutativity instead of being reordered by type:
-  commutative (row-wise) filters are applied first and non-commutative filters second,
-  each in their provided order
+- Row-wise constraints are now applied before other constraints. Order is preserved
+  within each group, except during incremental Cartesian-product construction, which may
+  commute row-wise constraints.
+- Dependency and permutation constraints now select the lexicographically smallest
+  available row in each group of equivalent configurations, rather than the first row
 - `SubspaceDiscrete` has been refactored from the ground up: it now holds a `candidates`
   attribute of type `CandidatesProtocol` instead of raw `parameters` and `exp_rep`
   attributes, and `parameters` is now a read-only property delegating to it. The

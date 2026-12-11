@@ -38,7 +38,7 @@ from baybe.constraints.conditions import (
     _TOLERANCE_OPERATORS,
     Condition,
     LogicOperator,
-    SubSelectionCondition,  # noqa: F401 (used in doctests)
+    SubSelectionCondition,
     ThresholdCondition,
     ThresholdOperator,
 )
@@ -104,6 +104,41 @@ def _make_expression_first_occurrence_mask(
     return indexed.select(
         nw.col("_row").is_in(unique_rows).alias("matching")
     ).get_column("matching")
+
+
+def _make_lexicographic_mask(
+    df: nw.DataFrame, make_mask: Callable[[nw.DataFrame], nw.Series], /
+) -> nw.Series:
+    """Apply a mask function to rows sorted lexicographically.
+
+    Columns are compared by name in alphabetical order; categorical values are
+    compared as strings. Ties between identical rows are resolved by their original
+    position. The resulting mask is mapped back to the original row order.
+
+    Args:
+        df: The dataframe to sort before applying the mask function.
+        make_mask: A function that returns a Boolean mask for its input dataframe.
+
+    Returns:
+        A Boolean mask aligned with the original dataframe order.
+    """
+    schema = df.schema
+    columns = sorted(df.columns)
+    keys = df.select(
+        (
+            nw.col(name).cast(nw.String)
+            if isinstance(schema[name], (nw.Categorical, nw.Enum))
+            else nw.col(name)
+        ).alias(str(i))
+        for i, name in enumerate(columns)
+    ).with_row_index("_row")
+    order = keys.sort([*(str(i) for i in range(len(columns))), "_row"])
+    indices = order.get_column("_row").to_list()
+    selected = make_mask(df[indices]).to_list()
+    mask = [False] * len(indices)
+    for index, keep in zip(indices, selected, strict=True):
+        mask[index] = keep
+    return nw.new_series("matching", mask, dtype=nw.Boolean, backend=df.implementation)
 
 
 # >>>>>>>>>> Deprecation
@@ -184,6 +219,14 @@ class DiscreteSelectionConstraint(DiscreteFilteringConstraint):
                 f"condition per parameter, but got {len(conditions)} conditions for "
                 f"{len(self.parameters)} parameters."
             )
+
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return all(
+            type(condition) in (SubSelectionCondition, ThresholdCondition)
+            for condition in self.conditions
+        )
 
     @override
     def _can_evaluate(self, available: set[str], /) -> bool:
@@ -345,6 +388,11 @@ class DiscreteLinearConstraint(DiscreteFilteringConstraint):
                 f"'{self.operator}'."
             )
 
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
+
     @override
     def _to_matching_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
         validate_all_instance(
@@ -489,6 +537,11 @@ class DiscreteProductConstraint(DiscreteFilteringConstraint):
                 f"operator '{self.operator}'."
             )
 
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
+
     @override
     def _to_matching_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
         validate_all_instance(
@@ -605,6 +658,11 @@ class DiscreteRepetitionLimitConstraint(DiscreteFilteringConstraint):
                 f"constraint, but got {self.n_max_repetitions}."
             )
 
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
+
     @override
     def _can_evaluate(self, available: set[str], /) -> bool:
         n_available = len(available & set(self.parameters))
@@ -694,7 +752,8 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
 
     For instance some parameters might only be relevant when another parameter has a
     certain value (e.g. parameter switch is 'on'). All dependencies must be declared in
-    a single constraint.
+    a single constraint. Each group of equivalent rows retains the lexicographically
+    smallest available row, comparing columns in alphabetical order.
 
     Examples:
         >>> import pandas as pd
@@ -715,7 +774,7 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
         >>> constraint(df)
           Switch  Temp
         0     on   100
-        1    off   200
+        2    off   100
     """
 
     conditions: tuple[Condition, ...] = field(
@@ -846,6 +905,10 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
+        return _make_lexicographic_mask(df, self._make_first_occurrence_matching_mask)
+
+    def _make_first_occurrence_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
+        """Identify the first row per dependency key in the given order."""
         schema = df.schema
         dependencies = self._affected_dependencies()
         other = [name for name in df.columns if name not in self._required_parameters]
@@ -887,23 +950,25 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
 
     More precisely, this means that, ``(val_from_param1, val_from_param2)`` is
     equivalent to ``(val_from_param2, val_from_param1)``. Permuted columns must have
-    the same dtype, as must the columns of any linked permutation group.
+    the same dtype, as must the columns of any linked permutation group. Each
+    group of equivalent rows retains the lexicographically smallest available row,
+    comparing columns in alphabetical order.
 
     *Note:* This constraint is evaluated during creation. In the future it might also be
     evaluated during modeling to make use of the invariance.
 
     Examples:
         >>> import pandas as pd
-        >>> df = pd.DataFrame({"A": ["x", "y", "z"], "B": ["y", "x", "x"]})
+        >>> df = pd.DataFrame({"A": ["y", "x", "z"], "B": ["x", "y", "x"]})
         >>> df
            A  B
-        0  x  y
-        1  y  x
+        0  y  x
+        1  x  y
         2  z  x
         >>> constraint = DiscretePermutationInvarianceConstraint(parameters=["A", "B"])
         >>> constraint(df)
            A  B
-        0  x  y
+        1  x  y
         2  z  x
     """
 
@@ -942,7 +1007,7 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
         #  sentinel/null values have been introduced instead of arbitrarily keeping one
         #  concrete row.
         # With exclude=True, all parameters must be present to identify the one
-        # canonical kept row (due to keep='first' in the deduplication). This is to
+        # canonical kept row. This is to
         # make the result consistent with the kept row in the exclude=False case.
         if self.exclude:
             return self._required_parameters <= available
@@ -964,6 +1029,10 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
         _validate_same_dtypes(df.schema, self.parameters)
         if self.dependencies is not None:
             _validate_same_dtypes(df.schema, self.dependencies.parameters)
+        return _make_lexicographic_mask(df, self._make_first_occurrence_matching_mask)
+
+    def _make_first_occurrence_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
+        """Identify the first row per permutation key in the given order."""
         columns = df.columns
         params = [name for name in self.parameters if name in columns]
         params_idx = [columns.index(name) for name in params]
@@ -1093,6 +1162,11 @@ class DiscreteCardinalityConstraint(  # pyrefly: ignore[invalid-inheritance]
 
     numerical_only: ClassVar[bool] = True
     # See base class.
+
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
 
     @override
     def _can_evaluate(self, available: set[str], /) -> bool:

@@ -198,23 +198,20 @@ def _is_filter(x: Any, /) -> bool:
     return isinstance(x, nw.Expr | DiscreteFilteringConstraint) or is_into_dataframe(x)
 
 
-def _is_commutative_filter(filter_: Filter, /) -> bool:
-    """Indicate whether a filter commutes with other row-wise filters."""
-    if isinstance(filter_, DiscreteFilteringConstraint):
-        return filter_._has_expression_implementation
-    return True
-
-
 def _partition_filters(
     filters: Sequence[Filter], /
 ) -> tuple[list[Filter], list[Filter]]:
-    """Partition filters by commutativity, preserving their given order."""
-    commutative: list[Filter] = []
-    non_commutative: list[Filter] = []
+    """Partition filters for row-wise-first application, preserving group order."""
+    rowwise: list[Filter] = []
+    other: list[Filter] = []
     for filter_ in filters:
-        target = commutative if _is_commutative_filter(filter_) else non_commutative
-        target.append(filter_)
-    return commutative, non_commutative
+        if (
+            isinstance(filter_, DiscreteFilteringConstraint) and filter_._is_rowwise
+        ) or is_into_dataframe(filter_):
+            rowwise.append(filter_)
+        else:
+            other.append(filter_)
+    return rowwise, other
 
 
 def _validate_filter_types(*filters: Filter) -> None:
@@ -847,8 +844,8 @@ def _filter_dataframe(
     """Filter a lazyframe based on one or more filter criteria.
 
     Multiple filters are combined conjunctively (logical AND), mirroring
-    :meth:`narwhals.stable.v2.LazyFrame.filter`. Commutative filters are applied
-    before non-commutative filters, preserving the provided order within each group.
+    :meth:`narwhals.stable.v2.LazyFrame.filter`. Row-wise filters are applied first,
+    followed by the other filters. The provided order is preserved within each group.
 
     Args:
         lf: The lazyframe to be filtered.
@@ -859,8 +856,8 @@ def _filter_dataframe(
     Returns:
         The filtered lazyframe.
     """
-    commutative, non_commutative = _partition_filters(filters)
-    matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
+    rowwise, other = _partition_filters(filters)
+    matched = functools.reduce(_apply_filter, [*rowwise, *other], lf)
     if not exclude:
         return matched
     return _join_with_aligned_dtypes(lf, matched, lf.columns, how="anti")
