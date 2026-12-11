@@ -75,7 +75,7 @@ def test_recommend_happy_path(searchspace_factory, batch_size):
 
 @pytest.fixture(name="fixed_examples")
 def fixture_fixed_examples():
-    """Fix the randomly sampled example configurations to make prompts comparable."""
+    """Fix the example configurations to make prompts comparable."""
     with patch(
         "baybe.recommenders.pure.llm._prompts._sample_example_configurations",
         return_value=pd.DataFrame({"Example": [1]}),

@@ -2,6 +2,7 @@
 
 import inspect
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 import pytest
 from pytest import param
@@ -267,6 +268,18 @@ _MIXTURE_NAMES = ["a", "b", "c"]
     ("searchspace", "n_expected"),
     [
         param(_DISCRETE_SS, 3, id="discrete"),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                pd.DataFrame({"Cat": ["A"]}), exclude=True
+            ).to_searchspace(),
+            3,
+            id="dataframe_filtered",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(nw.col("Num") == 2.0).to_searchspace(),
+            3,
+            id="expression_filtered",
+        ),
         param(
             SearchSpace.from_product([CategoricalParameter("Cat", ("A", "B"))]),
             2,

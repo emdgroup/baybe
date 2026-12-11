@@ -18,14 +18,13 @@ from baybe.searchspace import SearchSpace
 from baybe.searchspace.candidates import NullCandidates, ProductCandidates
 from baybe.transformations.base import Transformation
 from baybe.utils.basic import get_subclasses, is_all_instance
-from baybe.utils.random import _make_random_seed
 
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import IntoDataFrameT
 
     from baybe.objectives.base import Objective
 
-# The number of configurations sampled from the search space as examples
+# The number of configurations taken from the search space as examples
 _N_EXAMPLE_CONFIGURATIONS = 3
 
 _PROMPT_TEMPLATE = """\
@@ -153,26 +152,28 @@ def _describe_transformations(objective_json: str, /) -> str | None:
 
 
 def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
-    """Sample configurations from the search space to serve as examples in the prompt.
+    """Select configurations from the search space to serve as examples in the prompt.
 
-    The discrete part is drawn from the currently selectable candidates and the
-    continuous part uniformly from the continuous subspace, respecting its constraints.
+    The discrete part consists of the first currently selectable candidates and the
+    continuous part is sampled uniformly from the continuous subspace.
 
     Args:
-        searchspace: The search space to sample from.
+        searchspace: The search space to select from.
 
     Returns:
-        Up to :data:`_N_EXAMPLE_CONFIGURATIONS` configurations. Fewer are returned if
-        fewer discrete candidates are selectable.
+        Up to :data:`_N_EXAMPLE_CONFIGURATIONS` configurations.
     """
     n = _N_EXAMPLE_CONFIGURATIONS
     if searchspace.discrete.is_empty:
         return searchspace.continuous.sample_uniform(n)
 
-    candidates = searchspace.discrete._get_candidates().collect().to_pandas()
-    discrete = candidates.sample(
-        min(n, len(candidates)), random_state=_make_random_seed()
-    ).reset_index(drop=True)
+    discrete = (
+        searchspace.discrete._get_candidates()
+        .head(n)
+        .collect()
+        .to_pandas()
+        .reset_index(drop=True)
+    )
     continuous = searchspace.continuous.sample_uniform(len(discrete))
     return pd.concat([discrete, continuous], axis=1)
 
@@ -196,7 +197,7 @@ def make_prompt(
     The objective, parameters and constraints are included in their serialized form,
     and the transformations used by the objective are described via their docstrings.
     Measurements and pending experiments are restricted to their parameter and target
-    columns. In addition, a few configurations sampled from the search space are
+    columns. In addition, a few configurations taken from the search space are
     included as examples (see :func:`_sample_example_configurations`).
 
     When ``recovery`` is provided, the prompt is rendered in *recovery* mode: it
