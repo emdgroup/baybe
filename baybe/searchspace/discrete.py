@@ -781,15 +781,17 @@ class SubspaceDiscrete(SerialMixin):
         return bool(self.batch_constraints)
 
     def _make_subset_keys(self) -> nw.LazyFrame:
-        """Create a lazy frame of distinct subset keys."""
+        """Create a lazy frame of distinct subset keys in lexicographic order."""
         names = [constraint.parameters[0] for constraint in self.batch_constraints]
-        return self._get_candidates().select(names).unique()
+        return self._get_candidates().select(names).unique().sort(names)
 
     def _make_subset(self, key: nw.DataFrame, /) -> Self:
         """Create the subset identified by the given subset key."""
         return self.filter(_DataFrameConstraint.from_dataframe(key))
 
-    def iter_subsets(self, *, mode: IterationMode = "ordered") -> Iterator[Self]:
+    def iter_subsets(  # noqa: DOC201, DOC405
+        self, *, mode: IterationMode = "ordered"
+    ) -> Iterator[Self]:
         """Yield each non-empty candidate subset.
 
         Yields nothing when there is no subset structure.

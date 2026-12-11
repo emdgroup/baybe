@@ -344,7 +344,7 @@ class SearchSpace(SerialMixin):
             self.discrete._has_subset_structure or self.continuous._has_subset_structure
         )
 
-    def _iter_subset_pairs(
+    def _iter_subset_pairs(  # noqa: DOC201, DOC405
         self,
         *,
         mode: IterationMode = "ordered",
@@ -384,9 +384,7 @@ class SearchSpace(SerialMixin):
         n_discrete_subsets = (
             len(discrete_keys)
             if discrete_keys is not None
-            else int(
-                self.discrete.is_empty or self.discrete._has_candidates()
-            )
+            else int(self.discrete.is_empty or self.discrete._has_candidates())
         )
         if not n_discrete_subsets:
             return
@@ -419,9 +417,7 @@ class SearchSpace(SerialMixin):
                         self.discrete
                         if discrete_keys is None
                         else self.discrete._make_subset(
-                            discrete_keys[
-                                discrete_subset_idx : discrete_subset_idx + 1
-                            ]
+                            discrete_keys[discrete_subset_idx : discrete_subset_idx + 1]
                         ),
                         self.continuous._get_nth_inactive_combination(
                             continuous_subset_idx
