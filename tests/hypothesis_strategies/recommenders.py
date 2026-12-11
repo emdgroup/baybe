@@ -11,12 +11,14 @@ from baybe.recommenders.pure.bayesian.base import BayesianRecommender
 from baybe.recommenders.pure.bayesian.botorch import BotorchRecommender
 from baybe.recommenders.pure.llm.llm import LLMRecommender
 from baybe.recommenders.pure.nonpredictive.base import NonPredictiveRecommender
+from baybe.recommenders.pure.tfpr import TFPRRecommender
 from baybe.utils.basic import get_subclasses
 from baybe.utils.sampling_algorithms import DiscreteSamplingMethod
 from tests.hypothesis_strategies.acquisition import acquisition_functions
 from tests.hypothesis_strategies.basic import finite_floats
 from tests.hypothesis_strategies.surrogates import gaussian_process_surrogates
 from tests.hypothesis_strategies.symmetries import symmetries
+from tests.hypothesis_strategies.targets import target_names as target_name_strategy
 
 _litellm_arg_keys = st.text(min_size=1).filter(lambda k: k not in RESERVED_LITELLM_KEYS)
 
@@ -38,6 +40,28 @@ def llm_recommenders(draw: st.DrawFn):
             st.dictionaries(keys=_litellm_arg_keys, values=_litellm_arg_values)
         ),
     )
+
+
+@st.composite
+def tfpr_recommenders(draw: st.DrawFn):
+    """Generate ``TFPRRecommender`` instances with varied settings."""
+    target_names = draw(st.lists(target_name_strategy, min_size=2, unique=True))
+    recommender = TFPRRecommender(
+        optimism_lambda=draw(finite_floats(min_value=0.0, max_value=10.0)),
+        top_fraction=draw(
+            st.none() | finite_floats(min_value=0.0, max_value=1.0, exclude_min=True)
+        ),
+        dominance_threshold=draw(
+            finite_floats(min_value=0.5, max_value=1.0, exclude_max=True)
+        ),
+    )
+    weights = {n: finite_floats(min_value=0.0, max_value=10.0) for n in target_names}
+    tolerances = {n: finite_floats(min_value=0.0, max_value=1.0) for n in target_names}
+    recommender._weights = draw(
+        st.none() | st.fixed_dictionaries(weights).filter(lambda dct: any(dct.values()))
+    )
+    recommender._tolerances = draw(st.none() | st.fixed_dictionaries(tolerances))
+    return recommender
 
 
 def botorch_recommenders():
@@ -95,6 +119,7 @@ _RECOMMENDERS_EXCLUDED_FROM_AUTOTEST = {LLMRecommender}
 _RECOMMENDER_STRATEGIES = {
     BotorchRecommender: botorch_recommenders,
     NaiveHybridSpaceRecommender: naive_hybrid_recommenders,
+    TFPRRecommender: tfpr_recommenders,
 }
 """Strategies for recommenders with non-trivial configurations.
 

@@ -7,8 +7,11 @@ import pandas as pd
 import pytest
 from pytest import param
 
+from baybe import Campaign
 from baybe.acquisition.base import AcquisitionFunction
 from baybe.exceptions import IncompatibleAcquisitionFunctionError, UnusedObjectWarning
+from baybe.objectives.base import Objective
+from baybe.parameters import NumericalDiscreteParameter
 from baybe.recommenders import (
     BotorchRecommender,
     FPSRecommender,
@@ -18,7 +21,7 @@ from baybe.recommenders import (
     PAMClusteringRecommender,
     TwoPhaseMetaRecommender,
 )
-from baybe.searchspace.core import SearchSpaceType
+from baybe.searchspace.core import SearchSpace, SearchSpaceType
 from baybe.settings import Settings
 from baybe.utils.basic import get_subclasses
 from baybe.utils.dataframe import add_parameter_noise
@@ -205,3 +208,36 @@ def test_invalid_input(
             measurements=fake_measurements,
             pending_experiments=fake_pending_experiments,
         )
+
+
+class _PendingSpyRecommender:
+    """A recommender implementing only the protocol, recording pending experiments."""
+
+    def __init__(self) -> None:
+        self.pending_experiments: pd.DataFrame | None = None
+
+    def recommend(
+        self,
+        batch_size: int,
+        searchspace: SearchSpace,
+        objective: Objective | None = None,
+        measurements: pd.DataFrame | None = None,
+        pending_experiments: pd.DataFrame | None = None,
+    ) -> pd.DataFrame:
+        """Record the pending experiments and return the first candidates."""
+        self.pending_experiments = pending_experiments
+        return searchspace.discrete.exp_rep.iloc[:batch_size]
+
+
+def test_protocol_recommenders_receive_pending_experiments():
+    """Campaigns pass pending experiments to recommenders implementing the protocol."""
+    recommender = _PendingSpyRecommender()
+    campaign = Campaign(
+        NumericalDiscreteParameter("p", [0, 1, 2]).to_searchspace(),
+        recommender=recommender,
+    )
+
+    campaign.recommend(1, pending_experiments=pd.DataFrame({"p": [1]}))
+
+    assert recommender.pending_experiments is not None
+    assert recommender.pending_experiments["p"].tolist() == [1]

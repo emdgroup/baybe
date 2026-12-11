@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an x- or a y-coordinate instead of silently creating an invalid transformation
 
 ### Added
+- `TFPRRecommender` for fast ranking-based optimization of `ParetoObjective`s in
+  discrete search spaces via Top-Fraction Pareto Ranking, with configurable optimism,
+  top fraction, and dominance threshold
+- `SurrogateRecommender` as common base class of all recommenders relying on a
+  surrogate model, including `BayesianRecommender` and `TFPRRecommender`
+- Streamlit dashboard for exploring the settings of the `TFPRRecommender`
+- `supports_pending_experiments` class variable indicating whether a pure recommender
+  can make use of pending experiments
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
 - `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
   learning, selectable via `override_transfer_learning_mode="RGPE"` on a `TaskParameter`
@@ -95,6 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed `exclusion_constraints` example to `selection_constraints`
 - `DiscreteProductConstraint` now uses `operator`/`rhs`/`tolerance` instead of
   `condition`
+- `Campaign` passes pending experiments only to pure recommenders whose
+  `supports_pending_experiments` flag is set, instead of withholding them only from
+  non-predictive recommenders. Custom subclasses of `PureRecommender` that use pending
+  experiments need to set the flag
 
 ### Deprecations
 - `DiscreteExcludeConstraint` in favor of
