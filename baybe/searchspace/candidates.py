@@ -5,12 +5,13 @@ from __future__ import annotations
 import gc
 import warnings
 from collections.abc import Collection
-from typing import Protocol, assert_never, runtime_checkable
+from typing import Protocol, assert_never, get_args, runtime_checkable
 
 import narwhals.stable.v2 as nw
 from attr.validators import deep_iterable, instance_of, min_len
 from attrs import Attribute, cmp_using, define, evolve, field
 from narwhals.stable.v2.dependencies import is_into_dataframe
+from narwhals.typing import LazyAllowed
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
@@ -208,13 +209,16 @@ class ProductCandidates(CandidatesProtocol):
         # TODO: Complementing a conjunction of row-wise filters amounts to a
         #   disjunction (De Morgan), which is not yet expressible symbolically.
         #   A composite constraint could close this gap; until then, use a lazy table.
-        warnings.warn(
-            "Setting 'exclude=True' with multiple filters currently requires "
-            "eager materialization of the Cartesian product for non-lazy dataframe "
-            "backends, which can result in significant computational overhead.",
-            UserWarning,
-            stacklevel=2,
-        )
+        backend = active_settings.default_dataframe_backend
+        if backend not in get_args(LazyAllowed):
+            warnings.warn(
+                "Setting 'exclude=True' with multiple filters on an eager-only backend "
+                f"like '{backend}' currently requires eager materialization of product "
+                "spaces before applying the exclusion filters, which can result in "
+                "significant computational overhead.",
+                UserWarning,
+                stacklevel=2,
+            )
         return _filter_candidates(self, *filters, exclude=exclude)
 
     @override
