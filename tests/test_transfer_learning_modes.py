@@ -106,9 +106,9 @@ def fixture_no_fit(request):
         patched.assert_called()
 
 
-_REDUCED_SEARCHSPACE_UNSUPPORTED = pytest.mark.xfail(
+_RAW_KERNEL_UNSUPPORTED = pytest.mark.xfail(
     raises=IncompatibleOverrideError,
-    reason="Factories requiring the comp rep of the reduced search space",
+    reason="Kernel factories returning raw GPyTorch kernels cannot exclude the task",
 )
 
 _BOTORCH_PRESET_UNAVAILABLE = pytest.mark.skipif(
@@ -119,9 +119,9 @@ _BOTORCH_PRESET_UNAVAILABLE = pytest.mark.skipif(
 _SURROGATE_FACTORIES = [
     # The default kernel is reduced by a dedicated code path
     param(GaussianProcessSurrogate, id="default"),
-    # Other kernel factories are called on the reduced search space. Hvarfner
-    # components change with the number of tasks, revealing whether they also
-    # received the reduced search space.
+    # Other kernel factories are called on the search space without the task
+    # parameter. Hvarfner components change with the number of tasks, revealing
+    # whether they also received the search space without the task parameter.
     param(
         partial(
             GaussianProcessSurrogate,
@@ -138,15 +138,15 @@ _SURROGATE_FACTORIES = [
     param(
         partial(GaussianProcessSurrogate.from_preset, "HVARFNER"),
         id="HVARFNER",
-        marks=_REDUCED_SEARCHSPACE_UNSUPPORTED,
+        marks=_RAW_KERNEL_UNSUPPORTED,
     ),
     param(
         partial(GaussianProcessSurrogate.from_preset, "BOTORCH"),
         id="BOTORCH",
-        marks=[_BOTORCH_PRESET_UNAVAILABLE, _REDUCED_SEARCHSPACE_UNSUPPORTED],
+        marks=[_BOTORCH_PRESET_UNAVAILABLE, _RAW_KERNEL_UNSUPPORTED],
     ),
 ]
-"""Surrogate factories whose components must be made for the reduced search space."""
+"""Surrogate factories whose components must be made without the task parameter."""
 
 
 @pytest.mark.usefixtures("no_fit")

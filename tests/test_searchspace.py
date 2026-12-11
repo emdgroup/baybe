@@ -33,6 +33,7 @@ from baybe.parameters import (
     NumericalDiscreteParameter,
     TaskParameter,
 )
+from baybe.parameters.selectors import TypeSelector
 from baybe.searchspace import (
     SearchSpace,
     SearchSpaceType,
@@ -388,6 +389,27 @@ def test_hyperrectangle_searchspace_creation():
 
     assert searchspace.type == SearchSpaceType.CONTINUOUS
     assert searchspace.parameters == parameters
+
+
+@pytest.mark.parametrize(
+    ("name_or_selector", "expected"),
+    [
+        pytest.param("x", 1, id="name-continuous"),
+        pytest.param("Color", 2, id="name-categorical"),
+        pytest.param(TypeSelector([NumericalContinuousParameter]), 1, id="selector"),
+        pytest.param(lambda _: True, 4, id="all"),
+    ],
+)
+def test_get_n_comp_rep_columns(name_or_selector, expected):
+    """The number of comp-rep columns is counted per parameter selection."""
+    searchspace = SearchSpace.from_product(
+        [
+            CategoricalParameter("Color", ["red", "blue"]),
+            NumericalContinuousParameter("x", (0.0, 1.0)),
+            TaskParameter("Task", ["A", "B"]),
+        ]
+    )
+    assert searchspace._get_n_comp_rep_columns(name_or_selector) == expected
 
 
 def test_invalid_constraint_parameter_combos():
