@@ -153,11 +153,12 @@ class LLMRecommender(PureRecommender):
             LLMAuthenticationError: If authentication with the language model
                 provider fails.
             LLMCallError: If the call fails for another reason (e.g. network, rate
-                limiting, timeout, unknown model) before a response is produced.
+                limiting, timeout, unknown model, or arguments rejected by the
+                provider) before a response is produced.
             LLMRecoveryFailedError: If the response cannot be turned into a valid
                 recommendation batch, even after a recovery attempt.
-            ValueError: If ``batch_size`` is smaller than 1 or the LiteLLM
-                arguments are invalid.
+            ValueError: If ``batch_size`` is smaller than 1 or the LiteLLM arguments
+                contain a reserved key.
 
         Warns:
             LLMResponseWarning: If the search space contains continuous constraints
