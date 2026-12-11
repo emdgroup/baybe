@@ -125,17 +125,17 @@ def test_measurement_augmentation(
 @pytest.mark.parametrize("mixed", [True, False])
 def test_continuous_dependency_augmentation(n_points, mixed):
     """Dependency augmentation with continuous affected parameters works correctly."""
-    df = pd.DataFrame({"n1": [1, 0], "cat1": ["a", "b"], "c1": [1, 2]})
+    df = pd.DataFrame({"n1": [1, 0, 0.1], "cat1": ["a", "b", "a"], "c1": [1, 2, 3]})
     ps = [
         NumericalDiscreteParameter("n1", (0, 0.5, 1.0)),
         CategoricalParameter("cat1", ("a", "b", "c")),
         NumericalContinuousParameter("c1", (0, 10)),
     ]
 
-    # Model "Affected parameters only matter if n1 is > 0"
+    # Model "Affected parameters only matter if n1 is > 0.2"
     s = DependencySymmetry(
         "n1",
-        condition=ThresholdCondition(0.0, ">"),
+        condition=ThresholdCondition(0.2, ">"),
         affected_parameter_names=("cat1", "c1") if mixed else ("c1",),
         n_discretization_points=n_points,
     )
@@ -143,8 +143,9 @@ def test_continuous_dependency_augmentation(n_points, mixed):
     dfa = s.augment_measurements(df, searchspace)
 
     # Calculate expectation. The first row is not affected and contributes one point.
-    # The second row is degenerate and contributes `n_points` values for c1 and 3
-    # values for cat1 (if part of the symmetry).
-    n_expected = 1 + n_points * (3 if mixed else 1)
+    # The other two rows are degenerate (the last one off the value grid) and each
+    # contribute `n_points` values for c1 and 3 values for cat1 (if part of the
+    # symmetry).
+    n_expected = 1 + 2 * n_points * (3 if mixed else 1)
 
     assert len(dfa) == n_expected
