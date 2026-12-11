@@ -1,7 +1,10 @@
 """Custom GPyTorch components."""
 
-from collections.abc import Sequence
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
 from functools import reduce
+from typing import TYPE_CHECKING
 
 import torch
 from botorch.models.multitask import _compute_multitask_mean
@@ -16,6 +19,9 @@ from linear_operator.operators import LinearOperator
 from torch import Tensor
 from torch.nn import Module, ModuleList
 from typing_extensions import override
+
+if TYPE_CHECKING:
+    from baybe.constraints.conditions import ThresholdOperator
 
 
 class HadamardConstantMean(Mean):
@@ -211,6 +217,51 @@ class SelectionGate(Module):
         return (deviations == 0).any(-1)
 
 
+_THRESHOLD_COMPARISONS: dict[str, Callable[[Tensor, float, float], Tensor]] = {
+    "<": lambda value, threshold, _: value < threshold,
+    "<=": lambda value, threshold, _: value <= threshold,
+    ">": lambda value, threshold, _: value > threshold,
+    ">=": lambda value, threshold, _: value >= threshold,
+    "=": lambda value, threshold, tolerance: (value - threshold).abs() <= tolerance,
+    "==": lambda value, threshold, tolerance: (value - threshold).abs() <= tolerance,
+    "!=": lambda value, threshold, tolerance: (value - threshold).abs() > tolerance,
+}
+"""The comparisons of the threshold operators, with the tolerance as third argument."""
+
+
+class ThresholdGate(Module):
+    """The activity of a dependency whose condition compares to a threshold.
+
+    The comparison is evaluated on the actual input value, so that any value of the
+    causing parameter is supported, including measurements off its value grid.
+
+    Args:
+        column: The input column of the causing parameter.
+        operator: The comparison operator.
+        threshold: The threshold, normalized like the model inputs.
+        tolerance: The tolerance of the (in)equality operators, normalized like the
+            model inputs.
+    """
+
+    def __init__(
+        self,
+        column: int,
+        operator: ThresholdOperator,
+        threshold: float,
+        tolerance: float,
+    ):
+        super().__init__()
+        self.column = column
+        self.operator = operator
+        self.threshold = threshold
+        self.tolerance = tolerance
+
+    @override
+    def forward(self, x: Tensor, /) -> Tensor:
+        compare = _THRESHOLD_COMPARISONS[self.operator]
+        return compare(x[..., self.column], self.threshold, self.tolerance)
+
+
 class DependencyGatedKernel(Kernel):
     """A kernel ignoring the affected parameters of inactive dependencies.
 
@@ -237,8 +288,9 @@ class DependencyGatedKernel(Kernel):
     equivalent to dropping them. This is validated by
     :func:`~baybe.surrogates.gaussian_process._symmetry.make_symmetric_kernel`.
 
-    The activity of each dependency is determined by a gate, e.g. a
-    :class:`SelectionGate`.
+    The activity of each dependency is determined by a gate, which either matches the
+    causing value against a set of values (:class:`SelectionGate`) or compares it to a
+    threshold (:class:`ThresholdGate`).
 
     Note:
         Shapes and indices use the following symbols: ``n`` and ``m`` are the numbers

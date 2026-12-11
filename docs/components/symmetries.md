@@ -94,9 +94,10 @@ hyperparameters found during model fitting.
 * The kernel must be able to treat permuted parameters alike. For instance, permuted
   parameters with different kernel overrides or a kernel restricted to only some of
   them raise an error.
-* For dependencies, the computational representation of the causing parameter must
-  reveal whether a dependency is active, which can be violated by decorrelated
-  encodings.
+* For dependencies with a selection condition, the computational representation of
+  the causing parameter must reveal whether a dependency is active, which can be
+  violated by decorrelated encodings. Threshold conditions are evaluated on the actual
+  value of the causing parameter, including measurements off its value grid.
 * Kernels acting on parameters affected by a dependency must be stationary (as
   determined by GPyTorch's `is_stationary`), since only then fixing their values is
   equivalent to dropping them.

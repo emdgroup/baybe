@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from baybe.constraints.conditions import SubSelectionCondition, ThresholdCondition
 from baybe.exceptions import IncompatibleSearchSpaceError
 from baybe.parameters.base import DiscreteParameter
 from baybe.settings import active_settings
@@ -486,7 +487,9 @@ def _make_dependency_gate(
         For a one-hot encoded causing parameter ``switch`` with values
         ``("off1", "off2", "on")`` and the condition ``switch == "on"``, the result
         contains the columns of the affected parameters and a selection gate with the
-        normalized encoding of ``"on"``.
+        normalized encoding of ``"on"``. For a numerical causing parameter ``f`` and the
+        condition ``f > 0.5``, it contains a threshold gate comparing the normalized
+        value of ``f`` with the normalized threshold.
 
     Args:
         symmetry: The dependency symmetry.
@@ -494,43 +497,80 @@ def _make_dependency_gate(
         input_transform: The transform normalizing the kernel inputs.
 
     Raises:
+        ValueError: If a threshold condition is applied to a non-numerical parameter.
         IncompatibleSearchSpaceError: If an active and an inactive value of the causing
             parameter share the same computational representation.
+        TypeError: If the condition type is not supported.
 
     Returns:
         The columns of the affected parameters and the activity gate.
     """
     import torch
 
-    from baybe.surrogates.gaussian_process.components._gpytorch import SelectionGate
+    from baybe.surrogates.gaussian_process.components._gpytorch import (
+        SelectionGate,
+        ThresholdGate,
+    )
 
     name = symmetry.parameter_names[0]  # The causing parameter comes first
     (parameter,) = searchspace.get_parameters_by_name((name,))
     assert isinstance(parameter, DiscreteParameter)  # ensured by symmetry validation
     columns = list(searchspace.get_comp_rep_parameter_indices(name))
-    representation = parameter.comp_df.loc[
-        list(parameter.values), [searchspace.comp_rep_columns[i] for i in columns]
-    ]
-    encodings = _normalize(
-        representation,
-        columns,
-        len(searchspace.comp_rep_columns),
-        input_transform,
-    )
-    activities = torch.tensor(
-        symmetry.condition.evaluate(pd.Series(parameter.values)).to_numpy(dtype=bool)
-    )
-
-    identical = (encodings[:, None] == encodings[None]).all(-1)
-    if (identical & (activities[:, None] != activities[None])).any():
-        raise IncompatibleSearchSpaceError(
-            f"The causing parameter '{name}' of a '{symmetry.__class__.__name__}' has "
-            f"active and inactive values with identical computational representations, "
-            f"so that the activity of the dependency cannot be determined by the model."
-        )
+    n_columns = len(searchspace.comp_rep_columns)
     affected_columns = [
         i
         for n in symmetry.affected_parameter_names
         for i in searchspace.get_comp_rep_parameter_indices(n)
     ]
-    return affected_columns, SelectionGate(columns, encodings[activities])
+
+    match condition := symmetry.condition:
+        case ThresholdCondition():
+            # The single column of a numerical parameter holds its value, so the
+            # threshold can be normalized like the model inputs
+            if not parameter.is_numerical:
+                raise ValueError(
+                    f"The threshold condition of a '{symmetry.__class__.__name__}' "
+                    f"requires a numerical causing parameter, but '{name}' is not."
+                )
+            threshold = _normalize(
+                condition.threshold, columns, n_columns, input_transform
+            )
+            # Normalization is affine, so the tolerance maps to a difference of values
+            shifted = _normalize(
+                condition.threshold + (condition.tolerance or 0.0),
+                columns,
+                n_columns,
+                input_transform,
+            )
+            gate = ThresholdGate(
+                columns[0],
+                condition.operator,
+                threshold.item(),
+                (shifted - threshold).item(),
+            )
+            return affected_columns, gate
+
+        case SubSelectionCondition():
+            representation = parameter.comp_df.loc[
+                list(parameter.values),
+                [searchspace.comp_rep_columns[i] for i in columns],
+            ]
+            encodings = _normalize(representation, columns, n_columns, input_transform)
+            activities = torch.tensor(
+                condition.evaluate(pd.Series(parameter.values)).to_numpy(dtype=bool)
+            )
+            identical = (encodings[:, None] == encodings[None]).all(-1)
+            if (identical & (activities[:, None] != activities[None])).any():
+                raise IncompatibleSearchSpaceError(
+                    f"The causing parameter '{name}' of a "
+                    f"'{symmetry.__class__.__name__}' has active and inactive values "
+                    f"with identical computational representations, so that the "
+                    f"activity of the dependency cannot be determined by the model."
+                )
+            return affected_columns, SelectionGate(columns, encodings[activities])
+
+        case _:
+            raise TypeError(
+                f"Conditions of type '{type(condition).__name__}' are not supported by "
+                f"dependency symmetries enforced via kernel construction."
+            )
