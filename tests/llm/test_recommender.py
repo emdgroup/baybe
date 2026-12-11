@@ -1,7 +1,7 @@
 """Tests for the LLM recommender integration."""
 
 import warnings
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -20,6 +20,7 @@ from baybe.llm.exceptions import (
     LLMSensitiveArgumentWarning,
 )
 from baybe.objectives import SingleTargetObjective
+from baybe.parameters import CategoricalParameter
 from baybe.recommenders.pure.llm._prompts import make_prompt
 from baybe.recommenders.pure.llm.llm import LLMRecommender
 from baybe.searchspace import SearchSpace
@@ -36,8 +37,10 @@ from tests.llm._mock import (
     make_discrete_searchspace,
     make_hybrid_searchspace,
     make_objective,
+    make_response_json,
     make_valid_json,
     mock_response,
+    to_response_json,
 )
 
 if not LLM_INSTALLED:
@@ -48,6 +51,18 @@ _RECOMMENDER = LLMRecommender(
     model="test/model", experiment_description="Test experiment."
 )
 _OBJECTIVE = make_objective()
+
+
+def _get_ith_response(mock: MagicMock, i: int = 0) -> str:
+    """Return the prompt content passed to the ``i``-th model call."""
+    return mock.call_args_list[i].kwargs["messages"][0]["content"]
+
+
+def _get_filter_rows(prompt: str) -> list[str]:
+    """Extract the row values from the row-based candidate filter section."""
+    start = prompt.index("ROW-BASED CANDIDATE FILTERS:")
+    end = prompt.index("EXAMPLE CONFIGURATIONS:")
+    return prompt[start:end].split("Rows:\n", 1)[1].split()
 
 
 @pytest.mark.parametrize(
@@ -208,7 +223,7 @@ def test_batch_size_recovery(n_first, n_recovery):
             assert cause.requested == batch_size
             assert cause.received == n_recovery
     assert mock.call_count == 2
-    recovery_prompt = mock.call_args_list[1].kwargs["messages"][0]["content"]
+    recovery_prompt = _get_ith_response(mock, 1)
     assert f"provided {n_first} recommendation(s)" in recovery_prompt
     assert f"but exactly {batch_size} are required" in recovery_prompt
     assert first_content in recovery_prompt
@@ -242,8 +257,8 @@ def test_recovery_prompt_content(bad_content):
         recovery=(LLMMalformedResponseError("Unused message."), bad_content),
     )
 
-    actual_first = mock.call_args_list[0].kwargs["messages"][0]["content"]
-    actual_recovery = mock.call_args_list[1].kwargs["messages"][0]["content"]
+    actual_first = _get_ith_response(mock, 0)
+    actual_recovery = _get_ith_response(mock, 1)
     assert actual_first == expected_first
     assert actual_recovery == expected_recovery
 
@@ -297,8 +312,8 @@ def test_context_stash_replacement():
             1, searchspace, _OBJECTIVE, measurements=second_measurements
         )
 
-    first_prompt = mock.call_args_list[0].kwargs["messages"][0]["content"]
-    second_prompt = mock.call_args_list[1].kwargs["messages"][0]["content"]
+    first_prompt = _get_ith_response(mock, 0)
+    second_prompt = _get_ith_response(mock, 1)
 
     expected_first = make_prompt(
         1,
@@ -338,3 +353,96 @@ def test_recommend_with_campaign():
     with patch(PATCH_TARGET) as mock:
         mock.return_value = mock_response(make_valid_json(searchspace, 1))
         campaign.recommend(batch_size=1)
+
+
+def test_recommend_with_campaign_default_flags():
+    """A default discrete Campaign supports repeated LLM recommendations."""
+    searchspace = SearchSpace.from_product(
+        [CategoricalParameter("Cat", ("A", "B", "C"))]
+    )
+    campaign = Campaign(
+        searchspace=searchspace,
+        objective=_OBJECTIVE,
+        recommender=LLMRecommender(model="test/model", experiment_description="Test."),
+    )
+    responses = [
+        mock_response(
+            to_response_json([{"explanation": "Mock.", "parameters": {"Cat": value}}])
+        )
+        for value in "ABC"
+    ]
+    with patch(PATCH_TARGET, side_effect=responses) as mock:
+        recs = [campaign.recommend(1) for _ in range(3)]
+
+    assert [rec["Cat"].iloc[0] for rec in recs] == ["A", "B", "C"]
+    assert mock.call_count == 3
+
+    first_prompt = _get_ith_response(mock, 0)
+    assert "ROW-BASED CANDIDATE FILTERS" not in first_prompt
+
+    second_prompt = _get_ith_response(mock, 1)
+    assert "Mode: exclude" in second_prompt
+    assert _get_filter_rows(second_prompt) == ["Cat", "A"]
+
+    third_prompt = _get_ith_response(mock, 2)
+    assert _get_filter_rows(third_prompt) == ["Cat", "A", "B"]
+
+
+@pytest.mark.parametrize(
+    ("filter_", "exclude", "expected_present", "expected_absent", "expected_rows"),
+    [
+        param(
+            pd.DataFrame({"Cat": ["B"]}),
+            True,
+            ["Mode: exclude", "Columns: Cat"],
+            [],
+            ["Cat", "B"],
+            id="dataframe",
+        ),
+    ],
+)
+def test_recommend_with_candidate_filter(
+    filter_, exclude, expected_present, expected_absent, expected_rows
+):
+    """The recommender supports dataframe candidate filters."""
+    filtered = (
+        make_discrete_searchspace()
+        .discrete.filter(filter_, exclude=exclude)
+        .to_searchspace()
+    )
+    with patch(PATCH_TARGET) as mock:
+        mock.return_value = mock_response(make_valid_json(filtered, 1))
+        result = _RECOMMENDER.recommend(1, filtered, _OBJECTIVE)
+
+    assert len(result) == 1
+    prompt = _get_ith_response(mock)
+    for text in expected_present:
+        assert text in prompt
+    for text in expected_absent:
+        assert text not in prompt
+    if expected_rows is not None:
+        assert _get_filter_rows(prompt) == expected_rows
+    mock.assert_called_once()
+
+
+def test_recommend_with_dataframe_filter_rejects_excluded_candidate():
+    """An excluded candidate proposed by the model triggers a recovery query."""
+    searchspace = make_discrete_searchspace()
+    filtered = searchspace.discrete.filter(
+        pd.DataFrame({"Cat": ["B"]}), exclude=True
+    ).to_searchspace()
+    blocked = make_response_json(searchspace, Cat="B")
+    with patch(PATCH_TARGET) as mock:
+        mock.side_effect = [
+            mock_response(blocked),
+            mock_response(make_valid_json(filtered, 1)),
+        ]
+        result = _RECOMMENDER.recommend(1, filtered, _OBJECTIVE)
+
+    assert len(result) == 1
+    assert result["Cat"].iloc[0] != "B"
+    assert mock.call_count == 2
+    recovery_prompt = _get_ith_response(mock, 1)
+    assert "WHAT WENT WRONG" in recovery_prompt
+    assert "ORIGINAL RESPONSE" in recovery_prompt
+    assert blocked in recovery_prompt
