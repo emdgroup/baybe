@@ -26,6 +26,7 @@ from baybe.exceptions import (
     InputDataTypeWarning,
 )
 from baybe.parameters import (
+    CategoricalEncoding,
     CategoricalParameter,
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
@@ -142,7 +143,12 @@ def test_iter_subsets_with_replacement(subset_subspace):
     assert set(signatures) <= set(product((0.0, 0.5, 1.0), (10.0, 20.0)))
 
 
-def test_discrete_searchspace_creation_from_dataframe():
+@pytest.mark.parametrize(
+    "backend",
+    [nw.Implementation.PANDAS, nw.Implementation.POLARS],
+    ids=["pandas", "polars"],
+)
+def test_discrete_searchspace_creation_from_dataframe(backend):
     """A purely discrete search space is created from an example dataframe."""
     num_specified = NumericalDiscreteParameter(name="num_specified", values=[1, 2, 3])
     num_unspecified = NumericalDiscreteParameter(
@@ -152,17 +158,42 @@ def test_discrete_searchspace_creation_from_dataframe():
     cat_unspecified = CategoricalParameter(
         name="cat_unspecified", values=["d", "e", "f"]
     )
+    bool_specified = CategoricalParameter(name="flag_specified", values=[False, True])
+    bool_unspecified = CategoricalParameter(
+        name="flag_unspecified", values=[False, True], encoding=CategoricalEncoding.INT
+    )
 
-    all_params = (cat_specified, cat_unspecified, num_specified, num_unspecified)
+    all_params = (
+        cat_specified,
+        cat_unspecified,
+        bool_specified,
+        bool_unspecified,
+        num_specified,
+        num_unspecified,
+    )
 
-    df = pd.DataFrame({param.name: param.values for param in all_params})
+    df = nw.from_dict(
+        {
+            "cat_specified": ["a", "b", "c"],
+            "cat_unspecified": ["d", "e", "f"],
+            "flag_specified": [False, True, False],
+            "flag_unspecified": [False, True, False],
+            "num_specified": [1, 2, 3],
+            "num_unspecified": [4, 5, 6],
+        },
+        backend=backend,
+    ).to_native()
     searchspace = SearchSpace(
-        SubspaceDiscrete.from_dataframe(df, parameters=[num_specified, cat_specified])
+        SubspaceDiscrete.from_dataframe(
+            df, parameters=[num_specified, cat_specified, bool_specified]
+        )
     )
 
     assert searchspace.type == SearchSpaceType.DISCRETE
     assert searchspace.parameters == all_params
-    assert df.equals(searchspace.discrete.get_candidates())
+    candidates = searchspace.discrete._get_candidates().collect()
+    assert candidates.implementation == backend
+    assert candidates.rows(named=True) == nw.from_native(df).rows(named=True)
 
 
 def test_discrete_from_dataframe_dtype_consistency():

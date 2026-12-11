@@ -1,12 +1,14 @@
 """Parameter utilities."""
 
+from __future__ import annotations
+
 from collections.abc import Callable, Collection
 from functools import partial
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 from attrs import evolve
 
 from baybe.parameters.base import Parameter
@@ -15,11 +17,14 @@ from baybe.parameters.numerical import (
 )
 from baybe.utils.interval import Interval
 
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrame
+
 _TParameter = TypeVar("_TParameter", bound=Parameter)
 
 
 def get_parameters_from_dataframe(
-    df: pd.DataFrame,
+    df: IntoDataFrame,
     factory: Callable[[str, Collection[Any]], _TParameter],
     parameters: Collection[_TParameter] | None = None,
 ) -> list[_TParameter]:
@@ -62,11 +67,9 @@ def get_parameters_from_dataframe(
 
     # Try to find a parameter match for each dataframe column
     parameters = []
-    for name, series in df.items():
-        assert isinstance(name, str), (
-            "The given dataframe must only contain string-valued column names."
-        )
-        unique_values = series.unique()
+    df_nw = nw.from_native(df, eager_only=True)
+    for name in df_nw.columns:
+        unique_values = df_nw[name].unique().to_list()
 
         # If a match is found, assert that the values are in range
         if match := specified_params.pop(name, None):

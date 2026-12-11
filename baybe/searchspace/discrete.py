@@ -289,7 +289,7 @@ class SubspaceDiscrete(SerialMixin):
     @classmethod
     def from_dataframe(
         cls,
-        df: pd.DataFrame,
+        df: IntoDataFrame,
         parameters: Sequence[DiscreteParameter] | None = None,
         batch_constraints: Collection[DiscreteBatchConstraint] = (),
     ) -> Self:
@@ -314,27 +314,23 @@ class SubspaceDiscrete(SerialMixin):
         Returns:
             The created discrete subspace.
         """
+        df_nw = nw.from_native(df, eager_only=True)
 
         def discrete_parameter_factory(
             name: str, values: Collection[Any]
         ) -> DiscreteParameter:
             """Try to create a numerical parameter or use a categorical fallback."""
             try:
-                if pd.api.types.is_bool_dtype(np.asarray(values)):
-                    # Due to the difference between bool and np.bool and pandas'
-                    # auto-casting into the latter, the usage of is_bool_dtype and map
-                    # is required here.
+                if df_nw.schema[name] == nw.Boolean:
                     return CategoricalParameter(
-                        name=name,
-                        values=map(bool, values),
-                        encoding=CategoricalEncoding.INT,
+                        name=name, values=values, encoding=CategoricalEncoding.INT
                     )
                 return NumericalDiscreteParameter(name=name, values=values)
             except IterableValidationError:
                 return CategoricalParameter(name=name, values=values)
 
         # Catch edge case
-        if df.shape[1] == 0:
+        if not df_nw.columns:
             return cls.empty()
 
         # Get the full list of both explicitly and implicitly defined parameters
