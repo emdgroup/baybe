@@ -52,9 +52,10 @@ def _tokenize_key(key: str, /) -> list[str]:
 def find_secret_like_keys(args: Mapping[str, Any], /) -> tuple[str, ...]:
     """Find keys whose names suggest that their values may be sensitive.
 
-    Keys are split into lowercase tokens at non-alphanumeric and camelCase boundaries,
-    so ``api_key``, ``apiKey``, and ``x-api-key`` are detected while ``max_tokens`` and
-    ``monkey`` are not.
+    Keys are split into lowercase tokens at non-alphanumeric and camelCase boundaries.
+    Credential-like names such as ``api_key``, ``apiKey``, ``x-api-key``, and
+    ``OPENAI_API_TOKEN`` are detected, while plural token-counting arguments such as
+    ``max_tokens`` and words such as ``monkey`` are not.
 
     Args:
         args: The argument mapping to inspect.

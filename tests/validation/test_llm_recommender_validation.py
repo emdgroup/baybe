@@ -75,7 +75,18 @@ def test_llm_recommender_accepts_arbitrary_litellm_arg_values():
 @pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
 @pytest.mark.parametrize(
     "key",
-    ["api_key", "apiKey2", "x-api-key", "secret", "authorization"],
+    [
+        "api_key",
+        "apiKey2",
+        "x-api-key",
+        "secret",
+        "authorization",
+        "token",
+        "OPENAI_API_TOKEN",
+        "openaiApiToken",
+        "HF_TOKEN",
+        "aws_session_token",
+    ],
 )
 def test_llm_recommender_warns_about_sensitive_litellm_args(key):
     """Credential-like LiteLLM argument names warn at construction."""
@@ -84,11 +95,29 @@ def test_llm_recommender_warns_about_sensitive_litellm_args(key):
 
 
 @pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
-def test_llm_recommender_does_not_warn_about_max_tokens():
-    """``max_tokens`` is not mistaken for a credential-like key."""
+@pytest.mark.parametrize(
+    "key",
+    [
+        "max_tokens",
+        "maxTokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "max_completion_tokens",
+        "monkey",
+        "tokenizer",
+    ],
+)
+def test_llm_recommender_does_not_warn_about_non_sensitive_litellm_args(key):
+    """Safe key names are not mistaken for credentials.
+
+    Keys are split into words at non-alphanumeric and camelCase boundaries. Since
+    token-counting arguments are plural, they yield ``tokens`` instead of the
+    singular ``token``. Substrings such as ``monkey`` and ``tokenizer`` do not
+    match either.
+    """
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        LLMRecommender(**_VALID_KWARGS, litellm_args={"max_tokens": 10})
+        LLMRecommender(**_VALID_KWARGS, litellm_args={key: "value"})
 
 
 @pytest.mark.parametrize(
