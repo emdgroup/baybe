@@ -99,6 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SequentialMetaRecommender.with_alternating_llm_recommender` convenience constructors
   built on top of `LLMRecommender`: the former warm-starts a campaign with the LLM and
   then switches to another recommender, the latter alternates between the two
+- Public `baybe.llm` utilities for direct LLM interaction via LiteLLM:
+  `query_model`, `query_model_with_recovery`, `extract_payload`, and a consolidated
+  LLM exception and warning hierarchy
 - `DataFrameBackendError` exception class
 
 ### Changed

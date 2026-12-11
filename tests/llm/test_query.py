@@ -7,24 +7,30 @@ from unittest.mock import Mock, call, patch
 import pytest
 from pytest import param
 
-from baybe._llm.exceptions import LLMMalformedResponseError, LLMTruncatedResponseError
-from baybe._llm.query import query_model, query_model_with_recovery
 from baybe._optional.info import LLM_INSTALLED
-from baybe.exceptions import (
+from baybe.llm.exceptions import (
     LLMAuthenticationError,
     LLMCallError,
+    LLMMalformedResponseError,
     LLMRecoveryFailedError,
+    LLMTruncatedResponseError,
 )
+from baybe.llm.query import query_model, query_model_with_recovery
 from tests.llm._mock import PATCH_TARGET, mock_response
 
 if not LLM_INSTALLED:
     pytest.skip("LLM dependencies not installed.", allow_module_level=True)
 
 
+from litellm import BadRequestError
+
 from baybe._optional.llm import AuthenticationError
 
 _AUTH_ERROR = AuthenticationError(
     message="bad key", llm_provider="test", model="test/model"
+)
+_BAD_REQUEST = BadRequestError(
+    message="Invalid argument", llm_provider="test", model="test/model"
 )
 _USABLE = "usable"
 _UNUSABLE = "unusable"
@@ -39,6 +45,11 @@ _UNUSABLE = "unusable"
             id="auth",
         ),
         param(
+            _BAD_REQUEST,
+            LLMCallError,
+            id="bad_request",
+        ),
+        param(
             ConnectionError("timeout"),
             LLMCallError,
             id="provider",
@@ -49,6 +60,20 @@ def test_call_errors(exception, expected_error):
     """Provider-level failures are wrapped and preserve the original cause."""
     with patch(PATCH_TARGET, side_effect=exception) as mock:
         with pytest.raises(expected_error) as exc_info:
+            query_model("Prompt.", model="test/model")
+    assert mock.call_count == 1
+    assert exc_info.value.__cause__ is exception
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [TypeError("bad type"), ValueError("bad value")],
+    ids=["type", "value"],
+)
+def test_local_argument_errors_are_reported_as_value_errors(exception):
+    """Argument errors raised locally by LiteLLM are reported as ValueError."""
+    with patch(PATCH_TARGET, side_effect=exception) as mock:
+        with pytest.raises(ValueError, match="Invalid argument") as exc_info:
             query_model("Prompt.", model="test/model")
     assert mock.call_count == 1
     assert exc_info.value.__cause__ is exception

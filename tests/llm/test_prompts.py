@@ -1,18 +1,21 @@
 """Tests for LLM prompt construction."""
 
 import inspect
+import json
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 import pytest
 from pytest import param
 
-from baybe._llm.exceptions import LLMMalformedResponseError
 from baybe._optional.info import JINJA2_INSTALLED, LLM_INSTALLED
 from baybe.constraints import (
     ContinuousLinearConstraint,
     DiscreteSelectionConstraint,
     SubSelectionCondition,
 )
+from baybe.constraints._dataframe import _DataFrameConstraint
+from baybe.llm.exceptions import LLMMalformedResponseError
 from baybe.objectives import (
     DesirabilityObjective,
     ParetoObjective,
@@ -24,6 +27,7 @@ from baybe.parameters import (
     NumericalDiscreteParameter,
 )
 from baybe.recommenders.pure.llm._prompts import (
+    _expression_to_prompt_dict,
     _sample_example_configurations,
     make_prompt,
 )
@@ -123,6 +127,7 @@ _ALL_OPTIONAL_SECTIONS = {
     "OPTIMIZATION OBJECTIVE",
     "TRANSFORMATIONS",
     "CONSTRAINTS",
+    "ROW-BASED CANDIDATE FILTERS",
     "PREVIOUS MEASUREMENTS",
     "PENDING EXPERIMENTS",
     "WHAT WENT WRONG",
@@ -260,6 +265,15 @@ _DISCRETE_SS = SearchSpace.from_product(
 )
 
 
+def _get_row_filter_section(prompt: str) -> str:
+    """Extract the row-based candidate filter section from a prompt."""
+    if "ROW-BASED CANDIDATE FILTERS:" not in prompt:
+        return ""
+    start = prompt.index("ROW-BASED CANDIDATE FILTERS:")
+    end = prompt.index("EXAMPLE CONFIGURATIONS:")
+    return prompt[start:end]
+
+
 _MIXTURE_NAMES = ["a", "b", "c"]
 
 
@@ -267,6 +281,18 @@ _MIXTURE_NAMES = ["a", "b", "c"]
     ("searchspace", "n_expected"),
     [
         param(_DISCRETE_SS, 3, id="discrete"),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                pd.DataFrame({"Cat": ["A"]}), exclude=True
+            ).to_searchspace(),
+            3,
+            id="dataframe_filtered",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(nw.col("Num") == 2.0).to_searchspace(),
+            3,
+            id="expression_filtered",
+        ),
         param(
             SearchSpace.from_product([CategoricalParameter("Cat", ("A", "B"))]),
             2,
@@ -297,6 +323,179 @@ def test_sample_example_configurations(searchspace, n_expected):
     examples = _sample_example_configurations(searchspace)
     assert len(examples) == n_expected
     assert searchspace._get_invalid_configurations(examples).empty
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+@pytest.mark.parametrize(
+    ("searchspace", "expected_section", "expected_rows", "expected_absent"),
+    [
+        param(
+            _DISCRETE_SS.discrete.filter(
+                pd.DataFrame({"Cat": ["A"], "Num": [1.0]}), exclude=True
+            ).to_searchspace(),
+            ["Mode: exclude", "Columns: Cat, Num"],
+            ["Cat", "Num", "A", "1.0"],
+            [],
+            id="exclude_constraint",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                _DataFrameConstraint.from_dataframe(
+                    pd.DataFrame({"Cat": ["A"], "Num": [1.0]})
+                )
+            ).to_searchspace(),
+            ["Mode: include", "Columns: Cat, Num"],
+            ["Cat", "Num", "A", "1.0"],
+            [],
+            id="include_constraint",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(pd.DataFrame({"Cat": ["B"]})).to_searchspace(),
+            ["Mode: include", "Columns: Cat"],
+            ["Cat", "B"],
+            ["Columns: Cat, Num"],
+            id="raw_dataframe",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                _DataFrameConstraint.from_dataframe(
+                    pd.DataFrame({"Num": [1.0]}),
+                    exclude=True,
+                    tolerances={"Num": 0.1},
+                )
+            ).to_searchspace(),
+            ["Mode: exclude", "Tolerances (absolute, per column): Num=0.1"],
+            ["Num", "1.0"],
+            [],
+            id="tolerances",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                pd.DataFrame({"Cat": pd.Series([], dtype=object)}), exclude=True
+            ).to_searchspace(),
+            [],
+            [],
+            ["ROW-BASED CANDIDATE FILTERS"],
+            id="empty_exclusion",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                _DataFrameConstraint.from_dataframe(
+                    pd.DataFrame({"Cat": pd.Series([], dtype=object)}),
+                    exclude=False,
+                )
+            ).to_searchspace(),
+            ["Mode: include", "Rows:\n<no rows>"],
+            [],
+            [],
+            id="empty_inclusion",
+        ),
+    ],
+)
+def test_make_prompt_row_filters(
+    searchspace, expected_section, expected_rows, expected_absent
+):
+    """Dataframe-based candidate filters are rendered as row tables."""
+    prompt = make_prompt(
+        batch_size=1, searchspace=searchspace, experiment_description=_DESCRIPTION
+    )
+    section = _get_row_filter_section(prompt)
+    for text in expected_section:
+        assert text in section
+    rows_text = section.split("Rows:\n", 1)[1] if "Rows:\n" in section else ""
+    rows = [] if rows_text.strip() == "<no rows>" else rows_text.split()
+    assert rows == expected_rows
+    for text in expected_absent:
+        assert text not in prompt
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+@pytest.mark.parametrize(
+    ("searchspace", "expected_present", "expected_absent"),
+    [
+        param(
+            _DISCRETE_SS.discrete.filter(nw.col("Cat") == "A").to_searchspace(),
+            ['"type": "Expression"', '"include": true', "col(Cat)"],
+            ["ROW-BASED CANDIDATE FILTERS"],
+            id="simple",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                nw.col("Cat") == "A", exclude=True
+            ).to_searchspace(),
+            ["__invert__", '"include": true'],
+            ["ROW-BASED CANDIDATE FILTERS"],
+            id="negated",
+        ),
+        param(
+            _DISCRETE_SS.discrete.filter(
+                (nw.col("Cat") == "A").name.map(lambda n: n)
+            ).to_searchspace(),
+            ["This filter cannot be displayed."],
+            ["0x", "name.map", "<lambda", "ROW-BASED CANDIDATE FILTERS"],
+            id="opaque",
+        ),
+    ],
+)
+def test_make_prompt_expression_filters(searchspace, expected_present, expected_absent):
+    """Expression filters are rendered as best-effort constraint descriptions."""
+    prompt = make_prompt(
+        batch_size=1, searchspace=searchspace, experiment_description=_DESCRIPTION
+    )
+    for text in expected_present:
+        assert text in prompt
+    for text in expected_absent:
+        assert text not in prompt
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+def test_expression_to_prompt_dict_opaque():
+    """Opaque callables are replaced by a fixed note without addresses."""
+    result = _expression_to_prompt_dict(
+        nw.col("Cat").map_batches(lambda s: s == "A", return_dtype=nw.Boolean())
+    )
+    assert result["type"] == "Expression"
+    assert result["include"] is True
+    assert "This filter cannot be displayed." in result["note"]
+    assert "expression" not in result
+    assert "0x" not in json.dumps(result)
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+def test_make_prompt_mixed_filters():
+    """Constraints, expressions, and dataframe filters appear in their sections."""
+    searchspace = SearchSpace.from_product(
+        _DISCRETE_SS.parameters,
+        [
+            DiscreteSelectionConstraint(
+                ["Cat"], [SubSelectionCondition(["C"])], exclude=True
+            )
+        ],
+    )
+    searchspace = (
+        searchspace.discrete.filter(nw.col("Cat") == "A")
+        .filter(pd.DataFrame({"Num": [1.0]}), exclude=True)
+        .filter(pd.DataFrame({"Cat": ["B"]}), exclude=True)
+        .to_searchspace()
+    )
+    prompt = make_prompt(
+        batch_size=1, searchspace=searchspace, experiment_description=_DESCRIPTION
+    )
+
+    constraints_start = prompt.index("CONSTRAINTS:")
+    constraints_end = prompt.index("ROW-BASED CANDIDATE FILTERS:")
+    constraints_section = prompt[constraints_start:constraints_end]
+    assert "DiscreteSelectionConstraint" in constraints_section
+    assert "Expression" in constraints_section
+    assert constraints_section.index(
+        "DiscreteSelectionConstraint"
+    ) < constraints_section.index("Expression")
+    assert "Mode:" not in constraints_section
+
+    row_section = _get_row_filter_section(prompt)
+    assert "Expression" not in row_section
+    assert row_section.count("Mode: exclude") == 2
+    assert "\n\nMode: exclude" in row_section
 
 
 @pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
