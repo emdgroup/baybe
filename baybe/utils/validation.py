@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import narwhals.stable.v2 as nw
@@ -22,6 +22,15 @@ if TYPE_CHECKING:
     from baybe.parameters.base import Parameter
     from baybe.searchspace.core import SearchSpace
     from baybe.targets.base import Target
+
+
+def _validate_same_dtypes(
+    schema: Mapping[str, Any], parameters: Iterable[str], /
+) -> None:
+    """Validate that the available parameter columns have the same dtype."""
+    dtypes = {p: schema[p] for p in parameters if p in schema}
+    if len(set(dtypes.values())) > 1:
+        raise ValueError(f"Columns must have the same dtype, but got: {dtypes}.")
 
 
 def validate_not_nan(self: Any, attribute: Attribute, value: Any) -> None:

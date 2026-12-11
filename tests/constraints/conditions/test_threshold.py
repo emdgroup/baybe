@@ -74,12 +74,9 @@ def test_threshold_condition_invalid_tolerance(operator, tolerance, match):
     ],
 )
 def test_threshold_condition_operators(operator, expected, backend):
-    """Threshold conditions implement every supported comparison operator.
-
-    Null values never satisfy a condition.
-    """
+    """Threshold conditions implement every supported comparison operator."""
     condition = ThresholdCondition(threshold=2.0, operator=operator)
-    assert apply_condition(condition, [1.0, 2.0, 3.0, None], backend) == expected
+    assert apply_condition(condition, [1.0, 2.0, 3.0], backend) == expected
 
 
 @pytest.mark.parametrize(
@@ -87,7 +84,7 @@ def test_threshold_condition_operators(operator, expected, backend):
     [
         param(
             {"tolerance": 0.1},
-            [1.89, 1.9, 1.91, None, 2.0, 2.09, 2.1, 2.11],
+            [1.89, 1.9, 1.91, 2.0, 2.09, 2.1, 2.11],
             [1.91, 2.0, 2.09],
             id="explicit",
         ),
@@ -112,12 +109,14 @@ def test_threshold_condition_default_tolerance(operator, tolerance):
     assert ThresholdCondition(threshold=2.0, operator=operator).tolerance == tolerance
 
 
+##### DTypes #####
+
+
 @pytest.mark.parametrize(
     "values",
     [
         param(["a", "b"], id="strings"),
         param([True, False], id="booleans"),
-        param([None, None], id="all-null"),
     ],
 )
 def test_threshold_condition_non_numeric_dtype(values, backend):

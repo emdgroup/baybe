@@ -22,12 +22,14 @@ from narwhals.stable.v2.typing import IntoDataFrame, IntoSeries
 from narwhals.testing import assert_frame_equal
 
 from baybe.constraints.base import DiscreteFilteringConstraint
-from baybe.exceptions import IncompatibleArgumentError, InputDataTypeWarning
+from baybe.exceptions import DataFrameBackendError, InputDataTypeWarning
 from baybe.serialization import converter
 from baybe.settings import active_settings
+from baybe.utils._types import _NarwhalsFrame
 
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import (
+        FrameT,
         IntoFrame,
         IntoFrameT,
     )
@@ -59,28 +61,49 @@ Filter: TypeAlias = nw.Expr | DiscreteFilteringConstraint | IntoDataFrame
 _SeriesOrFrameT = TypeVar("_SeriesOrFrameT", nw.Series, nw.DataFrame)
 
 
+def _to_narwhals_frame(dataframe: IntoFrame | _NarwhalsFrame, /) -> _NarwhalsFrame:
+    """Convert a native frame to a Narwhals frame, resetting any pandas index."""
+    if isinstance(dataframe, (nw.DataFrame, nw.LazyFrame)):
+        frame = dataframe
+    else:
+        frame = nw.from_native(dataframe)
+    return nw.maybe_reset_index(frame)
+
+
 # TODO: https://github.com/emdgroup/baybe/issues/974
 #  Replace this temporary join-key workaround when proper dtype compatibility and
 #  coercion semantics have been defined
-def _align_join_key_dtypes(
-    left: nw.LazyFrame, right: nw.LazyFrame, columns: Collection[str], /
-) -> tuple[nw.LazyFrame, nw.LazyFrame]:
-    """Align join-key dtypes using the configured dataframe float precision.
+def _join_with_aligned_dtypes(
+    left: nw.LazyFrame,
+    right: nw.LazyFrame,
+    columns: Sequence[str],
+    /,
+    *,
+    how: Literal["semi", "anti", "inner"],
+) -> nw.LazyFrame:
+    """Join frames with compatible key dtypes, preserving categorical columns.
 
     Args:
         left: The left side of the join.
         right: The right side of the join.
         columns: The join key columns.
+        how: The join strategy.
 
     Returns:
-        The two lazyframes with compatible join key dtypes.
+        The joined lazyframe.
+
+    Raises:
+        ValueError: If a join key has incompatible dtypes.
     """
     left_schema = left.collect_schema()
     right_schema = right.collect_schema()
     float_casts: dict[str, type[nw.dtypes.NumericType]] = {}
     right_casts: dict[str, nw.dtypes.DType] = {}
+    used_names = set(left_schema.names()) | set(right_schema.names())
+    keys = list(columns)
+    temporary_keys = []
 
-    for column in columns:
+    for i, column in enumerate(columns):
         if column not in left_schema or column not in right_schema:
             continue
 
@@ -93,8 +116,26 @@ def _align_join_key_dtypes(
             left_dtype.is_float() and right_dtype.is_integer()
         ):
             float_casts[column] = active_settings.DTypeFloatDataFrame
-        else:
+        elif left_dtype.is_numeric() and right_dtype.is_numeric():
             right_casts[column] = left_dtype
+        elif isinstance(
+            left_dtype, (nw.String, nw.Categorical, nw.Enum)
+        ) and isinstance(right_dtype, (nw.String, nw.Categorical, nw.Enum)):
+            key = f"__baybe_join_key_{i}"
+            while key in used_names:
+                key += "_"
+            used_names.add(key)
+            keys[i] = key
+            temporary_keys.append(key)
+            left = left.with_columns(nw.col(column).cast(nw.Categorical).alias(key))
+            right = right.with_columns(
+                nw.col(column).cast(nw.Categorical).alias(key)
+            ).drop(column)
+        else:
+            raise ValueError(
+                f"Join key {column!r} has incompatible dtypes: "
+                f"{left_dtype} and {right_dtype}."
+            )
 
     if float_casts:
         left = left.with_columns(
@@ -111,7 +152,7 @@ def _align_join_key_dtypes(
             for column, dtype in right_casts.items()
         )
 
-    return left, right
+    return left.join(right, on=keys, how=how).drop(*temporary_keys)
 
 
 def _unstructure_filter(filter_: Filter, /) -> dict[str, Any]:
@@ -520,56 +561,93 @@ def add_noise_to_perturb_degenerate_rows(
     return df
 
 
-def _fuzzy_anti_join(
-    left: IntoFrame, right: IntoDataFrame, tolerances: dict[str, float], /
-) -> nw.LazyFrame:
-    """Return the rows of the first dataframe that have no fuzzy match in the second.
+def _filter_by_dataframe(
+    left: FrameT,
+    right: nw.DataFrame,
+    /,
+    tolerances: dict[str, float] | None = None,
+    *,
+    exclude: bool = False,
+) -> FrameT:
+    """Filter a frame by matching dataframe rows.
 
-    Columns for which a tolerance is specified are considered a match if the absolute
-    deviation is within that tolerance. All other columns require an exact match.
+    Columns with a tolerance match when their absolute deviation is within that
+    tolerance. All other columns require an exact match.
 
     Args:
-        left: The data to be filtered.
-        right: The data to be matched against.
-        tolerances: A mapping from column name to the absolute tolerance within
-            which a deviation in that column is still considered a match.
+        left: The frame to filter.
+        right: The dataframe containing values to match.
+        tolerances: Optional absolute matching tolerances by column.
+        exclude: Whether to exclude matches instead of keeping them.
 
     Returns:
-        The rows of the first dataframe that have no matching row in the second.
+        The filtered frame.
 
     Raises:
-        ValueError: If the two dataframes share no columns at all.
-        ValueError: If a tolerance is specified for a column that is not shared by both
-            dataframes.
+        DataFrameBackendError: If the dataframes use different backends.
+        ValueError: If the right dataframe has no columns.
+        ValueError: If a right dataframe column is missing from the left frame.
+        ValueError: If a column with a specified tolerance is missing from either frame.
+        ValueError: If a column with a specified tolerance in either frame has a
+            non-numeric dtype.
     """
-    left_lf = nw.from_native(left).lazy()
-    right_eager = nw.from_native(right, eager_only=True)
-
-    left_cols = set(left_lf.collect_schema().names())
-    right_cols = set(right_eager.columns)
-    common_cols = left_cols & right_cols
-
-    if not common_cols:
-        raise ValueError(
-            "The two dataframes have no columns in common, so no matching is possible."
+    left_backend = nw.get_native_namespace(left)
+    right_backend = nw.get_native_namespace(right)
+    if left_backend != right_backend:
+        raise DataFrameBackendError(
+            f"The dataframe passed as a filter uses the '{right_backend.__name__}' "
+            f"backend, but the filtered frame uses '{left_backend.__name__}'. Convert "
+            "the filter dataframe to the matching backend before passing it."
         )
-    if missing := set(tolerances) - common_cols:
+    columns = set(right.columns)
+    if not columns:
+        raise ValueError("The right dataframe must have at least one column.")
+
+    left_schema = left.collect_schema()
+    if missing := columns - set(left_schema.names()):
         raise ValueError(
-            f"A tolerance was specified for the following column(s), but they are "
-            f"not shared by both dataframes: {missing}"
+            f"The right dataframe contains columns missing from the left: {missing}"
         )
 
-    exact_cols = common_cols - set(tolerances)
-    fuzzy_cols = common_cols & set(tolerances)
+    tolerances = {} if tolerances is None else tolerances
+    if missing := set(tolerances) - columns:
+        raise ValueError(
+            "Columns with specified tolerances must be present in both the filtered "
+            f"frame and the matching dataframe. Missing columns: {missing}"
+        )
 
-    if right_eager.is_empty():
-        return left_lf
+    how = "anti" if exclude else "semi"
+    if not tolerances:
+        result = _join_with_aligned_dtypes(
+            left.lazy(), right.lazy(), right.columns, how=how
+        )
+        return result if isinstance(left, nw.LazyFrame) else result.collect()
 
-    if not fuzzy_cols:
-        return left_lf.join(right_eager.lazy(), how="anti", on=list(exact_cols))
+    if non_numeric := sorted(
+        column for column in tolerances if not left_schema[column].is_numeric()
+    ):
+        raise ValueError(
+            f"Columns with matching tolerances must be numerical in the filtered "
+            f"frame: {non_numeric}."
+        )
+
+    if right.is_empty():
+        return left if exclude else left.head(0)
+
+    right_schema = right.schema
+    if non_numeric := sorted(
+        column for column in tolerances if not right_schema[column].is_numeric()
+    ):
+        raise ValueError(
+            f"Columns with matching tolerances must be numerical in the matching "
+            f"dataframe: {non_numeric}."
+        )
+
+    fuzzy_cols = set(tolerances)
+    exact_cols = columns - fuzzy_cols
 
     def tolerance_match(other: Mapping[str, Any], /) -> nw.Expr:
-        """Build an expression checking if all fuzzy columns match ``other``."""
+        """Make an expression checking whether all fuzzy columns match ``other``."""
         return nw.all_horizontal(
             *(
                 (nw.col(col) - other[col]).abs() <= tolerances[col]
@@ -578,16 +656,27 @@ def _fuzzy_anti_join(
             ignore_nulls=True,
         )
 
+    left_lazy = left.lazy()
     if exact_cols:
-        joined = left_lf.join(right_eager.lazy(), how="inner", on=list(exact_cols))
+        joined = _join_with_aligned_dtypes(
+            left_lazy, right.lazy(), list(exact_cols), how="inner"
+        )
         joined = joined.filter(
             tolerance_match({col: nw.col(f"{col}_right") for col in fuzzy_cols})
         )
-        matched = joined.select(list(left_cols)).unique()
-        return left_lf.join(matched, how="anti", on=list(left_cols))
+        matched = joined.select(list(columns)).unique()
+        result = _join_with_aligned_dtypes(left_lazy, matched, list(columns), how=how)
+    else:
+        # IMPROVE: This creates one expression per matching row. When candidates use
+        #   discrete parameter values, measurements could be matched to those values
+        #   within tolerance before filtering, allowing an exact join instead.
+        row_exprs = [tolerance_match(row) for row in right.iter_rows(named=True)]
+        matching = nw.any_horizontal(*row_exprs, ignore_nulls=True)
+        result = left_lazy.filter(~matching if exclude else matching)
 
-    row_exprs = [tolerance_match(row) for row in right_eager.iter_rows(named=True)]
-    return left_lf.filter(~nw.any_horizontal(*row_exprs, ignore_nulls=True))
+    if isinstance(left, nw.LazyFrame):
+        return result
+    return result.collect()
 
 
 def pretty_print_df(
@@ -723,8 +812,6 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
         The filtered lazyframe.
 
     Raises:
-        IncompatibleArgumentError: If the filter criterion is a dataframe using a
-            different dataframe backend than the frame to be filtered.
         TypeError: If the filter criterion cannot be interpreted as a filter or if a
             filter expression does not evaluate to a single Boolean column.
     """
@@ -745,19 +832,7 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
             return filter_._filter(lf)
 
         case _ if is_into_dataframe(filter_):
-            other = nw.from_native(filter_, eager_only=True)
-            lf_backend = nw.get_native_namespace(lf)
-            other_backend = nw.get_native_namespace(other)
-            if other_backend != lf_backend:
-                raise IncompatibleArgumentError(
-                    f"The dataframe passed as a filter uses the "
-                    f"'{other_backend.__name__}' backend, but the filtered frame "
-                    f"uses '{lf_backend.__name__}'. Convert the filter dataframe "
-                    f"to the matching backend before passing it."
-                )
-
-            lf, other = _align_join_key_dtypes(lf, other.lazy(), other.columns)
-            return lf.join(other, on=other.columns, how="semi")
+            return _filter_by_dataframe(lf, nw.from_native(filter_, eager_only=True))
 
         case _:
             raise TypeError(
@@ -767,7 +842,7 @@ def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
 
 
 def _filter_dataframe(
-    lf: nw.LazyFrame, /, *filters: Filter, complement: bool = False
+    lf: nw.LazyFrame, /, *filters: Filter, exclude: bool = False
 ) -> nw.LazyFrame:
     """Filter a lazyframe based on one or more filter criteria.
 
@@ -778,18 +853,17 @@ def _filter_dataframe(
     Args:
         lf: The lazyframe to be filtered.
         *filters: One or more filter criteria.
-        complement: If ``False``, the rows matching all given filters are kept.
-            If ``True``, the complement set is kept instead.
+        exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+            keep only the matching rows.
 
     Returns:
         The filtered lazyframe.
     """
     commutative, non_commutative = _partition_filters(filters)
     matched = functools.reduce(_apply_filter, [*commutative, *non_commutative], lf)
-    if not complement:
+    if not exclude:
         return matched
-    lf, matched = _align_join_key_dtypes(lf, matched, lf.columns)
-    return lf.join(matched, on=lf.columns, how="anti")
+    return _join_with_aligned_dtypes(lf, matched, lf.columns, how="anti")
 
 
 def arrays_to_dataframes(
@@ -991,7 +1065,7 @@ def _df_with_backend(obj: _SeriesOrFrameT, backend: IntoBackend, /) -> _SeriesOr
         if incoming == nw.Implementation.POLARS:
             converted = native_obj.to_pandas()
         else:
-            converted = pl.from_pandas(native_obj, rechunk=False, nan_to_null=True)
+            converted = pl.from_pandas(native_obj, rechunk=False)
 
         if isinstance(obj, nw.Series):
             return nw.from_native(converted, series_only=True)
@@ -1006,7 +1080,7 @@ def _df_with_backend(obj: _SeriesOrFrameT, backend: IntoBackend, /) -> _SeriesOr
 def _df_equals(
     df1: nw.DataFrame | nw.LazyFrame, df2: nw.DataFrame | nw.LazyFrame, /
 ) -> bool:
-    """Check if two dataframes are equal."""
+    """Check if two dataframes are exactly equal and use the same backend."""
     if isinstance(df1, nw.LazyFrame) or isinstance(df2, nw.LazyFrame):
         # TODO: This is a temporary workaround to avoid runtime errors while working on
         #   the candidates framework but needs to be adressed in order to re-enable
@@ -1015,7 +1089,7 @@ def _df_equals(
 
     # https://github.com/narwhals-dev/narwhals/issues/3715
     try:
-        assert_frame_equal(df1, df2)
+        assert_frame_equal(df1, df2, check_exact=True)
         return True
     except AssertionError:
         return False

@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Breaking Changes
+- Discrete constraints now enforce stricter dtype validation, rejecting non-numeric
+  dtypes in numerical constraints and mismatched dtypes in repetition and permutation
+  constraints instead of silently coercing or inconsistently comparing values
 - `SubspaceDiscrete.from_product` no longer accepts `constraints=None`; omit the
   argument or pass an empty sequence instead
 - `SubspaceDiscrete.from_simplex` no longer accepts `None` for `product_parameters` or
@@ -32,8 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`
 - `Condition` objects are now immutable
-- `SubSelectionCondition` rejects selection entries of different types as well as
-  NaN entries
+- `SubSelectionCondition` rejects selection entries of different types
 
 ### Added
 - `Settings.use_single_precision_dataframes` to control float precision of dataframes
@@ -45,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   weighted simplex sum constraints
 - `narwhals` as a hard dependency
 - `CandidatesProtocol` as an interface for candidates generation
-- `EmptyCandidates`, `TableCandidates` and `ProductCandidates` classes implementing
+- `NullCandidates`, `TableCandidates` and `ProductCandidates` classes implementing
   `CandidatesProtocol`
 - `DiscreteParameter.is_finite` property
 - `SubspaceDiscrete.batch_constraints` field for storing batch-level constraints
@@ -158,7 +160,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subclass-specific settings when the enclosing field is annotated with an abstract
   recommender base. This also affected campaign serialization for configurations
   containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
-- Dependency and permutation constraints now reject null or NaN values
 - `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
   which previously produced order-dependent filtering results: each affected parameter
   may appear in only one group and must differ from the causing `parameters`
@@ -170,8 +171,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   center, which caused `OptimizationGradientError` during recommendation
 - `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
   constraint filtering
-- Conditions now treat null and NaN values as non-matching on all backends; NaN cannot
-  be included in a `SubSelectionCondition` selection
 - `ThresholdCondition` now rejects Boolean data instead of treating it as numerical
 - `SubSelectionCondition` now supports Boolean selection entries for both pandas and
   Polars backends; previously, they were coerced to floats, which broke Polars filtering

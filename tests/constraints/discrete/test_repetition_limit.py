@@ -106,16 +106,6 @@ def test_repetition_limit_constraint(
     assert_filter(constraint, _REPETITION_DATA, expected_rows, backend)
 
 
-def test_repetition_limit_constraint_dtype_mismatch(backend):
-    """Values of incompatible dtypes do not count as repetitions."""
-    data = [{"a": 1.0, "b": "1", "c": 2.0, "group": "a"}]
-    constraint = DiscreteRepetitionLimitConstraint(
-        parameters=["a", "b", "c"],
-        n_max_repetitions=1,
-    )
-    assert_filter(constraint, data, data, backend)
-
-
 @pytest.mark.parametrize(
     ("n_max_repetitions", "exclude", "expected_rows"),
     [
@@ -169,3 +159,33 @@ def test_repetition_limit_constraint_partial_rejected(
         exclude=exclude,
     )
     assert_partial_rejected(constraint, data, backend)
+
+
+##### DTypes #####
+
+
+@pytest.mark.parametrize(
+    ("data", "cast_dtype"),
+    [
+        param({"a": "water", "b": "water"}, nw.Categorical, id="category-string"),
+        param({"a": 1, "b": 1}, nw.Float64, id="integer-float"),
+        param({"a": 1, "b": "1"}, None, id="integer-string"),
+        param({"a": True, "b": 1}, None, id="boolean-integer"),
+    ],
+)
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize("partial", [False, True], ids=["complete", "partial"])
+def test_repetition_limit_constraint_dtype_mismatch(
+    backend, data, cast_dtype, exclude, partial
+):
+    """Mismatched constrained column dtypes are rejected before filtering."""
+    frame = nw.from_dicts([data], backend=backend)
+    if cast_dtype is not None:
+        frame = frame.with_columns(nw.col("a").cast(cast_dtype))
+    constraint = DiscreteRepetitionLimitConstraint(
+        parameters=["a", "b", "c"] if partial else ["a", "b"],
+        n_max_repetitions=2 if partial and exclude else 1,
+        exclude=exclude,
+    )
+    with pytest.raises(ValueError, match="same dtype.*'a'.*'b'"):
+        constraint(frame.to_native())

@@ -11,10 +11,11 @@ import pandas as pd
 
 from baybe._llm.exceptions import LLMResponseError
 from baybe._llm.rendering import render_template, to_json_lines, to_prompt_dict
+from baybe.constraints._dataframe import _DataFrameConstraint
 from baybe.constraints.base import Constraint, DiscreteConstraint
 from baybe.recommenders.pure.llm._schema import _response_format
 from baybe.searchspace import SearchSpace
-from baybe.searchspace.candidates import EmptyCandidates, ProductCandidates
+from baybe.searchspace.candidates import NullCandidates, ProductCandidates
 from baybe.transformations.base import Transformation
 from baybe.utils.basic import get_subclasses, is_all_instance
 from baybe.utils.random import _make_random_seed
@@ -246,7 +247,7 @@ def make_prompt(
     # Extract constraints
     candidates = searchspace.discrete.candidates
     filtering_constraints: Collection[Constraint]
-    if isinstance(candidates, EmptyCandidates):
+    if isinstance(candidates, NullCandidates):
         filtering_constraints = ()
     elif isinstance(candidates, ProductCandidates):
         filters = candidates.filters
@@ -255,11 +256,15 @@ def make_prompt(
                 f"Prompt construction requires that all candidate filters "
                 f"are of type '{DiscreteConstraint.__name__}'."
             )
+        if any(isinstance(f, _DataFrameConstraint) for f in filters):
+            raise NotImplementedError(
+                "Prompt construction does not support dataframe constraints."
+            )
         filtering_constraints = filters
     else:
         raise NotImplementedError(
             f"No prompt can be constructed for the given candidate set of type "
-            f"'{type(candidates).__name__}'. Only '{EmptyCandidates.__name__}' "
+            f"'{type(candidates).__name__}'. Only '{NullCandidates.__name__}' "
             f"and '{ProductCandidates.__name__}' are supported."
         )
     constraints = (

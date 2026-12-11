@@ -13,13 +13,11 @@ from polars.testing import assert_series_equal as assert_polars_series_equal
 from pytest import param
 
 from baybe.exceptions import InputDataTypeWarning
-from baybe.settings import Settings
 from baybe.targets import BinaryTarget, NumericalTarget
 from baybe.utils.dataframe import (
     _df_with_backend,
-    _fuzzy_anti_join,
+    _filter_by_dataframe,
     add_noise_to_perturb_degenerate_rows,
-    add_parameter_noise,
     handle_missing_values,
     normalize_input_dtypes,
 )
@@ -42,18 +40,6 @@ from baybe.utils.dataframe import (
             pd.Series([1, 2], name="x", dtype="int64"),
             None,
             id="polars_integer",
-        ),
-        param(
-            pd.Series([1.5, np.nan], name="x", dtype="float64"),
-            pl.Series("x", [1.5, None], dtype=pl.Float64),
-            None,
-            id="pandas_nan_to_null",
-        ),
-        param(
-            pl.Series("x", [1.5, float("nan")], dtype=pl.Float64),
-            pd.Series([1.5, np.nan], name="x", dtype="float64"),
-            pl.Series("x", [1.5, None], dtype=pl.Float64),
-            id="polars_nan_to_null",
         ),
         param(
             pd.Series([1, pd.NA], name="x", dtype="Int64"),
@@ -158,113 +144,135 @@ def test_degenerate_rows_invalid_input():
         add_noise_to_perturb_degenerate_rows(df)
 
 
-@Settings(default_dataframe_backend="pandas")
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+def test_dataframe_filter_exact_duplicates(exclude, dataframe_constructor):
+    """Matching does not multiply rows when the filter contains duplicates."""
+    left = nw.from_native(dataframe_constructor({"A": [1, 1, 2, 3]}), eager_only=True)
+    right = nw.from_native(dataframe_constructor({"A": [1, 1, 3]}), eager_only=True)
+    result = _filter_by_dataframe(left, right, exclude=exclude)
+    assert sorted(result.rows()) == ([(2,)] if exclude else [(1,), (1,), (3,)])
+
+
 @pytest.mark.parametrize(
-    "parameter_names",
+    "left_key, right_key",
     [
         param(
-            ["Categorical_1", "Num_disc_1", "Some_Setting"],
-            id="fuzzy_and_exact",
+            pd.Series(["a", "b"], dtype="category"),
+            pd.Series(["a", "z"]),
+            id="pd-cat",
         ),
         param(
-            ["Categorical_1", "Switch_1", "Some_Setting"],
-            id="exact_only",
+            pl.Series(["a", "b"], dtype=pl.Categorical),
+            pl.Series(["a", "z"]),
+            id="pl-cat",
         ),
         param(
-            ["Num_disc_1", "Fraction_1"],
-            id="fuzzy_only",
+            pl.Series(["a", "b"], dtype=pl.Enum(["a", "b"])),
+            pl.Series(["a", "z"]),
+            id="pl-enum",
         ),
     ],
 )
-def test_fuzzy_anti_join(searchspace, dataframe_constructor):
-    """Rows fuzzily matching the right dataframe are excluded from the result."""
-    left_df = searchspace.discrete.get_candidates().copy()
-    selected = np.random.choice(left_df.index, 4, replace=False)
-    right_df = left_df.loc[selected].reset_index(drop=True)
+def test_dataframe_filter_categorical_dtypes(left_key, right_key):
+    """Categorical and string join keys match by value."""
+    constructor = pd.DataFrame if isinstance(left_key, pd.Series) else pl.DataFrame
+    left = nw.from_native(constructor({"key": left_key}))
+    right = nw.from_native(constructor({"key": right_key}))
+    result = _filter_by_dataframe(left, right)
+    assert result.rows() == [("a",)]
+    assert result.schema == left.schema
+    if isinstance(left_key, pd.Series):
+        assert result.to_native()["key"].dtype == left_key.dtype
 
-    # Perturb within tolerance, so the rows still count as matches
-    add_parameter_noise(
-        right_df,
-        searchspace.discrete.parameters,
-        noise_type="absolute",
-        noise_level=1e-6,
+
+def test_dataframe_filter_numeric_pandas_categorical():
+    """Numeric categorical values must not match their string representations."""
+    string = nw.from_native(pd.DataFrame({"key": ["1"]}))
+    categorical = nw.from_native(pd.DataFrame({"key": pd.Categorical([1])}))
+    assert _filter_by_dataframe(string, categorical).is_empty()
+
+
+def test_dataframe_filter_mixed_numeric_keys():
+    """Mixed exact and fuzzy matching retains numeric join-key alignment."""
+    left = nw.from_native(pl.DataFrame({"key": [1, 2], "value": [1.0, 2.0]}))
+    right = nw.from_native(pl.DataFrame({"key": [1.0], "value": [1.0]}))
+    result = _filter_by_dataframe(left, right, {"value": 0.1})
+    assert result.rows() == [(1.0, 1.0)]
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize("exact_column", [False, True], ids=["fuzzy", "mixed"])
+def test_dataframe_filter_fuzzy_matching(exclude, exact_column, dataframe_constructor):
+    """Match at tolerance boundaries without multiplying duplicate rows."""
+    data = {"A": [0.0, 1.0, 1.0, 2.0, 3.0], "B": [0.0, 10.0, 10.0, 11.0, 10.0]}
+    matches = {"A": [0.25, 1.25, 1.25, 3.0], "B": [0.25, 9.75, 9.75, 10.0]}
+    if exact_column:
+        data["C"] = ["a", "a", "a", "a", "b"]
+        matches["C"] = ["a", "a", "a", "a"]
+    frame = nw.from_native(dataframe_constructor(data), eager_only=True)
+    right = nw.from_native(dataframe_constructor(matches), eager_only=True)
+    result = _filter_by_dataframe(frame, right, {"A": 0.25, "B": 0.25}, exclude=exclude)
+    rows = result.rows()
+    expected_indices = [0, 1, 2] if exact_column else [0, 1, 2, 4]
+    expected = [
+        row for i, row in enumerate(frame.rows()) if (i in expected_indices) != exclude
+    ]
+    assert sorted(rows) == sorted(expected)
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize("fuzzy", [False, True], ids=["exact", "fuzzy"])
+def test_dataframe_filter_no_right_rows(exclude, fuzzy, dataframe_constructor):
+    """An empty right dataframe matches no rows."""
+    left = nw.from_native(dataframe_constructor({"A": [1.0, 2.0]}), eager_only=True)
+    result = _filter_by_dataframe(
+        left, left.head(0), {"A": 0.25} if fuzzy else None, exclude=exclude
     )
-
-    left = dataframe_constructor(left_df.to_dict(orient="list"))
-    right = dataframe_constructor(right_df.to_dict(orient="list"))
-
-    tolerances = {
-        p.name: p.tolerance
-        for p in searchspace.discrete.parameters
-        if p.is_numerical and p.is_discrete
-    }
-    remaining = (
-        _fuzzy_anti_join(left, right, tolerances)
-        .collect()
-        .to_pandas()
-        .reset_index(drop=True)
-    )
-
-    def sort_rows(df: pd.DataFrame) -> pd.DataFrame:
-        cols = list(df.columns)
-        return df.sort_values(cols).reset_index(drop=True)
-
-    expected = left_df.drop(index=selected).reset_index(drop=True)
-    assert_frame_equal(
-        sort_rows(remaining), sort_rows(expected), check_dtype=False, check_like=True
-    )
+    assert result.rows() == (left.rows() if exclude else [])
 
 
-@Settings(default_dataframe_backend="pandas")
+@pytest.mark.parametrize("tolerances", [None, {"a": 0.1}], ids=["exact", "fuzzy"])
+def test_dataframe_filter_extra_right_columns(tolerances):
+    """Every right-hand column must be present on the left."""
+    left = nw.from_native(pd.DataFrame({"a": [1, 2]}))
+    right = nw.from_native(pd.DataFrame({"a": [1], "z": [1]}))
+    with pytest.raises(ValueError, match="columns missing from the left.*z"):
+        _filter_by_dataframe(left, right, tolerances)
+
+
+def test_dataframe_filter_rejects_no_columns():
+    """A filter must have at least one column to match."""
+    left = nw.from_native(pd.DataFrame({"a": [1]}))
+    right = nw.from_native(pd.DataFrame())
+    with pytest.raises(ValueError, match="at least one column"):
+        _filter_by_dataframe(left, right)
+
+
 @pytest.mark.parametrize(
-    "parameter_names", [["Categorical_1", "Num_disc_1", "Some_Setting"]]
-)
-def test_fuzzy_anti_join_no_right_rows(searchspace):
-    """An empty ``right`` dataframe excludes no rows of ``left``."""
-    left_df = searchspace.discrete.get_candidates().copy()
-    right_df = left_df.iloc[0:0]
-
-    tolerances = {
-        p.name: p.tolerance
-        for p in searchspace.discrete.parameters
-        if p.is_numerical and p.is_discrete
-    }
-    remaining = _fuzzy_anti_join(left_df, right_df, tolerances).collect()
-    assert_frame_equal(remaining.to_pandas(), left_df)
-
-
-def test_fuzzy_anti_join_no_common_columns():
-    """If the two dataframes share no columns at all, an error is raised."""
-    left_df = pd.DataFrame({"a": [1, 2]})
-    right_df = pd.DataFrame({"z": [1]})
-
-    with pytest.raises(ValueError, match="no columns in common"):
-        _fuzzy_anti_join(left_df, right_df, {})
-
-
-@pytest.mark.parametrize(
-    "tolerances",
+    ("left_columns", "right_columns"),
     [
-        param({"d": 0.1}, id="tolerance_column_missing_everywhere"),
-        param({"a": 0.1}, id="tolerance_column_missing_from_right"),
-        param({"c": 0.1}, id="tolerance_column_missing_from_left"),
+        param(["b"], ["b"], id="missing-both"),
+        param(["a", "b"], ["b"], id="missing-right"),
     ],
 )
-def test_fuzzy_anti_join_invalid_columns(tolerances):
-    """Tolerance columns missing from ``left`` or ``right`` raise an error."""
-    left_df = pd.DataFrame({"a": [1, 2, 3], "b": [10, 20, 30]})
-    right_df = pd.DataFrame({"b": [1], "c": [2]})
-    with pytest.raises(ValueError, match="not shared by both dataframes"):
-        _fuzzy_anti_join(left_df, right_df, tolerances)
+def test_dataframe_filter_invalid_tolerance_columns(left_columns, right_columns):
+    """Columns with specified tolerances must be present in both frames."""
+    left = nw.from_native(pd.DataFrame(columns=left_columns))
+    right = nw.from_native(pd.DataFrame(columns=right_columns))
+    with pytest.raises(ValueError, match="tolerances must be present in both.*a"):
+        _filter_by_dataframe(left, right, {"a": 0.1}, exclude=True)
 
 
-def test_fuzzy_anti_join_extra_right_columns():
-    """Columns present only in ``right`` are ignored."""
-    left_df = pd.DataFrame({"a": [1, 2, 3]})
-    right_df = pd.DataFrame({"a": [1], "z": [999]})
-
-    remaining = _fuzzy_anti_join(left_df, right_df, {}).collect()
-    assert sorted(remaining.to_pandas()["a"]) == [2, 3]
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_dataframe_filter_non_numeric_tolerance(side, dataframe_constructor):
+    """Fuzzy matching rejects non-numeric columns on either side."""
+    left_data = {"A": ["1" if side == "left" else 1.0]}
+    right_data = {"A": ["1" if side == "right" else 1.0]}
+    left = nw.from_native(dataframe_constructor(left_data), eager_only=True)
+    right = nw.from_native(dataframe_constructor(right_data), eager_only=True)
+    frame_name = "filtered frame" if side == "left" else "matching dataframe"
+    with pytest.raises(ValueError, match=f"numerical.*{frame_name}.*A"):
+        _filter_by_dataframe(left, right, {"A": 0.1})
 
 
 def test_measurement_singletons():

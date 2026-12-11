@@ -1,5 +1,6 @@
 """Tests for candidate generators."""
 
+from contextlib import nullcontext
 from typing import Any
 
 import narwhals.stable.v2 as nw
@@ -19,7 +20,7 @@ from baybe.parameters import (
 )
 from baybe.searchspace.candidates import (
     CandidatesProtocol,
-    EmptyCandidates,
+    NullCandidates,
     ProductCandidates,
     TableCandidates,
 )
@@ -37,9 +38,9 @@ c_sub = DiscreteSelectionConstraint(
 edf = pd.DataFrame()
 
 
-def test_empty_candidates():
-    """EmptyCandidates has no parameters, is finite, and yields an empty lazy frame."""
-    candidates = EmptyCandidates()
+def test_null_candidates():
+    """NullCandidates has no parameters, is finite, and yields an empty lazy frame."""
+    candidates = NullCandidates()
     candidates_ldf = candidates._to_lazy()
     candidates_df = candidates_ldf.collect()
 
@@ -240,12 +241,12 @@ def _assert_candidate_rows(
     )
 
 
-def test_empty_candidates_filter():
-    """Filtering empty candidates returns the sentinel itself."""
-    candidates = EmptyCandidates()
+def test_null_candidates_filter():
+    """Filtering null candidates returns the sentinel itself."""
+    candidates = NullCandidates()
 
     assert candidates.filter(nw.col("disc") == 1) is candidates
-    assert candidates.filter(nw.col("disc") == 1, complement=True) is candidates
+    assert candidates.filter(nw.col("disc") == 1, exclude=True) is candidates
 
 
 @pytest.fixture(
@@ -268,7 +269,7 @@ def fixture_candidates(request):
     return request.param
 
 
-@pytest.mark.parametrize("complement", [False, True], ids=["keep", "complement"])
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize(
     ("filters", "expected"),
     [
@@ -279,18 +280,6 @@ def fixture_candidates(request):
                 True: {"disc": [2.0, 2.0], "disc2": [0.0, 10.0]},
             },
             id="expr",
-        ),
-        pytest.param(
-            [
-                nw.when(nw.col("disc") == 1)
-                .then(True)
-                .otherwise(nw.lit(None, dtype=nw.Boolean))
-            ],
-            {
-                False: {"disc": [1.0, 1.0], "disc2": [0.0, 10.0]},
-                True: {"disc": [2.0, 2.0], "disc2": [0.0, 10.0]},
-            },
-            id="nullable-expr",
         ),
         pytest.param(
             [c_sum],
@@ -310,10 +299,16 @@ def fixture_candidates(request):
         ),
     ],
 )
-def test_candidates_filter(candidates, filters, complement, expected):
-    """Filtering yields the same rows for all candidate representations."""
-    filtered = candidates.filter(*filters, complement=complement)
-    _assert_candidate_rows(filtered, expected[complement])
+def test_candidates_filter(candidates, filters, exclude, expected):
+    """Supported filtering yields the same rows for all candidate representations."""
+    warning = isinstance(candidates, ProductCandidates) and exclude and len(filters) > 1
+    with (
+        pytest.warns(UserWarning, match="exclude=True.*multiple filters")
+        if warning
+        else nullcontext()
+    ):
+        filtered = candidates.filter(*filters, exclude=exclude)
+    _assert_candidate_rows(filtered, expected[exclude])
 
 
 @Settings(default_dataframe_backend="pandas")
@@ -334,7 +329,7 @@ def test_candidates_filter_dataframe(candidates):
     "candidate_kind", ["table", "product"], ids=["table", "product"]
 )
 @pytest.mark.parametrize(
-    ("filter_values", "filter_dtype", "complement", "expected"),
+    ("filter_values", "filter_dtype", "exclude", "expected"),
     [
         pytest.param([1.5], "float64", False, [], id="fractional-filter"),
         pytest.param(
@@ -346,7 +341,7 @@ def test_candidates_filter_dataframe(candidates):
     ],
 )
 def test_candidates_filter_mixed_numeric_dataframe(
-    dataframe_factory, candidate_kind, filter_values, filter_dtype, complement, expected
+    dataframe_factory, candidate_kind, filter_values, filter_dtype, exclude, expected
 ):
     """Mixed integer/float filters work across candidate representations."""
     parameter = NumericalDiscreteParameter("x", [1, 2])
@@ -362,14 +357,12 @@ def test_candidates_filter_mixed_numeric_dataframe(
         filter_df = dataframe_factory(
             {"x": pd.Series(filter_values, dtype=filter_dtype)}
         )
-        result = (
-            candidates.filter(filter_df, complement=complement)._to_lazy().collect()
-        )
+        result = candidates.filter(filter_df, exclude=exclude)._to_lazy().collect()
 
     assert result.rows() == expected
 
 
-@pytest.mark.parametrize("complement", [False, True], ids=["keep", "complement"])
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize(
     "filter_",
     [
@@ -377,10 +370,10 @@ def test_candidates_filter_mixed_numeric_dataframe(
         pytest.param([True, False], id="boolean_mask"),
     ],
 )
-def test_candidates_filter_invalid(candidates, filter_, complement):
+def test_candidates_filter_invalid(candidates, filter_, exclude):
     """Unsupported filter criteria raise a TypeError."""
     with pytest.raises(TypeError, match="filter"):
-        candidates.filter(filter_, complement=complement)
+        candidates.filter(filter_, exclude=exclude)
 
 
 @pytest.mark.parametrize(
@@ -391,10 +384,17 @@ def test_candidates_filter_invalid(candidates, filter_, complement):
         pytest.param([True, False], id="boolean_mask"),
     ],
 )
-def test_empty_candidates_filter_invalid(filter_):
+def test_null_candidates_filter_invalid(filter_):
     """Unsupported filter criteria raise a TypeError instead of being ignored."""
     with pytest.raises(TypeError, match="as 'filters'"):
-        EmptyCandidates().filter(filter_)
+        NullCandidates().filter(filter_)
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+def test_candidates_filter_unknown_dataframe_column(candidates, exclude):
+    """Dataframe filters cannot reference unknown parameters."""
+    with pytest.raises(ValueError, match="do not correspond to any parameter"):
+        candidates.filter(pd.DataFrame({"unknown": [1]}), exclude=exclude)
 
 
 @pytest.mark.parametrize(
@@ -424,12 +424,11 @@ def test_table_candidates_filter_invalid_expression(dataframe_factory, filter_):
 
 
 def test_product_candidates_filter_representation():
-    """ProductCandidates remains symbolic except for multi-filter complements."""
+    """Supported constraint and expression filters remain symbolic."""
     candidates = ProductCandidates([p_disc, p_disc2])
     expr = nw.col("disc") == 1
 
     assert isinstance(candidates.filter(expr), ProductCandidates)
-    assert isinstance(candidates.filter(expr, complement=True), ProductCandidates)
+    assert isinstance(candidates.filter(expr, exclude=True), ProductCandidates)
     assert isinstance(candidates.filter(c_sum), ProductCandidates)
-    assert isinstance(candidates.filter(c_sum, complement=True), ProductCandidates)
-    assert isinstance(candidates.filter(expr, c_sum, complement=True), TableCandidates)
+    assert isinstance(candidates.filter(c_sum, exclude=True), ProductCandidates)

@@ -19,8 +19,6 @@ pytestmark = requires_fulltest
         param([], "must be >= 1", id="empty"),
         param(["a", "a"], "must be unique", id="duplicate"),
         param(["a", 1], "common type", id="mixed"),
-        param([None], "must be strings, Booleans, or numbers", id="none"),
-        param([float("nan")], "NaN cannot be used", id="nan"),
     ],
 )
 def test_subselection_condition_invalid_selection(selection, match):
@@ -35,11 +33,10 @@ def test_subselection_condition_invalid_selection(selection, match):
 @pytest.mark.parametrize(
     ("selection", "values", "expected"),
     [
-        param(["a", "b"], ["a", "b", "c", None], ["a", "b"], id="strings"),
+        param(["a", "b"], ["a", "b", "c"], ["a", "b"], id="strings"),
         param([1.0, 2.0], [1, 2, 3], [1, 2], id="integers"),
         param([1, 2], [1.0, 2.0, 3.0], [1.0, 2.0], id="floats"),
         param([1.5], [1, 2, 3], [], id="fractional-float-on-integers"),
-        param([1.5], [1.5, 2.5, None], [1.5], id="floats-nullable"),
         param([True], [True, False], [True], id="booleans"),
         param(["x"], ["a", "b"], [], id="no-match"),
     ],
@@ -50,13 +47,15 @@ def test_subselection_condition_filters_values(selection, values, expected, back
     assert apply_condition(condition, values, backend) == expected
 
 
+##### DTypes #####
+
+
 @pytest.mark.parametrize(
     ("selection", "values"),
     [
         param([True], [1, 2], id="boolean-on-numeric"),
         param([1], [True, False], id="numeric-on-boolean"),
         param([1], ["a", "b"], id="numeric-on-string"),
-        param([1], [None, None], id="numeric-on-all-null"),
         param(["a"], [1.0, 2.0], id="string-on-numeric"),
         param(["a"], [True, False], id="string-on-boolean"),
     ],

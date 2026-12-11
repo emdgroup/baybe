@@ -55,7 +55,7 @@ from baybe.recommenders.pure.bayesian import (
     BotorchRecommender,
 )
 from baybe.recommenders.pure.nonpredictive.sampling import RandomRecommender
-from baybe.searchspace.candidates import EmptyCandidates, TableCandidates
+from baybe.searchspace.candidates import NullCandidates, TableCandidates
 from baybe.searchspace.continuous import SubspaceContinuous
 from baybe.searchspace.core import SearchSpace
 from baybe.searchspace.discrete import SubspaceDiscrete
@@ -1175,7 +1175,7 @@ def test_deprecated_constraints_arguments_deserialization():
 def test_deprecated_subspace_discrete_argument():
     """Providing the deprecated ``comp_rep`` argument raises an error."""
     with pytest.raises(DeprecationError, match="Providing 'comp_rep'"):
-        SubspaceDiscrete(candidates=EmptyCandidates(), comp_rep=0)
+        SubspaceDiscrete(candidates=NullCandidates(), comp_rep=0)
 
 
 def test_deprecated_parameters_exp_rep_conversion():
@@ -1193,7 +1193,7 @@ def test_deprecated_parameters_exp_rep_empty_conversion():
     with pytest.warns(DeprecationWarning, match="parameters.*exp_rep"):
         actual = SubspaceDiscrete(parameters=[], exp_rep=pd.DataFrame())
 
-    assert isinstance(actual.candidates, EmptyCandidates)
+    assert isinstance(actual.candidates, NullCandidates)
     assert actual == SubspaceDiscrete.empty()
 
 

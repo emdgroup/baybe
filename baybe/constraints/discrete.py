@@ -53,7 +53,10 @@ from baybe.utils.basic import to_tuple, validate_all_instance
 from baybe.utils.boolean import is_abstract
 from baybe.utils.conversion import nonstring_to_tuple
 from baybe.utils.dataframe import _df_with_backend
-from baybe.utils.validation import finite_float
+from baybe.utils.validation import (
+    _validate_same_dtypes,
+    finite_float,
+)
 
 if TYPE_CHECKING:
     from attrs import Attribute
@@ -72,39 +75,6 @@ def _to_nested_tuple(
             f"Each group in '{attribute.alias}' must be a sequence, not a string."
         )
     return tuple(tuple(group) for group in groups)
-
-
-def _validate_no_missing(df: nw.DataFrame, /) -> None:
-    """Reject null and NaN values in columns used to identify duplicate rows.
-
-    These constraints use row values as equality keys, and NaN is not equal to itself.
-    Missing values therefore cannot be compared consistently across dataframe backends.
-
-    Args:
-        df: The dataframe to validate.
-
-    Raises:
-        ValueError: If the dataframe contains null or NaN values.
-    """
-    checks = []
-    for name, dtype in df.schema.items():
-        missing = nw.col(name).is_null()
-        if dtype.is_numeric() and not dtype.is_decimal():
-            missing = missing | nw.col(name).is_nan()
-        checks.append(missing.any().alias(name))
-
-    if not checks:
-        return
-
-    checked = df.select(checks)
-    missing_by_column = zip(checked.columns, checked.row(0), strict=True)
-    if columns := sorted(
-        name for name, has_missing in missing_by_column if has_missing
-    ):
-        raise ValueError(
-            "Null and NaN values are not supported when applying this constraint; "
-            f"found missing values in columns {columns}."
-        )
 
 
 def _make_first_occurrence_mask(
@@ -583,7 +553,8 @@ class DiscreteRepetitionLimitConstraint(DiscreteFilteringConstraint):
     """Class for constraining value repetition across parameters.
 
     Keeps only rows where no single value appears more than a specified number of
-    times across the specified parameters.
+    times across the specified parameters. The constrained columns must have the
+    same dtype.
 
     Examples:
         >>> import pandas as pd
@@ -648,21 +619,13 @@ class DiscreteRepetitionLimitConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_expr(self, schema: Mapping[str, Any], /) -> nw.Expr:
+        _validate_same_dtypes(schema, self.parameters)
         params = [p for p in self.parameters if p in schema]
 
-        def _safe_eq(left: str, right: str) -> nw.Expr:
-            """Compare two columns while handling dtype differences safely."""
-            left_dtype, right_dtype = schema[left], schema[right]
-            if left_dtype != right_dtype and not (
-                isinstance(left_dtype, nw.dtypes.NumericType)
-                and isinstance(right_dtype, nw.dtypes.NumericType)
-            ):
-                return nw.lit(False)
-
-            return nw.col(left) == nw.col(right)
-
         counts = [
-            nw.sum_horizontal(_safe_eq(left, right).cast(nw.UInt16) for right in params)
+            nw.sum_horizontal(
+                (nw.col(left) == nw.col(right)).cast(nw.UInt16) for right in params
+            )
             for left in params
         ]
         max_multiplicity = nw.max_horizontal(counts)
@@ -883,7 +846,6 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
-        _validate_no_missing(df)
         schema = df.schema
         dependencies = self._affected_dependencies()
         other = [name for name in df.columns if name not in self._required_parameters]
@@ -924,7 +886,8 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
     """Constraint class for declaring that a set of parameters is permutation invariant.
 
     More precisely, this means that, ``(val_from_param1, val_from_param2)`` is
-    equivalent to ``(val_from_param2, val_from_param1)``.
+    equivalent to ``(val_from_param2, val_from_param1)``. Permuted columns must have
+    the same dtype, as must the columns of any linked permutation group.
 
     *Note:* This constraint is evaluated during creation. In the future it might also be
     evaluated during modeling to make use of the invariance.
@@ -998,7 +961,9 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
-        _validate_no_missing(df)
+        _validate_same_dtypes(df.schema, self.parameters)
+        if self.dependencies is not None:
+            _validate_same_dtypes(df.schema, self.dependencies.parameters)
         columns = df.columns
         params = [name for name in self.parameters if name in columns]
         params_idx = [columns.index(name) for name in params]
