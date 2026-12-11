@@ -44,7 +44,9 @@ def _encoding_table_from_comp_df(
     table = nw.from_native(
         comp_df.reset_index(names=_JOIN_KEY), eager_only=True
     ).filter(nw.col(_JOIN_KEY).is_in(values))
-    return _df_with_backend(table, nw.get_native_namespace(values))
+    return _df_with_backend(table, nw.get_native_namespace(values)).with_columns(
+        nw.col(_JOIN_KEY).cast(values.dtype)
+    )
 
 
 @define(frozen=True, slots=False)
