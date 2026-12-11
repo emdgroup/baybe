@@ -6,6 +6,7 @@ from itertools import islice, product
 import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 from attrs import evolve
 from exceptiongroup import ExceptionGroup
@@ -77,6 +78,40 @@ def test_empty_parameter_bounds():
         searchspace_continuous.comp_rep_bounds,
     ]:
         assert nw.from_native(bounds, eager_only=True).is_empty()
+
+
+@pytest.mark.parametrize(
+    "dataframe_factory", [pd.DataFrame, pl.DataFrame], ids=["pandas", "polars"]
+)
+@pytest.mark.parametrize(
+    "subspace",
+    [
+        pytest.param(
+            SubspaceContinuous.from_parameter(
+                NumericalContinuousParameter("x", (0, 1))
+            ),
+            id="continuous-missing",
+        ),
+        pytest.param(SubspaceContinuous.empty(), id="continuous-empty"),
+        pytest.param(
+            SubspaceDiscrete.from_parameter(NumericalDiscreteParameter("x", (0, 1))),
+            id="discrete-missing",
+        ),
+        pytest.param(SubspaceDiscrete.empty(), id="discrete-empty"),
+    ],
+)
+def test_subspace_transform_without_matching_columns(dataframe_factory, subspace):
+    """Preserve rows when no parameter columns are transformed."""
+    df = dataframe_factory({"other": [1, 2]})
+    if isinstance(df, pd.DataFrame):
+        df.index = [10, 20]
+
+    result = subspace.transform(df, allow_missing=True, allow_extra=True)
+
+    assert isinstance(result, dataframe_factory)
+    assert result.shape == (2, 0)
+    if isinstance(result, pd.DataFrame):
+        pd.testing.assert_index_equal(result.index, df.index)
 
 
 def test_from_product_rejects_unclassified_discrete_constraints() -> None:

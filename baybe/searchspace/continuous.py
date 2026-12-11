@@ -536,12 +536,13 @@ class SubspaceContinuous(SerialMixin):
             df, self.parameters, allow_missing=allow_missing, allow_extra=allow_extra
         )
 
+        nw_df = nw.from_native(df, eager_only=True)
+        if not parameters:
+            # Dropping all columns preserves rows when no parameters match
+            return nw_df.drop(nw_df.columns).to_native()
+
         # Transformation is no-op: simply extract the relevant columns
-        return (
-            nw.from_native(df, eager_only=True)
-            .select([p.name for p in parameters])
-            .to_native()
-        )
+        return nw_df.select([p.name for p in parameters]).to_native()
 
     def sample_uniform(self, batch_size: int = 1) -> pd.DataFrame:
         """Draw uniform random parameter configurations from the continuous space.
