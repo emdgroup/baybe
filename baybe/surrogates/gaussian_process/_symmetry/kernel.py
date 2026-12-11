@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
@@ -76,8 +76,8 @@ def make_symmetric_kernel(
     # Tying modifies the kernel, which may be a user-provided object
     kernel = deepcopy(kernel)
     _tie_permuted_hyperparameters(kernel, slots, n_columns)
-    for symmetry, maps in zip(permutations, index_maps):
-        _validate_permutation_invariance(kernel, maps, n_columns, symmetry)
+    for symmetry, symmetry_slots in zip(permutations, slots):
+        _validate_permutation_invariance(kernel, symmetry_slots, n_columns, symmetry)
 
     if dependencies:
         gates = [
@@ -178,7 +178,10 @@ def _get_permutation_slots(
 
 
 def _make_permutation_index_maps(
-    slots: Sequence[Sequence[tuple[int, ...]]], n_columns: int, /
+    slots: Sequence[Sequence[tuple[int, ...]]],
+    n_columns: int,
+    permutations: Iterable[Sequence[int]] | None = None,
+    /,
 ) -> list[list[int]]:
     """Make one column index map per permutation of the slots.
 
@@ -197,12 +200,16 @@ def _make_permutation_index_maps(
     Args:
         slots: The column indices, indexed by group and slot.
         n_columns: The total number of computational columns.
+        permutations: The slot permutations to map, each giving the source slot of
+            every slot. Defaults to all permutations.
 
     Returns:
         For each permutation, the input column used for each column.
     """
+    if permutations is None:
+        permutations = itertools.permutations(range(len(slots[0])))
     maps = []
-    for permutation in itertools.permutations(range(len(slots[0]))):
+    for permutation in permutations:
         index_map = list(range(n_columns))
         for group in slots:
             for slot, source in enumerate(permutation):
@@ -351,7 +358,7 @@ def _tie_joint_dimensions(
 
 def _validate_permutation_invariance(
     kernel: GPyTorchKernel,
-    index_maps: Sequence[Sequence[int]],
+    slots: Sequence[Sequence[tuple[int, ...]]],
     n_columns: int,
     symmetry: PermutationSymmetry,
 ) -> None:
@@ -359,10 +366,12 @@ def _validate_permutation_invariance(
 
     The check is performed numerically on a copy of the kernel with randomized
     hyperparameters, so that it holds regardless of the values found during fitting.
+    Only swaps of neighboring slots are checked, since every permutation can be
+    composed of such swaps.
 
     Args:
         kernel: The kernel to validate.
-        index_maps: The column index maps of the permutations.
+        slots: The column indices, indexed by group and slot.
         n_columns: The total number of computational columns.
         symmetry: The permutation symmetry (for error messages).
 
@@ -370,6 +379,15 @@ def _validate_permutation_invariance(
         ValueError: If the kernel is not invariant.
     """
     import torch
+
+    # Permutations swapping two neighboring slots, e.g. [1, 0, 2] and [0, 2, 1]
+    n_slots = len(slots[0])
+    swaps = []
+    for i in range(n_slots - 1):
+        swap = list(range(n_slots))
+        swap[i], swap[i + 1] = swap[i + 1], swap[i]
+        swaps.append(swap)
+    index_maps = _make_permutation_index_maps(slots, n_columns, swaps)
 
     probe = deepcopy(kernel)
     generator = torch.Generator().manual_seed(0)
