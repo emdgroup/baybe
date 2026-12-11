@@ -21,9 +21,10 @@ def test_roundtrip(recommender: PureRecommender):
 
 @pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
 def test_llm_litellm_args_serialized_with_warning():
-    """LiteLLM args are serialized and warn if sensitive."""
-    with pytest.warns(LLMSensitiveArgumentWarning):
+    """LiteLLM args warn at construction and serialization but are still serialized."""
+    with pytest.warns(LLMSensitiveArgumentWarning, match="api_key"):
         recommender = LLMRecommender(**_LLM_KWARGS, litellm_args={"api_key": "secret"})
+    with pytest.warns(LLMSensitiveArgumentWarning, match="api_key"):
         string = recommender.to_json()
     assert "api_key" in string
     assert "secret" in string
