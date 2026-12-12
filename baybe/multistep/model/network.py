@@ -440,7 +440,7 @@ class _MultiStepModelBase(_ModelBase):
 
     @property
     def fitted_nodes(self) -> tuple[str, ...]:
-        """The nodes whose every output has at least two real training values."""
+        """The nodes whose every output has at least one real training value."""
         result = []
         for name in self._node_names:
             node = self.dag.node_by_name[name]
@@ -458,7 +458,7 @@ class _MultiStepModelBase(_ModelBase):
                 continue
             if all(
                 (measurements := getattr(surrogate, "_measurements", None)) is not None
-                and len(measurements) >= 2
+                and len(measurements) >= 1
                 for surrogate in surrogates.values()
             ):
                 result.append(name)
@@ -1086,8 +1086,8 @@ class _MultiStepModelBase(_ModelBase):
                 left unfitted instead of raising an error.
             fed_from_node_data: Whether the frames are authoritative node data
                 rather than a complete-row projection.
-            initialize_priors: Whether zero/one-row GP outputs should receive an
-                unfit prior or a conditioned prior.
+            initialize_priors: Whether zero-row GP outputs should receive an unfit
+                prior. Outputs with one or more rows use the regular fit.
             feasibility_frames: Explicit raw-label frames for configured nodes.
             propagated_feasibility_inputs: Synthetic local inputs representing
                 failed ancestor paths, separate from all real training frames.
@@ -1098,7 +1098,7 @@ class _MultiStepModelBase(_ModelBase):
             IncompatibilityError: If a frame is missing columns, or raw feasibility
                 labels, identities, global configuration values, or out-of-fold data
                 contracts are invalid.
-            ModelNotTrainedError: If a node has fewer than two rows and
+            ModelNotTrainedError: If a node has no training rows and
                 ``allow_partial`` is ``False``.
         """
         unknown = set(node_frames) - set(self._node_names)
@@ -1321,14 +1321,14 @@ class _MultiStepModelBase(_ModelBase):
                 for value in values.loc[present]:
                     _validate_finite_input(output_name, value, node_name)
                 n_present = present.sum()
-                if n_present < 2:
+                if n_present < 1:
                     too_few_outputs.append((output_name, n_present))
                 columns = list(dict.fromkeys((*input_names, output_name)))
                 per_output_frames[output_name] = frame.loc[present, columns].copy()
             if too_few_outputs and not allow_partial:
                 output_name, count = too_few_outputs[0]
                 raise ModelNotTrainedError(
-                    f"Node '{node_name}' requires at least two training rows for "
+                    f"Node '{node_name}' requires at least one training row for "
                     f"output '{output_name}', got {count}."
                 )
             if too_few_outputs and not initialize_priors:
@@ -1525,7 +1525,7 @@ class _MultiStepModelBase(_ModelBase):
             IncompatibilityError: If a frame is missing raw data or stable identities,
                 if a label does not match its raw conditions, global configurations
                 are invalid, or fold-safe fitting is not possible.
-            ModelNotTrainedError: If a node output has fewer than two usable training
+            ModelNotTrainedError: If a node output has no usable training
                 rows and ``allow_partial`` is ``False``.
         """
         self._fit_node_frames(

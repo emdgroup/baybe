@@ -847,9 +847,7 @@ def _make_local_surrogate(
     """
     objective = target.to_objective()
     surrogate = deepcopy(node.surrogate_model if template is None else template)
-    if len(measurements) >= 2 or (
-        len(measurements) == 1 and not isinstance(surrogate, GaussianProcessSurrogate)
-    ):
+    if len(measurements) >= 1:
         if isinstance(fit_context, _ConfigurationSpace):
             _fit_layout_surrogate(surrogate, fit_context, objective, measurements)
         else:

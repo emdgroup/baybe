@@ -586,6 +586,28 @@ def test_product_free_network_fits_one_random_forest_observation():
     assert torch.isfinite(node_posterior.variance).all()
 
 
+def test_product_free_network_fits_one_gp_observation():
+    """The regular one-point GP fit standardizes outputs."""
+    import torch
+
+    from baybe.multistep.model import MultiStepModel
+
+    parameter = NumericalContinuousParameter("x", bounds=(0.0, 1.0))
+    dag = _make_single_node_dag((parameter,))
+    frame = pd.DataFrame({"x": [0.4], "y": [-5.77]})
+    model = MultiStepModel(dag=dag)
+
+    model.fit(None, dag.objective, frame)
+
+    surrogate = model._node_surrogates["root"]["y"]
+    assert surrogate._measurements.equals(frame)
+    assert model.fitted_nodes == ("root",)
+    torch.testing.assert_close(
+        surrogate.to_botorch().outcome_transform.means,
+        torch.tensor([[-5.77]], dtype=torch.double),
+    )
+
+
 def _make_oof_classifier_case(mode):
     """Build numeric-output feasibility data with real success and failure rows."""
     from baybe.multistep.dag import FeasibilityCondition
@@ -959,10 +981,10 @@ def test_predicted_mean_oof_partial_success_respects_path_filter(monkeypatch):
 
 
 @pytest.mark.parametrize("n_observations", [0, 1])
-def test_local_prior_layout_matches_real_searchspace(
+def test_local_surrogate_layout_matches_real_searchspace(
     n_observations, mixed_parameters, mixed_rows
 ):
-    """Zero/one-observation local priors match on both fit contexts."""
+    """Zero-row priors and one-row fits match on both fit contexts."""
     from baybe.multistep.model import _make_local_surrogate
     from baybe.utils.dataframe import to_tensor
 
@@ -989,6 +1011,12 @@ def test_local_prior_layout_matches_real_searchspace(
     assert actual_state.keys() == expected_state.keys()
     for key, value in expected_state.items():
         _assert_tensors_close(actual_state[key], value)
+
+    if n_observations == 1:
+        assert getattr(free.to_botorch(), "outcome_transform", None) is not None
+        assert free._measurements.equals(frame)
+    else:
+        assert getattr(free.to_botorch(), "outcome_transform", None) is None
 
     candidates = mixed_rows
     expected = legacy._posterior_comp(
