@@ -148,7 +148,7 @@ Temperature[degr
                    CompositeSurrogate(surrogates=_ReplicationMapping(template=GaussianPr
 ocessSurrogate(_searchspace=None, _objective=None, _measurements=None,
 _measurements_hash=None, _input_scaler=None, _output_scaler=None, kernel_factory=None,
-mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, _symmetries=(),
+mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, symmetries=(),
 _model=None), _data={}), _modeled_quantity_names=None)
                 Acquisition function: None
                 Compatibility: SearchSpaceType.HYBRID
@@ -253,7 +253,7 @@ Temperature[degr
                    CompositeSurrogate(surrogates=_ReplicationMapping(template=GaussianPr
 ocessSurrogate(_searchspace=None, _objective=None, _measurements=None,
 _measurements_hash=None, _input_scaler=None, _output_scaler=None, kernel_factory=None,
-mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, _symmetries=(),
+mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, symmetries=(),
 _model=None), _data={}), _modeled_quantity_names=None)
                 Acquisition function: None
                 Compatibility: SearchSpaceType.HYBRID
@@ -297,8 +297,8 @@ print(recommendation_orig)
 
     Recommendation from original object:
        Granularity  Pressure[bar]  Temperature[degree_C]
-    33        fine            1.0             133.333333
-    89      medium           10.0             200.000000
+    40        fine            5.0                  100.0
+    89      medium           10.0                  200.0
 
 
 
@@ -309,6 +309,6 @@ print(recommendation_recreate)
 
     Recommendation from recreated object:
        Granularity  Pressure[bar]  Temperature[degree_C]
-    37        fine            1.0             177.777778
+    6       coarse            1.0             166.666667
     80      medium           10.0             100.000000
 
