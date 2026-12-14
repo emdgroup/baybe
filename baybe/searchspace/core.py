@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import warnings
 from collections.abc import Collection, Iterable, Iterator, Sequence
+from copy import deepcopy
 from enum import Enum
 from itertools import repeat
 from typing import TYPE_CHECKING, ClassVar, Self, assert_never
@@ -21,17 +22,12 @@ from baybe.parameters import TaskParameter
 from baybe.parameters.base import ContinuousParameter, DiscreteParameter, Parameter
 from baybe.searchspace.candidates import ProductCandidates, TableCandidates
 from baybe.searchspace.continuous import SubspaceContinuous
-from baybe.searchspace.discrete import (
-    MemorySize,
-    SubspaceDiscrete,
-    validate_simplex_subspace_from_config,
-)
+from baybe.searchspace.discrete import MemorySize, SubspaceDiscrete
 from baybe.searchspace.validation import (
     validate_dataframe_active_values,
     validate_parameters,
 )
 from baybe.serialization import SerialMixin, converter, select_constructor_hook
-from baybe.serialization.core import _CONSTRUCTOR_FIELD
 from baybe.utils.basic import IterationMode, iter_indices
 from baybe.utils.conversion import to_string
 
@@ -710,34 +706,19 @@ def to_searchspace(
     return x if isinstance(x, SearchSpace) else x.to_searchspace()
 
 
-def validate_searchspace_from_config(specs: dict, _) -> None:
-    """Validate the search space specifications while skipping costly creation steps."""
-    # Validate product inputs without constructing it
-    if specs.get(_CONSTRUCTOR_FIELD, None) == SearchSpace.from_product.__name__:
-        parameters = converter.structure(specs["parameters"], list[Parameter])
-        validate_parameters(parameters)
+# >>>>>>>>>> Deprecation
+def validate_searchspace_from_config(specs: dict, _: object) -> None:
+    """Deprecated! Use :meth:`SearchSpace.from_dict` instead."""  # noqa: D401
+    warnings.warn(
+        "'validate_searchspace_from_config' is deprecated and will be removed in a "
+        "future version. Use 'SearchSpace.from_dict' instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    SearchSpace.from_dict(deepcopy(specs))
 
-        constraints = specs.get("constraints", None)
-        if constraints:
-            constraints = converter.structure(specs["constraints"], list[Constraint])
-            validate_constraints(constraints, parameters)
 
-    else:
-        discrete_subspace_specs = specs.get("discrete", {})
-        if (
-            discrete_subspace_specs.get(_CONSTRUCTOR_FIELD, None)
-            == SubspaceDiscrete.from_simplex.__name__
-        ):
-            # Validate discrete simplex subspace
-            _validation_converter = converter.copy()
-            _validation_converter.register_structure_hook(
-                SubspaceDiscrete, validate_simplex_subspace_from_config
-            )
-            _validation_converter.structure(discrete_subspace_specs, SubspaceDiscrete)
-        else:
-            # For all other types, validate by construction
-            converter.structure(specs, SearchSpace)
-
+# <<<<<<<<<< Deprecation
 
 # Register deserialization hook
 converter.register_structure_hook(SearchSpace, select_constructor_hook)

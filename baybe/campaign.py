@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gc
-import json
 import warnings
 from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, cast, overload
@@ -35,12 +34,7 @@ from baybe.recommenders.meta.base import MetaRecommender
 from baybe.recommenders.meta.sequential import TwoPhaseMetaRecommender
 from baybe.recommenders.pure.bayesian.base import BayesianRecommender
 from baybe.recommenders.pure.nonpredictive.base import NonPredictiveRecommender
-from baybe.searchspace.core import (
-    SearchSpace,
-    SearchSpaceType,
-    to_searchspace,
-    validate_searchspace_from_config,
-)
+from baybe.searchspace.core import SearchSpace, SearchSpaceType, to_searchspace
 from baybe.serialization import SerialMixin, converter
 from baybe.settings import Settings, active_settings
 from baybe.surrogates.base import PosteriorStatistic, SurrogateProtocol
@@ -310,28 +304,30 @@ class Campaign(SerialMixin):
         # Note: uses attrs converter
         self._allow_recommending_pending_experiments = value  # type: ignore[assignment]
 
+    # >>>>>>>>>> Deprecation
     @classmethod
     def from_config(cls, config_json: str) -> Campaign:
-        """Create a campaign from a configuration JSON.
-
-        Args:
-            config_json: The string with the configuration JSON.
-
-        Returns:
-            The constructed campaign.
-        """
-        config = json.loads(config_json)
-        return converter.structure(config, Campaign)
+        """Deprecated! Use :meth:`from_json` instead."""  # noqa: D401
+        warnings.warn(
+            f"'{cls.__name__}.from_config' is deprecated and will be removed in a "
+            f"future version. Use '{cls.__name__}.from_json' instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return cls.from_json(config_json)
 
     @classmethod
     def validate_config(cls, config_json: str) -> None:
-        """Validate a given campaign configuration JSON.
+        """Deprecated! Use :meth:`from_json` instead."""  # noqa: D401
+        warnings.warn(
+            f"'{cls.__name__}.validate_config' is deprecated and will be removed in "
+            f"a future version. Use '{cls.__name__}.from_json' instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        cls.from_json(config_json)
 
-        Args:
-            config_json: The JSON that should be validated.
-        """
-        config = json.loads(config_json)
-        _validation_converter.structure(config, Campaign)
+    # <<<<<<<<<< Deprecation
 
     def _cache_recommendation(self, df: nw.DataFrame, /) -> None:
         """Cache the given recommendation."""
@@ -1351,12 +1347,6 @@ def _structure_campaign(d: dict, cl: type) -> Campaign:
 
 converter.register_structure_hook(Campaign, _structure_campaign)
 
-
-# Converter for config validation
-_validation_converter = converter.copy()
-_validation_converter.register_structure_hook(
-    SearchSpace, validate_searchspace_from_config
-)
 
 # Collect leftover original slotted classes processed by `attrs.define`
 gc.collect()

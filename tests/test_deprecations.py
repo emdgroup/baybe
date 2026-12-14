@@ -7,6 +7,7 @@ import pickle
 import subprocess
 import sys
 import warnings
+from collections.abc import Callable
 from contextlib import nullcontext
 from copy import deepcopy
 from inspect import signature
@@ -59,10 +60,14 @@ from baybe.recommenders.pure.bayesian import (
     BotorchRecommender,
 )
 from baybe.recommenders.pure.nonpredictive.sampling import RandomRecommender
+from baybe.searchspace import validate_searchspace_from_config
 from baybe.searchspace.candidates import NullCandidates, TableCandidates
 from baybe.searchspace.continuous import SubspaceContinuous
 from baybe.searchspace.core import SearchSpace, SearchSpaceType
-from baybe.searchspace.discrete import SubspaceDiscrete
+from baybe.searchspace.discrete import (
+    SubspaceDiscrete,
+    validate_simplex_subspace_from_config,
+)
 from baybe.searchspace.validation import get_transform_parameters
 from baybe.serialization import converter, deserialize_dataframe
 from baybe.settings import Settings
@@ -1767,3 +1772,77 @@ def test_deprecated_searchspace_constraints_property():
         batch_constraint,
         continuous_constraint,
     )
+
+
+@pytest.mark.parametrize("method_name", ["from_config", "validate_config"])
+def test_deprecated_campaign_config_methods(method_name: str) -> None:
+    """Deprecated config methods warn and use normal JSON construction."""
+    config = (
+        '{"searchspace": {"constructor": "from_product", "parameters": '
+        '[{"type": "NumericalDiscreteParameter", "name": "x", "values": [0, 1]}]}}'
+    )
+    method = getattr(Campaign, method_name)
+    with pytest.warns(DeprecationWarning, match=rf"{method_name}.*from_json") as record:
+        result = method(config)
+    assert len(record) == 1
+    if method_name == "from_config":
+        assert result == Campaign.from_json(config)
+    else:
+        assert result is None
+
+
+@pytest.mark.parametrize(
+    ("validator", "constructor", "specs"),
+    [
+        pytest.param(
+            validate_searchspace_from_config,
+            SearchSpace.from_dict,
+            {
+                "constructor": "from_product",
+                "parameters": [
+                    {
+                        "type": "NumericalDiscreteParameter",
+                        "name": "x",
+                        "values": [0, 1],
+                    }
+                ],
+            },
+            id="searchspace",
+        ),
+        pytest.param(
+            validate_simplex_subspace_from_config,
+            SubspaceDiscrete.from_dict,
+            {
+                "constructor": "from_simplex",
+                "max_sum": 1.0,
+                "simplex_parameters": [
+                    {
+                        "type": "NumericalDiscreteParameter",
+                        "name": name,
+                        "values": [0, 1],
+                    }
+                    for name in ("x", "y")
+                ],
+            },
+            id="simplex",
+        ),
+    ],
+)
+def test_deprecated_searchspace_config_validators(
+    validator: Callable[[dict, object], None],
+    constructor: Callable[[dict], SearchSpace | SubspaceDiscrete],
+    specs: dict,
+) -> None:
+    """Deprecated validators warn, construct, and preserve their input."""
+    original = deepcopy(specs)
+    with pytest.warns(DeprecationWarning, match=r"deprecated.*from_dict"):
+        assert validator(specs, None) is None
+    assert specs == original
+
+    invalid = original | {"unknown_argument": True}
+    with pytest.warns(DeprecationWarning, match=r"deprecated.*from_dict"):
+        with pytest.raises(KeyError, match="unknown_argument"):
+            validator(invalid, None)
+    assert invalid == original | {"unknown_argument": True}
+    with pytest.raises(KeyError, match="unknown_argument"):
+        constructor(deepcopy(invalid))

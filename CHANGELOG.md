@@ -280,6 +280,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intended for internal use
 
 ### Deprecations
+- Search spaces are now instantiated lazily, meaning that normal JSON or dictionary
+  construction can validate the input without separate validation functionality.
+  Accordingly, `Campaign.validate_config`, `Campaign.from_config`,
+  `validate_searchspace_from_config`, and `validate_simplex_subspace_from_config` are
+  deprecated.
 - `Settings.use_polars_for_constraints` and its corresponding
   `BAYBE_USE_POLARS_FOR_CONSTRAINTS` environment variable. Discrete constraints now use
   the active dataframe backend. Use `Settings.default_dataframe_backend` to choose the

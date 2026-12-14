@@ -1,7 +1,6 @@
 """Campaign serialization tests."""
 
 import pytest
-from cattrs import ClassValidationError
 
 from baybe.campaign import Campaign
 from baybe.settings import Settings
@@ -31,25 +30,3 @@ def test_roundtrip(campaign: Campaign):
     add_fake_measurements(recommendation, campaign.targets)
     campaign.add_measurements(recommendation)
     assert_roundtrip_consistency(campaign)
-
-
-def test_valid_product_config(config):
-    Campaign.validate_config(config)
-
-
-def test_invalid_product_config(config):
-    config = config.replace("CategoricalParameter", "CatParam")
-    with pytest.raises(ClassValidationError):
-        Campaign.validate_config(config)
-
-
-def test_valid_simplex_config(simplex_config):
-    Campaign.validate_config(simplex_config)
-
-
-def test_invalid_simplex_config(simplex_config):
-    simplex_config = simplex_config.replace(
-        '"max_sum": 1.0', '"simplex_coefficients": [1.0, 0.0], "max_sum": 1.0'
-    )
-    with pytest.raises(ClassValidationError):
-        Campaign.validate_config(simplex_config)
