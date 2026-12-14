@@ -333,12 +333,12 @@ def preprocess_dataframe(
     Returns:
         The preprocessed dataframe.
     """
-    from baybe.utils.dataframe import _df_with_backend, normalize_input_dtypes
-
-    df_nw = nw.from_native(df, eager_only=True)
     if not active_settings.preprocess_dataframes:
         return df
 
+    from baybe.utils.dataframe import _df_with_backend, normalize_input_dtypes
+
+    df_nw = nw.from_native(df, eager_only=True)
     validate_parameter_input(
         df,
         searchspace.parameters,
