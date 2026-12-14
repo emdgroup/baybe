@@ -37,43 +37,44 @@ _UNUSABLE = "unusable"
 
 
 @pytest.mark.parametrize(
-    ("exception", "expected_error"),
+    ("exception", "expected_error", "match"),
     [
         param(
             _AUTH_ERROR,
             LLMAuthenticationError,
+            "Authentication with the language model provider failed",
             id="auth",
         ),
         param(
             _BAD_REQUEST,
             LLMCallError,
+            "The call to the language model failed.*Invalid argument",
             id="bad_request",
         ),
         param(
             ConnectionError("timeout"),
             LLMCallError,
+            "The call to the language model failed.*timeout",
             id="provider",
+        ),
+        param(
+            TypeError("bad type"),
+            ValueError,
+            "Invalid argument to the language model call",
+            id="local_type",
+        ),
+        param(
+            ValueError("bad value"),
+            ValueError,
+            "Invalid argument to the language model call",
+            id="local_value",
         ),
     ],
 )
-def test_call_errors(exception, expected_error):
-    """Provider-level failures are wrapped and preserve the original cause."""
+def test_query_errors(exception, expected_error, match):
+    """Query failures are wrapped with the documented type and preserve the cause."""
     with patch(PATCH_TARGET, side_effect=exception) as mock:
-        with pytest.raises(expected_error) as exc_info:
-            query_model("Prompt.", model="test/model")
-    assert mock.call_count == 1
-    assert exc_info.value.__cause__ is exception
-
-
-@pytest.mark.parametrize(
-    "exception",
-    [TypeError("bad type"), ValueError("bad value")],
-    ids=["type", "value"],
-)
-def test_local_argument_errors_are_reported_as_value_errors(exception):
-    """Argument errors raised locally by LiteLLM are reported as ValueError."""
-    with patch(PATCH_TARGET, side_effect=exception) as mock:
-        with pytest.raises(ValueError, match="Invalid argument") as exc_info:
+        with pytest.raises(expected_error, match=match) as exc_info:
             query_model("Prompt.", model="test/model")
     assert mock.call_count == 1
     assert exc_info.value.__cause__ is exception
