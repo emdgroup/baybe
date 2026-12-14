@@ -1149,3 +1149,40 @@ def test_automatic_network_paths_keep_custom_gp_components_serial(
     torch.testing.assert_close(automatic, serial, rtol=1e-9, atol=1e-11)
     torch.testing.assert_close(gradient, serial_gradient, rtol=1e-8, atol=1e-10)
     assert posterior.call_count == 5
+
+
+def test_model_list_network_outputs_sample_independently() -> None:
+    """Independent output posteriors must not share the same random base samples."""
+    from botorch.models import ModelList, SingleTaskGP
+    from botorch.posteriors.posterior_list import PosteriorList
+
+    parameter = NumericalContinuousParameter("x", (0.0, 1.0))
+    node = MultiStepNode(
+        name="root",
+        output=("first", "second"),
+        inputs=(parameter,),
+    )
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("first").to_objective(),
+        allow_partial_leaf_objective=True,
+    )
+    train_x = torch.linspace(0.0, 1.0, 4, dtype=torch.double).unsqueeze(-1)
+    train_y = torch.sin(4.0 * train_x)
+    node_model = ModelList(
+        SingleTaskGP(train_x, train_y), SingleTaskGP(train_x, train_y)
+    )
+    model = MultiStepModel.from_node_models(dag, {"root": node_model})
+    points = torch.tensor([[[0.3]]], dtype=torch.double)
+    assert isinstance(node_model.posterior(points), PosteriorList)
+
+    samples = model.draw_network_samples(points, 256, sampling_seed=11)
+
+    assert samples.shape == (256, 1, 1, 2)
+    first = samples[..., 0].reshape(-1)
+    second = samples[..., 1].reshape(-1)
+    assert not torch.allclose(first, second)
+    first_normalized = (first - first.mean()) / first.std()
+    second_normalized = (second - second.mean()) / second.std()
+    correlation = torch.corrcoef(torch.stack([first_normalized, second_normalized]))
+    assert abs(correlation[0, 1].item()) < 0.5

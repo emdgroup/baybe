@@ -363,6 +363,35 @@ def _sampler_posterior_signature(posterior: Posterior) -> tuple[Any, ...] | None
     )
 
 
+def _make_node_sampler(
+    posterior: Posterior,
+    sample_shape: torch.Size,
+    seed: int,
+) -> MCSampler:
+    """Create a native sampler with independent seeds for list components."""
+    from botorch.posteriors.posterior_list import PosteriorList
+    from botorch.posteriors.torch import TorchPosterior
+    from botorch.sampling.get_sampler import get_sampler
+    from botorch.sampling.list_sampler import ListSampler
+
+    if type(posterior) is PosteriorList:
+        # BoTorch's list sampler reuses one seed for every component, which
+        # couples independent outputs. Derive distinct seeds per component.
+        return ListSampler(
+            *(
+                _make_node_sampler(
+                    component,
+                    sample_shape,
+                    seed
+                    if index == 0
+                    else _derive_seed(seed, "posterior-component", str(index)),
+                )
+                for index, component in enumerate(posterior.posteriors)
+            )
+        )
+    return get_sampler(cast(TorchPosterior, posterior), sample_shape, seed=seed)
+
+
 def _get_node_sampler(
     posterior: Posterior,
     sample_shape: torch.Size,
@@ -371,8 +400,6 @@ def _get_node_sampler(
     _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> MCSampler:
     """Reuse compatible Gaussian bases while leaving other samplers unchanged."""
-    from botorch.posteriors.torch import TorchPosterior
-    from botorch.sampling.get_sampler import get_sampler
     from botorch.sampling.list_sampler import ListSampler
     from botorch.sampling.normal import IIDNormalSampler, SobolQMCNormalSampler
 
@@ -386,7 +413,7 @@ def _get_node_sampler(
         and key in _sampling_cache.samplers
     ):
         return _sampling_cache.samplers[key]
-    sampler = get_sampler(cast(TorchPosterior, posterior), sample_shape, seed=seed)
+    sampler = _make_node_sampler(posterior, sample_shape, seed)
 
     def reusable(item: MCSampler) -> bool:
         if type(item) is ListSampler:

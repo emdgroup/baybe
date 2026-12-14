@@ -2352,7 +2352,6 @@ class _MultiStepModelBase(_ModelBase):
 
         import torch
         from botorch.posteriors.torch import TorchPosterior
-        from botorch.sampling.get_sampler import get_sampler
 
         node_model = self.get_node_model(node_name)
         with torch.no_grad():
@@ -2360,10 +2359,10 @@ class _MultiStepModelBase(_ModelBase):
                 TorchPosterior,
                 node_model.posterior(inputs.squeeze(-2), observation_noise=True),
             )
-            sampler = get_sampler(
+            sampler = _get_node_sampler(
                 posterior,
                 torch.Size([num_samples]),
-                seed=_derive_seed(sampling_seed, node_name, "pending-observation"),
+                _derive_seed(sampling_seed, node_name, "pending-observation"),
             )
             samples = sampler(posterior)
         if samples.shape != (num_samples, inputs.shape[0], node_model.num_outputs):
