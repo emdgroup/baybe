@@ -17,7 +17,7 @@ from typing import (
 import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
-from narwhals.stable.v2.dependencies import is_into_dataframe
+from narwhals.stable.v2.dependencies import is_into_dataframe, is_into_lazyframe
 from narwhals.stable.v2.typing import IntoDataFrame, IntoSeries
 from narwhals.testing import assert_frame_equal
 
@@ -275,8 +275,10 @@ def to_tensor(*x: _IntoTensor) -> Tensor | tuple[Tensor, ...]:
                 return _convert(x.select(nw.all().cast(nw_dtype)).to_numpy())
             case nw.Series():
                 return _convert(x.cast(nw_dtype).to_numpy())
+            case _ if is_into_lazyframe(x):
+                raise TypeError("Lazy frames are not supported. Collect them first.")
             case _:
-                return _convert(nw.from_native(x, allow_series=True))
+                return _convert(nw.from_native(x, allow_series=True, eager_only=True))
 
         # The `contiguous` call brings us closest to getting reproducible
         # results downstream in the torch ecosystem

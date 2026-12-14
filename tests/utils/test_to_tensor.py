@@ -1,7 +1,9 @@
 """Tests for the to_tensor utility."""
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 import torch
 from pytest import param
@@ -122,6 +124,15 @@ def test_to_tensor_dataframe_negative_strides(dataframe_constructor):
     result = to_tensor(dataframe_constructor(dataframe.to_dict(orient="list")))
     assert torch.allclose(result, _ref_1d().flip(0).unsqueeze(1))
     assert result.is_contiguous()
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["native", "narwhals"])
+def test_to_tensor_rejects_lazy_frames(wrapped: bool) -> None:
+    """Lazy frames must be collected before conversion to tensors."""
+    frame = pl.DataFrame(_FRAME_DATA).lazy()
+    value = nw.from_native(frame) if wrapped else frame
+    with pytest.raises(TypeError, match="Lazy frames"):
+        to_tensor(value)
 
 
 # -------------------------------------------------------------------------------------
