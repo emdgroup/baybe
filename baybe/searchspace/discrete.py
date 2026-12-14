@@ -14,6 +14,7 @@ import pandas as pd
 from attrs import define, evolve, field, fields
 from attrs.validators import deep_iterable, instance_of
 from cattrs import IterableValidationError
+from narwhals.stable.v2.typing import IntoDataFrame
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
@@ -56,7 +57,7 @@ from baybe.utils.dataframe import (
 from baybe.utils.memory import bytes_to_human_readable
 
 if TYPE_CHECKING:
-    from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT, IntoLazyFrame
+    from narwhals.stable.v2.typing import IntoDataFrameT, IntoLazyFrame
 
     from baybe.searchspace.core import SearchSpace
     from baybe.utils.dataframe import Filter

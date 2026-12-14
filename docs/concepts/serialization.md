@@ -356,7 +356,7 @@ assert searchspace == SearchSpace.from_json(searchspace_json)
 
 ### Dataframe deserialization
 
-When serializing BayBE objects, contained [`DataFrames`](pandas.DataFrame) are 
+When serializing BayBE objects, contained dataframes are
 automatically converted to a binary format in order to
 1. ensure that the involved data types are exactly restored after completing the roundtrip and
 2. decrease the size of the serialization string through compression.
@@ -370,31 +370,38 @@ While you can manually work around this additional conversion step using our
 {func}`deserialize_dataframe <baybe.serialization.utils.deserialize_dataframe>` helpers,
 a more elegant solution becomes apparent when noticing that [invoking alternative 
 constructors](#ALTERNATIVE_CONSTRUCTORS) also works for non-BayBE objects.
-In particular, this means you can resort to any dataframe constructor of your choice
-(such as {meth}`DataFrame.from_records <pandas.DataFrame.from_records>`)
-when defining your configuration, instead of having to work with compressed formats:
+In particular, the [Narwhals dataframe constructors](https://narwhals-dev.github.io/narwhals/api-reference/dataframe/)
+``from_dict`` and ``from_dicts`` allow specifying data column-wise or row-wise,
+respectively:
 
 ```python
-import pandas as pd
 from baybe.searchspace.discrete import SubspaceDiscrete
 
-subspace = SubspaceDiscrete.from_dataframe(
-    pd.DataFrame.from_records(
-        data=[[1, "a"], [2, "b"], [3, "c"]], columns=["Number", "Category"]
-    )
-)
-
-subspace_json = """
+from_dict_json = """
 {
     "constructor": "from_dataframe",
     "df": {
-        "constructor": "from_records",
-        "data": [[1, "a"], [2, "b"], [3, "c"]],
-        "columns": ["Number", "Category"]
+        "constructor": "from_dict",
+        "data": {"Number": [1, 2, 3], "Category": ["a", "b", "c"]}
     }
 }
 """
-reconstructed = SubspaceDiscrete.from_json(subspace_json)
 
-assert subspace == reconstructed
+from_dicts_json = """
+{
+    "constructor": "from_dataframe",
+    "df": {
+        "constructor": "from_dicts",
+        "data": [
+            {"Number": 1, "Category": "a"},
+            {"Number": 2, "Category": "b"},
+            {"Number": 3, "Category": "c"}
+        ]
+    }
+}
+"""
+from_dict = SubspaceDiscrete.from_json(from_dict_json)
+from_dicts = SubspaceDiscrete.from_json(from_dicts_json)
+
+assert from_dict == from_dicts
 ```
