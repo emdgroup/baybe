@@ -12,6 +12,7 @@ from attrs import evolve
 from exceptiongroup import ExceptionGroup
 
 from baybe.constraints import (
+    ContinuousCardinalityConstraint,
     ContinuousLinearConstraint,
     DiscreteBatchConstraint,
     DiscreteLinearConstraint,
@@ -176,6 +177,89 @@ def test_iter_subsets_with_replacement(subset_subspace):
 
     assert len(signatures) == 10
     assert set(signatures) <= set(product((0.0, 0.5, 1.0), (10.0, 20.0)))
+
+
+_DISCRETE_SUBSETS = [frozenset({0.0}), frozenset({1.0})]
+_CONTINUOUS_SUBSETS = [
+    frozenset({"c0"}),
+    frozenset({"c1"}),
+    frozenset({"c0", "c1"}),
+]
+_BATCH_CONSTRAINT = DiscreteBatchConstraint(["d"])
+_CARDINALITY_CONSTRAINT = ContinuousCardinalityConstraint(
+    ["c0", "c1"], max_cardinality=1
+)
+
+
+@pytest.mark.parametrize(
+    ("constraints", "candidate_limit", "expected", "n_subsets"),
+    [
+        pytest.param(
+            [_BATCH_CONSTRAINT, _CARDINALITY_CONSTRAINT],
+            2,
+            list(product(_DISCRETE_SUBSETS, _CONTINUOUS_SUBSETS)),
+            6,
+            id="both-filtered",
+        ),
+        pytest.param(
+            [_BATCH_CONSTRAINT],
+            2,
+            list(product(_DISCRETE_SUBSETS, [frozenset()])),
+            2,
+            id="discrete-filtered",
+        ),
+        pytest.param(
+            [_CARDINALITY_CONSTRAINT],
+            2,
+            list(product([frozenset({0.0, 1.0})], _CONTINUOUS_SUBSETS)),
+            3,
+            id="continuous-filtered",
+        ),
+        pytest.param([], 2, [], 0, id="neither-filtered"),
+        pytest.param(
+            [_BATCH_CONSTRAINT, _CARDINALITY_CONSTRAINT], 0, [], 0, id="both-empty"
+        ),
+        pytest.param([_BATCH_CONSTRAINT], 0, [], 0, id="discrete-empty"),
+        pytest.param([_CARDINALITY_CONSTRAINT], 0, [], 3, id="continuous-empty"),
+        pytest.param([], 0, [], 0, id="neither-empty"),
+    ],
+)
+def test_iter_subset_pairs(constraints, candidate_limit, expected, n_subsets):
+    """Hybrid iteration visits the expected pairs of effective subsets."""
+    searchspace = SearchSpace.from_product(
+        [
+            NumericalDiscreteParameter("d", (0, 1, 2)),
+            NumericalContinuousParameter("c0", (0, 1)),
+            NumericalContinuousParameter("c1", (0, 1)),
+        ],
+        constraints,
+    )
+    searchspace = evolve(
+        searchspace, discrete=searchspace.discrete.filter(nw.col("d") < candidate_limit)
+    )
+    assert searchspace.n_subsets == n_subsets
+
+    def signatures(pairs):
+        return [
+            (frozenset(subspace._get_candidates().collect()["d"].to_list()), inactive)
+            for subspace, inactive in pairs
+        ]
+
+    # Ordered iteration visits every pair exactly once in deterministic order
+    actual = signatures(searchspace._iter_subset_pairs(mode="ordered"))
+    assert actual == expected
+
+    # Shuffled iteration visits every pair exactly once
+    actual = signatures(searchspace._iter_subset_pairs(mode="shuffled"))
+    assert len(actual) == len(expected)
+    assert set(actual) == set(expected)
+
+    # With-replacement iteration produces valid draws indefinitely
+    actual = signatures(
+        islice(searchspace._iter_subset_pairs(mode="with_replacement"), 12)
+    )
+    assert len(actual) == (12 if expected else 0)
+    assert set(actual) <= set(expected)
 
 
 @pytest.mark.parametrize(
