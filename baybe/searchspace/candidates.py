@@ -335,7 +335,7 @@ def _get_invalid_configurations(
 
     names = [p.name for p in candidates.parameters]
     if not names:
-        return configurations.lazy().head(0)
+        return configurations.lazy()
 
     lf = configurations.lazy()
     if not isinstance(candidates, ProductCandidates):

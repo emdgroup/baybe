@@ -99,6 +99,7 @@ class SearchSpace(SerialMixin):
         invalid = [
             nw.from_native(subspace._get_invalid_configurations(df_nw), eager_only=True)
             for subspace in (self.discrete, self.continuous)
+            if not subspace.is_empty
         ]
         return nw.concat([df_nw.head(0), *invalid], how="vertical").unique().to_native()
 
