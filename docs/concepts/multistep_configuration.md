@@ -40,9 +40,27 @@ campaign has at least one complete, successful real process measurement. Incompl
 or failed attempts are not references. They are never filled with a synthetic
 terminal value, and failed initial attempts are not silently replaced.
 
+Set the full-configuration acquisition, feasibility scope, optimizer budget, and
+scoring policy once in the campaign's
+{class}`~baybe.multistep.MultiStepCampaignConfig`. Calls then provide only runtime
+inputs such as a sampling seed or an existing experiment identifier. These settings
+are separate from the acquisition used for local node actions.
+
 ~~~python
+from baybe.multistep import MultiStepCampaign, MultiStepCampaignConfig
+
+campaign = MultiStepCampaign.from_dag(
+    dag,
+    campaign_config=MultiStepCampaignConfig(
+        configuration_acquisition_function="qLogEI",
+        configuration_feasibility_scope="dag",
+        n_mc_samples=512,
+        num_restarts=20,
+        raw_samples=1024,
+    ),
+)
+
 configuration = campaign.recommend_configuration(
-    acquisition_function="qLogEI",
     sampling_seed=27,
 )
 experiment_id = configuration.loc[0, "experiment_id"]
@@ -53,12 +71,37 @@ evaluate_configuration(
 )
 ~~~
 
-The acquisition (`qLogEI` by default, or `qEI`) is separate from the campaign's
-acquisition and recommender settings for local node actions. Its EI reference is the
-maximum objective-transformed network posterior mean over complete successful process
-measurements, following BayBE's existing `best_f` semantics; it is not the maximum
-observed utility. This singular method selects one complete numeric configuration and
-reserves it before execution.
+The configuration acquisition (`qLogEI` by default, or `qEI`) is separate from the
+campaign's acquisition and recommender settings for local node actions. Its EI
+reference is the maximum objective-transformed network posterior mean over complete
+successful process measurements, following BayBE's existing `best_f` semantics; it is
+not the maximum observed utility. This singular method selects one complete numeric
+configuration and reserves it before execution.
+
+For FIA, construct the policy in the same campaign configuration. The FIA settings are
+campaign-scoped and are not passed again to each recommendation:
+
+~~~python
+from baybe.multistep import FIA, MultiStepCampaign, MultiStepCampaignConfig
+
+campaign = MultiStepCampaign.from_dag(
+    dag,
+    campaign_config=MultiStepCampaignConfig(
+        configuration_acquisition_function="qLogEI",
+        configuration_feasibility_scope="dag",
+        configuration_recommendation=FIA(
+            c="L/K",
+            minimum_scale=1e-6,
+            t=1,
+        ),
+    ),
+)
+~~~
+
+FIA normalizes singleton qLogEI values with min-max bounds obtained by optimizing
+qLogEI and its negation over the full search domain. It uses no sampled reference
+configuration set; a degenerate optimized range at or below `minimum_scale` fails
+closed.
 
 ## Joint batches and multiobjective acquisitions
 
@@ -68,9 +111,17 @@ the DAG's full multi-output posterior against the complete successful process
 references:
 
 ~~~python
+from baybe.multistep import MultiStepCampaign, MultiStepCampaignConfig
+
+campaign = MultiStepCampaign.from_dag(
+    dag,
+    campaign_config=MultiStepCampaignConfig(
+        configuration_acquisition_function="qLogNEHVI",
+    ),
+)
+
 configurations = campaign.recommend_configurations(
     batch_size=2,
-    acquisition_function="qLogNEHVI",
     sampling_seed=27,
 )
 ~~~
@@ -100,10 +151,15 @@ for real partial outputs and failure labels.
   failure training modes. Only one incomplete process attempt may be active.
 - The callback workflow is synchronous and executes one local action at a time. It
   does not refit or re-recommend between nodes.
-- `recommend_configuration` optimizes modeled terminal utility only; it does not
-  multiply the score by failure probability or process cost. Batched
-  `recommend_configurations` applies global feasibility weighting when configured, but
-  does not apply process-cost weighting. Neither method claims a global optimum.
+- Singular {meth}`~baybe.multistep.MultiStepCampaign.recommend_configuration` uses the
+  campaign's configured FWA, FCA, or FIA scoring rule and normalizes its score by
+  `cost_mode`: the next executable node's cost for `"node"`, or the remaining process
+  cost for `"remaining"`. FCA's feasibility threshold and FIA's D-17 blend remain
+  distinct. Since the current costs do not depend on parameter values, this cost term
+  rescales all candidates equally and does not change their ranking.
+- Batched {meth}`~baybe.multistep.MultiStepCampaign.recommend_configurations` applies
+  global feasibility weighting when configured, but not process-cost weighting.
+  Neither method claims a global optimum.
 - qLogEI uses BoTorch's smoothed logarithmic improvement, not the exact logarithm of
   qEI. Posterior means and samples are evaluated in the model's existing target
   scale.

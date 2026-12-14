@@ -849,7 +849,7 @@ def test_feasibility_acquisition_reuses_random_bases(
     from botorch.sampling.normal import draw_sobol_normal_samples
 
     from baybe.multistep.layout.configuration import (
-        _make_feasibility_weighted_configuration_acquisition,
+        _make_configuration_scoring_acquisition,
     )
 
     monkeypatch.setattr(network, "_has_feasibility_prediction", lambda _name: True)
@@ -861,10 +861,11 @@ def test_feasibility_acquisition_reuses_random_bases(
         def forward(self, X: torch.Tensor) -> torch.Tensor:
             return X.sum(dim=(-1, -2)) + 3.0
 
-    acquisition = _make_feasibility_weighted_configuration_acquisition(
+    acquisition = _make_configuration_scoring_acquisition(
         network,
         _RawAcquisition(torch.nn.Identity()),
         "linear",
+        cost=1.0,
         n_mc_samples=5,
         sampling_seed=11,
     )

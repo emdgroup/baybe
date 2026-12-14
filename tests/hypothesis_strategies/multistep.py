@@ -6,8 +6,46 @@ import string
 
 import hypothesis.strategies as st
 
+from baybe.multistep import FIA, MultiStepCampaignConfig
 from baybe.multistep.dag import MultiStepLoopBlock, MultiStepLoopComponent
 from baybe.parameters.numerical import NumericalContinuousParameter
+
+
+@st.composite
+def multi_step_campaign_configs(draw: st.DrawFn) -> MultiStepCampaignConfig:
+    """Generate valid complete-configuration recommendation settings.
+
+    Args:
+        draw: Hypothesis draw object.
+
+    Returns:
+        A valid immutable campaign configuration.
+    """
+    num_restarts = draw(st.integers(min_value=1, max_value=4))
+    return MultiStepCampaignConfig(
+        configuration_acquisition_function=draw(st.sampled_from(("qEI", "qLogEI"))),
+        configuration_feasibility_scope=draw(st.sampled_from(("node", "dag"))),
+        n_mc_samples=draw(st.integers(min_value=1, max_value=16)),
+        num_restarts=num_restarts,
+        raw_samples=draw(st.integers(min_value=num_restarts, max_value=16)),
+    )
+
+
+@st.composite
+def fia_policies(draw: st.DrawFn) -> FIA:
+    """Generate valid FIA policies using the approved min-max range contract.
+
+    Args:
+        draw: Hypothesis draw object.
+
+    Returns:
+        A FIA policy with a valid minimum range scale and positive exponent.
+    """
+    return FIA(
+        c="L/K",
+        minimum_scale=draw(st.sampled_from((0.0, 1e-6, 1e-3))),
+        t=draw(st.integers(min_value=1, max_value=3)),
+    )
 
 
 @st.composite

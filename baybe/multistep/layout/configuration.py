@@ -55,6 +55,7 @@ if TYPE_CHECKING:
 
     from baybe.multistep.dag import MultiStepDAG
     from baybe.multistep.model import MultiStepModel
+    from baybe.multistep.model.paths import _NetworkSamplingCache
     from baybe.objectives.base import Objective
     from baybe.parameters.selectors import ParameterSelectorProtocol
 
@@ -1132,6 +1133,8 @@ def make_configuration_acquisition(
     batch_size: int = 1,
     feasibility_scope: Literal["node", "dag"] = "node",
     allow_general: bool = True,
+    cost: float = 1.0,
+    _apply_fwa: bool = True,
 ) -> BoAcquisitionFunction:
     """Construct a stock acquisition over complete DAG configurations.
 
@@ -1149,14 +1152,17 @@ def make_configuration_acquisition(
         feasibility_scope: Use the existing per-node path probability (``"node"``)
             or the optional classifier for complete DAG configurations (``"dag"``).
         allow_general: Whether acquisitions other than qEI/qLogEI may be used.
+        cost: Positive cost used by the stock feasibility-weighted scorer.
+        _apply_fwa: Internal switch for returning raw acquisition values to FCA/FIA;
+            those policies apply their own scoring and cost handling.
 
     Returns:
         A BoTorch acquisition over complete configurations, optionally wrapped with
-        global DAG feasibility weighting.
+        the selected execution-path feasibility and cost weighting.
 
     Raises:
-        IncompatibilityError: If references or the computed model reference are
-            invalid.
+        IncompatibilityError: If references, the scoring cost, or the computed model
+            reference are invalid.
         IncompatibleAcquisitionFunctionError: If the acquisition or BoTorch API is
             unsupported.
         ModelNotTrainedError: If DAG-scoped feasibility is requested before the
@@ -1187,6 +1193,15 @@ def make_configuration_acquisition(
         raise ValueError("batch_size must be a positive integer.")
     if feasibility_scope not in ("node", "dag"):
         raise IncompatibilityError("feasibility_scope must be either 'node' or 'dag'.")
+    if (
+        isinstance(cost, bool)
+        or not isinstance(cost, Real)
+        or not isfinite(float(cost))
+        or cost <= 0
+    ):
+        raise IncompatibilityError(
+            "Configuration scoring cost must be finite and strictly positive."
+        )
     if (
         feasibility_scope == "dag"
         and any(node.feasibility_conditions for node in dag.nodes)
@@ -1318,16 +1333,19 @@ def make_configuration_acquisition(
                 sampler=sampler,
             ).build()
 
-    if any(node.feasibility_conditions for node in dag.nodes):
+    has_feasibility = any(node.feasibility_conditions for node in dag.nodes)
+    if _apply_fwa and (has_feasibility or cost != 1.0):
         from ..acquisition.base import _resolve_score_scale
 
-        botorch_acquisition = _make_feasibility_weighted_configuration_acquisition(
+        botorch_acquisition = _make_configuration_scoring_acquisition(
             model,
             botorch_acquisition,
             _resolve_score_scale(acquisition),
+            cost=cost,
             n_mc_samples=n_mc_samples,
             sampling_seed=_derive_seed(sampling_seed, "global-feasibility"),
             feasibility_scope=feasibility_scope,
+            apply_feasibility=has_feasibility,
         )
     return botorch_acquisition
 
@@ -1400,28 +1418,32 @@ def _make_configuration_ei(
     )
 
 
-def _make_feasibility_weighted_configuration_acquisition(
+def _make_configuration_scoring_acquisition(
     model: MultiStepModel,
     acquisition: BoAcquisitionFunction,
     score_scale: Literal["linear", "log"],
     *,
+    cost: float,
     n_mc_samples: int,
     sampling_seed: int,
     feasibility_scope: Literal["node", "dag"] = "node",
+    apply_feasibility: bool = True,
 ) -> BoAcquisitionFunction:
-    """Weight one full-DAG acquisition by joint candidate-batch success.
+    """Apply feasibility and cost to one full-DAG acquisition.
 
     Args:
         model: The fitted multi-step network model.
         acquisition: The unweighted BoTorch acquisition over full configurations.
         score_scale: The representation of the acquisition's nonnegative gain.
+        cost: Positive cost used to normalize the acquisition score.
         n_mc_samples: Number of network paths used to estimate success probability.
         sampling_seed: Seed for reproducible network paths.
         feasibility_scope: Whether to compose per-node predictions or use the
             classifier trained on complete DAG entries.
+        apply_feasibility: Whether to multiply the gain by joint DAG feasibility.
 
     Returns:
-        A BoTorch acquisition that applies one joint success weight to each q-batch.
+        A BoTorch acquisition with feasibility and cost applied to each q-batch.
     """
     from botorch.acquisition.acquisition import (
         AcquisitionFunction as BoAcquisitionFunction,
@@ -1432,8 +1454,8 @@ def _make_feasibility_weighted_configuration_acquisition(
 
     sampling_cache = _NetworkSamplingCache()
 
-    class _FeasibilityWeightedConfigurationAcquisition(BoAcquisitionFunction):
-        """Apply the DAG's path-level success probability to an acquisition gain."""
+    class _ConfigurationScoringAcquisition(BoAcquisitionFunction):
+        """Apply the selected feasibility and cost weighting to an acquisition."""
 
         def __init__(self, model: Model) -> None:
             super().__init__(model=model)
@@ -1453,38 +1475,39 @@ def _make_feasibility_weighted_configuration_acquisition(
                     "feasibility_scope must be either 'node' or 'dag'."
                 )
 
-            candidates = X
-            pending_points = getattr(self, "X_pending", None)
-            if pending_points is not None:
-                pending = pending_points.to(X)
-                while pending.ndim < X.ndim:
-                    pending = pending.unsqueeze(0)
-                pending = pending.expand(*X.shape[:-2], *pending.shape[-2:])
-                candidates = torch.cat((pending, X), dim=-2)
-
-            if feasibility_scope == "dag":
-                dag_success = model._predict_dag_feasibility_tensor(candidates)
-                joint_success_probability = dag_success.prod(dim=-1)
-            else:
-                _, path_success = model.draw_network_outcomes(
+            if apply_feasibility:
+                candidates = X
+                pending_points = getattr(self, "X_pending", None)
+                if pending_points is not None:
+                    pending = pending_points.to(X)
+                    while pending.ndim < X.ndim:
+                        pending = pending.unsqueeze(0)
+                    pending = pending.expand(*X.shape[:-2], *pending.shape[-2:])
+                    candidates = torch.cat((pending, X), dim=-2)
+                joint_success_probability = _configuration_success_probability(
+                    model,
                     candidates,
-                    n_mc_samples,
+                    feasibility_scope=feasibility_scope,
+                    n_mc_samples=n_mc_samples,
                     sampling_seed=sampling_seed,
                     _sampling_cache=sampling_cache,
                 )
-                joint_success_probability = path_success.prod(dim=-1).mean(dim=0)
+            else:
+                joint_success_probability = None
             raw_score = acquisition(X)
+            if joint_success_probability is None:
+                joint_success_probability = torch.ones_like(raw_score)
             if raw_score.shape != joint_success_probability.shape:
                 raise IncompatibilityError(
-                    "Global acquisition scores and DAG success probabilities must "
-                    "have identical batch shapes."
+                    "Global acquisition scores and execution-path success "
+                    "probabilities must have identical batch shapes."
                 )
             from ..acquisition.base import _score_actions
 
             return _score_actions(
                 raw_score,
                 joint_success_probability.to(raw_score),
-                1.0,
+                cost,
                 scale=score_scale,
             )
 
@@ -1493,7 +1516,62 @@ def _make_feasibility_weighted_configuration_acquisition(
             acquisition.set_X_pending(X_pending)
             super().set_X_pending(X_pending)
 
-    return _FeasibilityWeightedConfigurationAcquisition(model=acquisition.model)
+    return _ConfigurationScoringAcquisition(model=acquisition.model)
+
+
+def _configuration_success_probability(
+    model: MultiStepModel,
+    candidates: Tensor,
+    *,
+    feasibility_scope: Literal["node", "dag"],
+    n_mc_samples: int,
+    sampling_seed: int,
+    _sampling_cache: _NetworkSamplingCache | None = None,
+) -> Tensor:
+    """Return one complete-configuration success probability per batch item.
+
+    Args:
+        model: The fitted multi-step network model.
+        candidates: Complete configurations with shape ``(batch..., q, d)``.
+        feasibility_scope: Select composed node paths or the global DAG classifier.
+        n_mc_samples: Number of sampled node paths for node scope.
+        sampling_seed: Seed for sampled node paths.
+        _sampling_cache: Optional acquisition-local random-base cache.
+
+    Returns:
+        One success probability for each optimizer batch item.
+
+    Raises:
+        IncompatibilityError: If the scope or returned probabilities are invalid.
+    """
+    import torch
+
+    if feasibility_scope == "dag":
+        probabilities = model._predict_dag_feasibility_tensor(candidates).prod(dim=-1)
+    elif feasibility_scope == "node":
+        _, path_success = model.draw_network_outcomes(
+            candidates,
+            n_mc_samples,
+            sampling_seed=sampling_seed,
+            _sampling_cache=_sampling_cache,
+        )
+        probabilities = path_success.prod(dim=-1).mean(dim=0)
+    else:
+        raise IncompatibilityError("feasibility_scope must be either 'node' or 'dag'.")
+
+    if probabilities.shape != candidates.shape[:-2]:
+        raise IncompatibilityError(
+            "Execution-path success probabilities must match the optimizer batch shape."
+        )
+    if (
+        not torch.isfinite(probabilities).all()
+        or (probabilities < 0).any()
+        or (probabilities > 1).any()
+    ):
+        raise IncompatibilityError(
+            "Execution-path success probabilities must be finite and in [0, 1]."
+        )
+    return probabilities
 
 
 def make_comp_rep_acquisition(
@@ -1830,16 +1908,24 @@ def _validated_candidate(
 def _make_code_space_acquisition(
     acquisition: BoAcquisitionFunction,
     code_space: _ConfigurationCodeSpace,
+    *,
+    nonlinear_inequality_constraints: (
+        list[tuple[Callable[[Tensor], Tensor], bool]] | None
+    ) = None,
 ) -> BoAcquisitionFunction:
     """Wrap a comp-rep acquisition so it evaluates decoded configurations.
 
     Args:
         acquisition: The acquisition defined on computational-representation rows.
         code_space: The code space supplying the decoding.
+        nonlinear_inequality_constraints: Optional constraints for mixed-space search.
 
     Returns:
         An acquisition accepting code-space candidates with shape
         ``(*batch, q, d)``.
+
+    Raises:
+        IncompatibilityError: If a mixed constraint returns invalid values.
     """
     from botorch.acquisition.acquisition import (
         AcquisitionFunction as BoAcquisitionFunction,
@@ -1860,7 +1946,47 @@ def _make_code_space_acquisition(
             t_batch_mode_transform(expected_q=None),
         )
         def forward(self, X: Tensor) -> Tensor:
-            return acquisition(code_space.decode(X))
+            candidates = code_space.decode(X)
+            scores = acquisition(candidates)
+            if not nonlinear_inequality_constraints:
+                return scores
+
+            import torch
+
+            margins = []
+            for constraint, intra_point in nonlinear_inequality_constraints:
+                values = (
+                    torch.stack(
+                        [
+                            constraint(candidate)
+                            for candidate in candidates.unbind(dim=-2)
+                        ],
+                        dim=-1,
+                    ).amin(dim=-1)
+                    if intra_point
+                    else constraint(candidates)
+                )
+                if values.shape != scores.shape or not torch.isfinite(values).all():
+                    raise IncompatibilityError(
+                        "Mixed configuration constraints must return finite values "
+                        "matching the optimizer batch shape."
+                    )
+                margins.append(values)
+
+            margin = torch.stack(margins, dim=-1).amin(dim=-1)
+            if torch.isnan(scores).any():
+                raise IncompatibilityError(
+                    "Mixed configuration objective scores must not contain NaN."
+                )
+
+            # Prioritize feasible points without changing their objective order.
+            # shortcut: mixed search is heuristic for nonlinear constraints, upgrade
+            # when BoTorch supports them directly.
+            return torch.where(
+                margin >= 0,
+                1.5 + torch.atan(scores) / torch.pi,
+                torch.sigmoid(margin),
+            )
 
         @override
         def set_X_pending(self, X_pending: Tensor | None = None) -> None:
@@ -1869,6 +1995,98 @@ def _make_code_space_acquisition(
             super().set_X_pending(X_pending)
 
     return _CodeSpaceAcquisition(model=acquisition.model)
+
+
+_NONLINEAR_CONSTRAINT_MARGIN = 1e-8
+"""Small interior margin for gradient-based nonlinear constraint optimization.
+
+BoTorch's continuous optimizer can stop a few ulps on the negative side of an
+active constraint; the returned candidate is still validated against the original
+exact constraint afterwards.
+"""
+
+
+def _code_space_nonlinear_constraints(
+    constraints: list[tuple[Callable[[Tensor], Tensor], bool]],
+    code_space: _ConfigurationCodeSpace,
+    *,
+    margin: float = 0.0,
+) -> list[tuple[Callable[[Tensor], Tensor], bool]]:
+    """Map nonlinear constraints from code-space candidates to comp-rep rows."""
+    wrapped_constraints: list[tuple[Callable[[Tensor], Tensor], bool]] = []
+    for constraint, intra_point in constraints:
+
+        def wrapped(
+            point: Tensor,
+            /,
+            _constraint: Callable[[Tensor], Tensor] = constraint,
+        ) -> Tensor:
+            return _constraint(code_space.decode(point)) - margin
+
+        wrapped_constraints.append((wrapped, intra_point))
+    return wrapped_constraints
+
+
+def _make_configuration_ic_generator(
+    constraints: list[tuple[Callable[[Tensor], Tensor], bool]],
+) -> Callable[..., Tensor]:
+    """Create feasible initial conditions for nonlinear configuration constraints."""
+
+    def generate(
+        *,
+        bounds: Tensor,
+        q: int,
+        num_restarts: int,
+        raw_samples: int | None = None,
+        fixed_features: dict[int, float] | None = None,
+        acq_function: Any = None,
+        options: dict[str, Any] | None = None,
+        inequality_constraints: Any = None,
+        equality_constraints: Any = None,
+    ) -> Tensor:
+        """Draw uniform candidates until enough satisfy every constraint."""
+        import torch
+        from botorch.exceptions.errors import CandidateGenerationError
+
+        del acq_function, options, inequality_constraints, equality_constraints
+
+        required = num_restarts * q
+        n_samples = max(raw_samples or 0, 64 * required, 256)
+        budget = n_samples * 31
+        feasible_parts: list[Tensor] = []
+        drawn = 0
+        for _ in range(5):
+            n = min(n_samples, budget - drawn)
+            low, high = bounds[0], bounds[-1]
+            samples = low + torch.rand(
+                (n, bounds.shape[-1]), dtype=bounds.dtype, device=bounds.device
+            ) * (high - low)
+            if fixed_features:
+                for index, value in fixed_features.items():
+                    samples[:, index] = value
+            mask = torch.ones(n, dtype=torch.bool, device=bounds.device)
+            with torch.no_grad():
+                for constraint, _ in constraints:
+                    values = constraint(samples)
+                    if values.numel() != n:
+                        raise ValueError(
+                            f"A constraint returned {values.numel()} values for "
+                            f"{n} candidates."
+                        )
+                    mask &= values.reshape(n) >= 0
+            feasible_parts.append(samples[mask])
+            drawn += n
+            feasible = torch.cat(feasible_parts)
+            if len(feasible) >= required:
+                return feasible[:required].reshape(num_restarts, q, bounds.shape[-1])
+            n_samples *= 2
+        raise CandidateGenerationError(
+            f"Could not generate {required} initial conditions satisfying the "
+            f"nonlinear constraints after drawing {drawn} configurations in 5 "
+            "attempts."
+        )
+
+    return generate
 
 
 def optimize_configuration_comp_rep(
@@ -1880,6 +2098,9 @@ def optimize_configuration_comp_rep(
     raw_samples: int,
     batch_size: int = 1,
     fixed: Mapping[str, Any] | None = None,
+    nonlinear_inequality_constraints: (
+        list[tuple[Callable[[Tensor], Tensor], bool]] | None
+    ) = None,
 ) -> tuple[Tensor, Tensor]:
     """Optimize a batch over a factorized DAG parameter space.
 
@@ -1899,6 +2120,8 @@ def optimize_configuration_comp_rep(
         fixed: Experimental parameter values to hold fixed. Continuous values
             must be finite and may lie outside the declared bounds; discrete
             values must be active levels.
+        nonlinear_inequality_constraints: Optional BoTorch constraints, with
+            nonnegative values indicating feasible candidates.
 
     Returns:
         Comp-rep rows with shape ``(batch_size, d)`` and an acquisition value.
@@ -1929,6 +2152,9 @@ def optimize_configuration_comp_rep(
             fixed=code_space.pinned,
             batch_size=batch_size,
         )
+        _validate_nonlinear_inequality_constraints(
+            point, nonlinear_inequality_constraints
+        )
         value = acquisition(point.unsqueeze(0))
         return point, value.reshape(-1)[0].detach()
     _validate_optimizer_api(
@@ -1953,7 +2179,11 @@ def optimize_configuration_comp_rep(
             from botorch.optim import optimize_acqf_mixed_alternating
 
             candidate, value = optimize_acqf_mixed_alternating(
-                acq_function=_make_code_space_acquisition(acquisition, code_space),
+                acq_function=_make_code_space_acquisition(
+                    acquisition,
+                    code_space,
+                    nonlinear_inequality_constraints=nonlinear_inequality_constraints,
+                ),
                 bounds=code_space.bounds_as_tensor(
                     dtype=reference.dtype, device=reference.device
                 ),
@@ -1978,7 +2208,7 @@ def optimize_configuration_comp_rep(
         else:
             from botorch.optim import optimize_acqf
 
-            optimizer_arguments = {
+            optimizer_arguments: dict[str, Any] = {
                 "acq_function": _make_code_space_acquisition(acquisition, code_space),
                 "bounds": code_space.bounds_as_tensor(
                     dtype=reference.dtype, device=reference.device
@@ -1988,6 +2218,18 @@ def optimize_configuration_comp_rep(
                 "raw_samples": raw_samples,
                 "options": {"maxiter": 200, "batch_limit": 1},
             }
+            if nonlinear_inequality_constraints is not None:
+                optimizer_constraints = _code_space_nonlinear_constraints(
+                    nonlinear_inequality_constraints,
+                    code_space,
+                    margin=_NONLINEAR_CONSTRAINT_MARGIN,
+                )
+                optimizer_arguments["nonlinear_inequality_constraints"] = (
+                    optimizer_constraints
+                )
+                optimizer_arguments["ic_generator"] = _make_configuration_ic_generator(
+                    optimizer_constraints
+                )
             if batch_size > 1:
                 optimizer_arguments["sequential"] = False
             candidate, value = optimize_acqf(**cast(Any, optimizer_arguments))
@@ -2007,9 +2249,34 @@ def optimize_configuration_comp_rep(
         fixed=code_space.pinned,
         batch_size=batch_size,
     )
+    _validate_nonlinear_inequality_constraints(point, nonlinear_inequality_constraints)
     if value is None:
         value = acquisition(point.unsqueeze(0))
     return point, value.reshape(-1)[0].detach()
+
+
+def _validate_nonlinear_inequality_constraints(
+    point: Tensor,
+    constraints: list[tuple[Callable[[Tensor], Tensor], bool]] | None,
+) -> None:
+    """Fail closed if an optimized complete configuration violates a constraint."""
+    if constraints is None:
+        return
+    import torch
+
+    for constraint, intra_point in constraints:
+        values = (
+            (constraint(candidate) for candidate in point)
+            if intra_point
+            else (constraint(point),)
+        )
+        if any(
+            not torch.isfinite(value).all() or (value < 0).any() for value in values
+        ):
+            raise IncompatibilityError(
+                "Configuration optimization returned a candidate that violates "
+                "a nonlinear feasibility constraint."
+            )
 
 
 def _validate_comp_rep_candidate(
@@ -2196,6 +2463,9 @@ def optimize_configuration(
     raw_samples: int,
     batch_size: int = 1,
     fixed: Mapping[str, Any] | None = None,
+    nonlinear_inequality_constraints: (
+        list[tuple[Callable[[Tensor], Tensor], bool]] | None
+    ) = None,
 ) -> pd.DataFrame:
     """Optimize complete configurations over a factorized DAG parameter space.
 
@@ -2207,6 +2477,8 @@ def optimize_configuration(
         raw_samples: Number of raw initial candidates, at least ``num_restarts``.
         batch_size: Number of configurations to optimize together.
         fixed: Experimental parameter values to hold fixed.
+        nonlinear_inequality_constraints: Optional BoTorch constraints, with
+            nonnegative values indicating feasible candidates.
 
     Returns:
         One row per configuration in DAG parameter declaration order.
@@ -2232,6 +2504,7 @@ def optimize_configuration(
         raw_samples=raw_samples,
         batch_size=batch_size,
         fixed=fixed,
+        nonlinear_inequality_constraints=nonlinear_inequality_constraints,
     )
     configurations = pd.concat(
         [configuration_from_comp_rep(configuration_space, row) for row in point],

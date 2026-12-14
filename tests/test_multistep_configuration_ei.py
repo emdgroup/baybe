@@ -14,6 +14,7 @@ from baybe.exceptions import IncompatibilityError, IncompatibleAcquisitionFuncti
 from baybe.multistep import (
     FeasibilityCondition,
     MultiStepCampaign,
+    MultiStepCampaignConfig,
     MultiStepDAG,
     MultiStepNode,
 )
@@ -134,7 +135,12 @@ def fixture_campaign():
     dag = MultiStepDAG(
         nodes=(node,), objective=NumericalTarget("utility").to_objective()
     )
-    return MultiStepCampaign.from_dag(dag)
+    return MultiStepCampaign.from_dag(
+        dag,
+        campaign_config=MultiStepCampaignConfig(
+            n_mc_samples=2, num_restarts=1, raw_samples=1
+        ),
+    )
 
 
 def test_missing_complete_reference_fails_before_fit_or_id_allocation(
@@ -167,36 +173,47 @@ def test_missing_complete_reference_fails_before_fit_or_id_allocation(
             "sampling_seed must be at least 0",
             id="negative-seed",
         ),
-        pytest.param(
-            {"sampling_seed": 1, "n_mc_samples": 0},
-            ValueError,
-            "n_mc_samples must be at least 1",
-            id="zero-samples",
-        ),
-        pytest.param(
-            {"sampling_seed": 1, "num_restarts": 0},
-            ValueError,
-            "num_restarts must be at least 1",
-            id="zero-restarts",
-        ),
-        pytest.param(
-            {"sampling_seed": 1, "num_restarts": 3, "raw_samples": 2},
-            ValueError,
-            "raw_samples must be at least num_restarts",
-            id="too-few-raw-samples",
-        ),
     ],
 )
 def test_recommendation_arguments_are_validated_before_state_change(
     campaign, kwargs, exception, message
 ):
-    """Require genuine seeds and consistent positive optimization budgets."""
+    """Reject invalid per-call seeds before the campaign state changes."""
     with pytest.raises(exception, match=message):
         campaign.recommend_configuration(**kwargs)
 
     assert campaign.data._experiment_counter == 0
     assert not campaign.data._contexts
     assert campaign.data._experiment_counter == 0
+
+
+@pytest.mark.parametrize(
+    ("settings", "exception", "message"),
+    [
+        pytest.param({"n_mc_samples": True}, TypeError, "n_mc_samples", id="bool"),
+        pytest.param({"n_mc_samples": 0}, ValueError, "n_mc_samples", id="zero"),
+        pytest.param(
+            {"num_restarts": 3, "raw_samples": 2},
+            ValueError,
+            "raw_samples",
+            id="insufficient-raw-samples",
+        ),
+    ],
+)
+def test_campaign_configuration_validates_optimization_budget(
+    settings, exception, message
+):
+    """Validate fixed optimizer settings when building the campaign config."""
+    with pytest.raises(exception, match=message):
+        MultiStepCampaignConfig(**settings)
+
+
+def test_campaign_configuration_cannot_be_reassigned(campaign):
+    """Keep the campaign's recommendation settings fixed for its lifetime."""
+    from attrs.exceptions import FrozenAttributeError
+
+    with pytest.raises(FrozenAttributeError):
+        campaign.campaign_config = MultiStepCampaignConfig()
 
 
 def test_recommendation_accepts_discrete_parameters_before_reference_check():
@@ -233,9 +250,18 @@ def test_unsupported_acquisition_fails_before_fit_or_identifier_allocation(
     def fail_if_fitted():
         raise AssertionError("unsupported acquisitions must fail before fitting")
 
+    campaign = MultiStepCampaign.from_dag(
+        campaign.dag,
+        campaign_config=MultiStepCampaignConfig(
+            configuration_acquisition_function="qUCB",
+            n_mc_samples=2,
+            num_restarts=1,
+            raw_samples=1,
+        ),
+    )
     monkeypatch.setattr(campaign, "_fit_node_models", fail_if_fitted)
     with pytest.raises(IncompatibleAcquisitionFunctionError, match="only BayBE qEI"):
-        campaign.recommend_configuration(acquisition_function="qUCB", sampling_seed=11)
+        campaign.recommend_configuration(sampling_seed=11)
 
     assert campaign.data._experiment_counter == 0
     assert not campaign.data._contexts
@@ -372,7 +398,13 @@ def test_historical_complete_process_reference_is_eligible(campaign, monkeypatch
     monkeypatch.setattr(campaign, "_fit_node_models", lambda: None)
 
     def make_acquisition(
-        model, references, acquisition_function, *, sampling_seed, n_mc_samples
+        model,
+        references,
+        acquisition_function,
+        *,
+        sampling_seed,
+        n_mc_samples,
+        cost,
     ):
         seen_references.append(references.copy())
         seen_seeds["mc"] = sampling_seed
@@ -395,9 +427,7 @@ def test_historical_complete_process_reference_is_eligible(campaign, monkeypatch
         optimize,
     )
 
-    recommendation = campaign.recommend_configuration(
-        sampling_seed=61, n_mc_samples=2, num_restarts=1, raw_samples=1
-    )
+    recommendation = campaign.recommend_configuration(sampling_seed=61)
 
     assert len(seen_references) == 1
     assert seen_references[0]["experiment_id"].tolist() == [historical_id]
@@ -431,7 +461,12 @@ def test_recommend_configuration_continues_partial_attempt_with_fixed_history(
     dag = MultiStepDAG(
         nodes=(root, child), objective=NumericalTarget("utility").to_objective()
     )
-    campaign = MultiStepCampaign.from_dag(dag)
+    campaign = MultiStepCampaign.from_dag(
+        dag,
+        campaign_config=MultiStepCampaignConfig(
+            n_mc_samples=2, num_restarts=1, raw_samples=1
+        ),
+    )
     baseline_id = campaign.register_configuration({"x": 0.1, "z": 0.2}).iloc[0][
         "experiment_id"
     ]
@@ -463,9 +498,6 @@ def test_recommend_configuration_continues_partial_attempt_with_fixed_history(
     monkeypatch.setattr(configuration_acquisition, "optimize_configuration", optimize)
     continued = campaign.recommend_configuration(
         sampling_seed=13,
-        n_mc_samples=2,
-        num_restarts=1,
-        raw_samples=1,
         experiment_id=experiment_id,
     )
     action = campaign.get_next_configuration_action(experiment_id)
@@ -503,7 +535,9 @@ def test_optimize_configuration_forwards_fixed_parameters(monkeypatch):
         raw_samples,
         batch_size,
         fixed,
+        nonlinear_inequality_constraints=None,
     ):
+        assert nonlinear_inequality_constraints is None
         observed_fixed.update(fixed)
         return torch.tensor([[0.25]], dtype=torch.double), torch.tensor(0.0)
 
@@ -677,61 +711,57 @@ def test_configuration_optimizer_rejects_nearby_discrete_setpoint(monkeypatch):
         )
 
 
-def test_configuration_ei_ignores_local_cost_and_risk_settings(campaign, monkeypatch):
-    """Keep complete-configuration selection independent of local scoring policy."""
+def test_configuration_ei_ignores_local_feasibility_threshold(campaign, monkeypatch):
+    """Keep the local action threshold separate from configuration feasibility."""
     import baybe.multistep.layout.configuration as configuration_acquisition
 
-    outputs = []
-    for cost_mode, feasibility_threshold in (("remaining", 0.0), ("node", 0.9)):
-        current = MultiStepCampaign.from_dag(
-            campaign.dag,
-            cost_mode=cost_mode,
-            feasibility_threshold=feasibility_threshold,
+    current = MultiStepCampaign.from_dag(
+        campaign.dag,
+        cost_mode="node",
+        feasibility_threshold=0.9,
+        campaign_config=MultiStepCampaignConfig(
+            configuration_acquisition_function="qLogEI",
+            configuration_feasibility_scope="node",
+            n_mc_samples=2,
+            num_restarts=1,
+            raw_samples=1,
+        ),
+    )
+    registered = current.register_configuration({"x": 0.25})
+    experiment_id = registered.iloc[0]["experiment_id"]
+    current.get_next_configuration_action(experiment_id)
+    current.add_measurements(
+        pd.DataFrame(
+            [
+                {
+                    "experiment_id": experiment_id,
+                    "node": "only",
+                    "x": 0.25,
+                    "utility": 3.0,
+                }
+            ]
         )
-        registered = current.register_configuration({"x": 0.25})
-        experiment_id = registered.iloc[0]["experiment_id"]
-        current.get_next_configuration_action(experiment_id)
-        current.add_measurements(
-            pd.DataFrame(
-                [
-                    {
-                        "experiment_id": experiment_id,
-                        "node": "only",
-                        "x": 0.25,
-                        "utility": 3.0,
-                    }
-                ]
-            )
-        )
-        monkeypatch.setattr(current, "_fit_node_models", lambda: None)
-        monkeypatch.setattr(
-            current,
-            "recommend",
-            lambda *args, **kwargs: pytest.fail("local recommendation was invoked"),
-        )
-        monkeypatch.setattr(
-            current,
-            "_executable_plans",
-            lambda: pytest.fail("local cost and feasibility scoring was invoked"),
-        )
-        monkeypatch.setattr(
-            configuration_acquisition,
-            "make_configuration_acquisition",
-            lambda *args, **kwargs: object(),
-        )
-        monkeypatch.setattr(
-            configuration_acquisition,
-            "optimize_configuration",
-            lambda *args, **kwargs: pd.DataFrame({"x": [0.75]}),
-        )
+    )
+    monkeypatch.setattr(current, "_fit_node_models", lambda: None)
+    monkeypatch.setattr(
+        current,
+        "recommend",
+        lambda *args, **kwargs: pytest.fail("local recommendation was invoked"),
+    )
+    monkeypatch.setattr(
+        configuration_acquisition,
+        "make_configuration_acquisition",
+        lambda *args, **kwargs: object(),
+    )
+    monkeypatch.setattr(
+        configuration_acquisition,
+        "optimize_configuration",
+        lambda *args, **kwargs: pd.DataFrame({"x": [0.75]}),
+    )
 
-        outputs.append(
-            current.recommend_configuration(
-                sampling_seed=67, n_mc_samples=2, num_restarts=1, raw_samples=1
-            )[["x"]]
-        )
+    recommendation = current.recommend_configuration(sampling_seed=67)
 
-    pd.testing.assert_frame_equal(outputs[0], outputs[1])
+    assert recommendation["x"].tolist() == [0.75]
 
 
 @pytest.mark.parametrize(
@@ -1322,7 +1352,12 @@ def test_campaign_recommendation_reserves_every_parameter_from_real_gp(
     dag = MultiStepDAG(
         nodes=(root, child), objective=NumericalTarget("utility").to_objective()
     )
-    campaign = MultiStepCampaign.from_dag(dag)
+    campaign = MultiStepCampaign.from_dag(
+        dag,
+        campaign_config=MultiStepCampaignConfig(
+            n_mc_samples=16, num_restarts=2, raw_samples=8
+        ),
+    )
     first = campaign.register_configuration({"x": 0.25, "z": 0.75})
     experiment_id = first.iloc[0]["experiment_id"]
     campaign.get_next_configuration_action(experiment_id)
@@ -1371,9 +1406,6 @@ def test_campaign_recommendation_reserves_every_parameter_from_real_gp(
 
     recommendation = campaign.recommend_configuration(
         sampling_seed=47,
-        n_mc_samples=16,
-        num_restarts=2,
-        raw_samples=8,
     )
 
     assert list(recommendation.columns) == ["experiment_id", "x", "z"]

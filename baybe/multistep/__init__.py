@@ -12,6 +12,7 @@ measurement, then recommends the next node action.
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+from ._configuration_strategy import FIA, MultiStepCampaignConfig
 from .acquisition.kgfn.direct import (
     DirectPartialKnowledgeGradientFN,
     TerminalSearchProfile,
@@ -50,6 +51,8 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "MultiStepCampaign",
+    "MultiStepCampaignConfig",
+    "FIA",
     "MultiStepContext",
     "ContextMode",
     "MultiStepDAG",

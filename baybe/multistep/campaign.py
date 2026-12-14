@@ -27,7 +27,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from functools import cached_property
 from itertools import product
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import cattrs
 import numpy as np
@@ -50,6 +50,10 @@ from baybe.recommenders.pure.nonpredictive.sampling import RandomRecommender
 from baybe.serialization import SerialMixin, converter
 
 from ._columns import EXPERIMENT_ID, NODE
+from ._configuration_strategy import (
+    MultiStepCampaignConfig,
+    _prepare_configuration_scoring,
+)
 from .acquisition import (
     CostMode,
     GraphAwareAcquisitionProtocol,
@@ -58,7 +62,7 @@ from .acquisition import (
     recommend_graph_aware,
     recommend_stock,
 )
-from .acquisition.base import _validate_batch_plan_capacity
+from .acquisition.base import _get_action_cost, _validate_batch_plan_capacity
 from .acquisition.kgfn.direct import (
     DirectPartialKnowledgeGradientFN,
     recommend_direct,
@@ -178,6 +182,14 @@ class MultiStepCampaign(SerialMixin):
 
     dag: MultiStepDAG = field(validator=instance_of(MultiStepDAG))
     """The DAG topology."""
+
+    campaign_config: MultiStepCampaignConfig = field(
+        factory=MultiStepCampaignConfig,
+        validator=instance_of(MultiStepCampaignConfig),
+        on_setattr=setters.frozen,
+        kw_only=True,
+    )
+    """Immutable settings shared by complete-configuration recommendations."""
 
     data: MultiStepData = field(factory=MultiStepData.empty, on_setattr=setters.convert)
     """The measurement store holding the real node observations."""
@@ -302,6 +314,7 @@ class MultiStepCampaign(SerialMixin):
         feasibility_threshold: float = 1e-6,
         cost_mode: CostMode = "remaining",
         recommender: TwoPhaseMetaRecommender | None = None,
+        campaign_config: MultiStepCampaignConfig | None = None,
     ) -> MultiStepCampaign:
         """Create a campaign for the given DAG.
 
@@ -324,6 +337,8 @@ class MultiStepCampaign(SerialMixin):
                 process cost. Defaults to ``"remaining"``.
             recommender: Optional two-phase selector for the random and acquisition
                 stages. Defaults to switching after one recorded node measurement.
+            campaign_config: Immutable settings for complete-configuration
+                recommendations. Defaults to qLogEI, node scope, and FWA scoring.
 
         Returns:
             The configured campaign.
@@ -338,6 +353,11 @@ class MultiStepCampaign(SerialMixin):
             propagation_imputation_mode=propagation_imputation_mode,
             feasibility_threshold=feasibility_threshold,
             cost_mode=cost_mode,
+            campaign_config=(
+                MultiStepCampaignConfig()
+                if campaign_config is None
+                else campaign_config
+            ),
             recommender=TwoPhaseMetaRecommender()
             if recommender is None
             else recommender,
@@ -957,30 +977,51 @@ class MultiStepCampaign(SerialMixin):
     def recommend_configuration(
         self,
         *,
-        acquisition_function: AcquisitionFunction | str = "qLogEI",
-        feasibility_scope: Literal["node", "dag"] = "node",
         sampling_seed: int,
-        n_mc_samples: int = 512,
-        num_restarts: int = 20,
-        raw_samples: int = 1024,
         experiment_id: str | None = None,
     ) -> pd.DataFrame:
-        """Fit the network and reserve one complete configuration by ordinary EI.
+        """Recommend one complete configuration using the campaign's fixed settings.
 
-        EI uses the maximum objective-transformed network posterior mean among real,
-        complete, successful process measurements. The method acquisition is
-        independent of the campaign's local-node acquisition and scoring settings.
+        Acquisition, feasibility scope, optimization budget, scoring policy, and
+        ``cost_mode`` are fixed on the campaign. Only sampling and continuation inputs
+        are supplied for each recommendation.
 
         Args:
-            acquisition_function: BayBE qEI/qLogEI instance or registered name.
-                Defaults to qLogEI.
-            feasibility_scope: Use the existing per-node path probability (``"node"``)
-                or the global classifier trained on complete DAG entries (``"dag"``).
+            sampling_seed: Nonnegative seed for acquisition and optimizer sampling.
+            experiment_id: Existing configuration to continue, if any.
+
+        Returns:
+            One reserved complete configuration.
+
+        Raises:
+            IncompatibilityError: If prerequisites, complete references, or the
+                optimized configuration are invalid.
+            IncompatibleAcquisitionFunctionError: If the acquisition or installed
+                BoTorch APIs are unsupported.
+            TypeError: If the seed is not a genuine integer.
+            ValueError: If the seed is out of range.
+        """
+        return self._recommend_configuration(
+            sampling_seed=sampling_seed,
+            experiment_id=experiment_id,
+        )
+
+    def _recommend_configuration(
+        self,
+        *,
+        sampling_seed: int,
+        experiment_id: str | None = None,
+    ) -> pd.DataFrame:
+        """Fit the network and reserve one complete configuration by acquisition.
+
+        EI uses the maximum objective-transformed network posterior mean among real,
+        complete, successful process measurements. This API is independent of local
+        node acquisition settings; it uses the campaign's full-configuration scoring
+        policy, acquisition settings, and ``cost_mode``.
+
+        Args:
             sampling_seed: Non-negative genuine integer seed. Separate child seeds
                 drive acquisition samples and optimizer randomness.
-            n_mc_samples: Positive number of posterior samples for EI.
-            num_restarts: Positive number of optimizer restarts.
-            raw_samples: Number of optimizer raw starts, at least ``num_restarts``.
             experiment_id: Optional partial configuration to continue. Measured
                 parameters remain fixed and the process identity is retained.
 
@@ -990,35 +1031,24 @@ class MultiStepCampaign(SerialMixin):
 
         Raises:
             IncompatibilityError: If prerequisites, complete references, or the
-                optimized configuration are invalid.
+                optimized configuration are invalid, or FCA-0.5 has no eligible
+                candidate.
             IncompatibleAcquisitionFunctionError: If the acquisition or installed
                 BoTorch APIs are unsupported.
-            TypeError: If a seed or count is not a genuine integer.
-            ValueError: If a seed/count is out of range or raw samples are fewer
-                than restarts.
+            TypeError: If the seed is not a genuine integer.
+            ValueError: If the seed is out of range.
         """
         from .layout.configuration import (
-            make_configuration_acquisition,
             optimize_configuration,
             validate_configuration_optimization_api,
         )
 
-        for name, value, minimum in (
-            ("sampling_seed", sampling_seed, 0),
-            ("n_mc_samples", n_mc_samples, 1),
-            ("num_restarts", num_restarts, 1),
-            ("raw_samples", raw_samples, 1),
-        ):
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise TypeError(f"{name} must be an integer.")
-            if value < minimum:
-                raise ValueError(f"{name} must be at least {minimum}.")
-        if feasibility_scope not in ("node", "dag"):
-            raise IncompatibilityError(
-                "feasibility_scope must be either 'node' or 'dag'."
-            )
-        if raw_samples < num_restarts:
-            raise ValueError("raw_samples must be at least num_restarts.")
+        if isinstance(sampling_seed, bool) or not isinstance(sampling_seed, int):
+            raise TypeError("sampling_seed must be an integer.")
+        if sampling_seed < 0:
+            raise ValueError("sampling_seed must be at least 0.")
+
+        recommendation_settings = self.campaign_config
 
         self._validate_configuration_prerequisites()
         context = None
@@ -1035,7 +1065,7 @@ class MultiStepCampaign(SerialMixin):
         configuration_space = self.dag._configuration_space
         configuration_space.validate_optimization_parameters()
         resolved_acquisition = validate_configuration_optimization_api(
-            acquisition_function,
+            recommendation_settings.configuration_acquisition_function,
             has_discrete_parameters=any(
                 isinstance(parameter, DiscreteParameter)
                 and len(parameter.active_values) > 1
@@ -1047,6 +1077,16 @@ class MultiStepCampaign(SerialMixin):
         )
         self.data.validate(
             self.dag, numerical_measurements_must_be_within_tolerance=False
+        )
+        configuration_cost = self._get_configuration_action_cost(experiment_id)
+        prepared_scoring = _prepare_configuration_scoring(
+            self.campaign_config.configuration_recommendation,
+            data=self.data,
+            dag=self.dag,
+            configuration_space=configuration_space,
+            acquisition_function=recommendation_settings.configuration_acquisition_function,
+            feasibility_scope=recommendation_settings.configuration_feasibility_scope,
+            cost=configuration_cost,
         )
         references = self.data.complete_measurement_frame(
             self.dag, execution_mode="process"
@@ -1061,34 +1101,33 @@ class MultiStepCampaign(SerialMixin):
         mc_seed, optimizer_seed = (
             int(seed.generate_state(1, dtype="uint32")[0]) for seed in seeds
         )
-        if feasibility_scope == "dag":
+        if recommendation_settings.configuration_feasibility_scope == "dag":
             self._fit_node_models(include_dag_feasibility=True)
         else:
             self._fit_node_models()
-        if feasibility_scope == "dag":
-            acquisition = make_configuration_acquisition(
-                self.model,
-                references,
-                resolved_acquisition,
-                sampling_seed=mc_seed,
-                n_mc_samples=n_mc_samples,
-                feasibility_scope="dag",
-            )
-        else:
-            acquisition = make_configuration_acquisition(
-                self.model,
-                references,
-                resolved_acquisition,
-                sampling_seed=mc_seed,
-                n_mc_samples=n_mc_samples,
+        scoring = prepared_scoring(
+            self.model,
+            references,
+            resolved_acquisition,
+            sampling_seed=mc_seed,
+            n_mc_samples=recommendation_settings.n_mc_samples,
+            feasibility_scope=recommendation_settings.configuration_feasibility_scope,
+            optimizer_seed=optimizer_seed,
+            num_restarts=recommendation_settings.num_restarts,
+            raw_samples=recommendation_settings.raw_samples,
+        )
+        optimizer_options: dict[str, Any] = {"fixed": fixed}
+        if scoring.nonlinear_inequality_constraints is not None:
+            optimizer_options["nonlinear_inequality_constraints"] = (
+                scoring.nonlinear_inequality_constraints
             )
         candidate = optimize_configuration(
             self.model,
-            acquisition,
+            scoring.acquisition,
             sampling_seed=optimizer_seed,
-            num_restarts=num_restarts,
-            raw_samples=raw_samples,
-            fixed=fixed,
+            num_restarts=recommendation_settings.num_restarts,
+            raw_samples=recommendation_settings.raw_samples,
+            **optimizer_options,
         )
         configuration = cast(dict[str, Any], candidate.iloc[0].to_dict())
         configuration_space.validate(configuration)
@@ -1103,12 +1142,7 @@ class MultiStepCampaign(SerialMixin):
         self,
         batch_size: int = 1,
         *,
-        acquisition_function: AcquisitionFunction | str = "qLogEI",
-        feasibility_scope: Literal["node", "dag"] = "node",
         sampling_seed: int,
-        n_mc_samples: int = 512,
-        num_restarts: int = 20,
-        raw_samples: int = 1024,
     ) -> pd.DataFrame:
         """Fit the network and reserve a batch of complete DAG configurations.
 
@@ -1118,16 +1152,8 @@ class MultiStepCampaign(SerialMixin):
 
         Args:
             batch_size: Number of complete configurations to jointly recommend.
-            acquisition_function: BayBE acquisition instance or registered name.
-                Defaults to qLogEI.
-            feasibility_scope: Use the existing per-node path probability (``"node"``)
-                or the global classifier trained on complete DAG entries (``"dag"``).
             sampling_seed: Non-negative genuine integer seed. Separate child seeds
                 drive acquisition samples and optimizer randomness.
-            n_mc_samples: Positive number of posterior samples for Monte Carlo
-                acquisitions and feasibility weighting.
-            num_restarts: Positive number of optimizer restarts.
-            raw_samples: Number of optimizer raw starts, at least ``num_restarts``.
 
         Returns:
             A dataframe with one row per reserved configuration, including an
@@ -1138,9 +1164,8 @@ class MultiStepCampaign(SerialMixin):
                 acquisition, or optimized configurations are invalid.
             IncompatibleAcquisitionFunctionError: If the acquisition or installed
                 BoTorch APIs do not support the requested optimization.
-            TypeError: If a seed, count, or batch size is not a genuine integer.
-            ValueError: If a seed/count is out of range or raw samples are fewer
-                than restarts.
+            TypeError: If the seed or batch size is not a genuine integer.
+            ValueError: If the seed or batch size is out of range.
         """
         from .layout.configuration import (
             make_configuration_acquisition,
@@ -1151,20 +1176,12 @@ class MultiStepCampaign(SerialMixin):
         for name, value, minimum in (
             ("batch_size", batch_size, 1),
             ("sampling_seed", sampling_seed, 0),
-            ("n_mc_samples", n_mc_samples, 1),
-            ("num_restarts", num_restarts, 1),
-            ("raw_samples", raw_samples, 1),
         ):
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError(f"{name} must be an integer.")
             if value < minimum:
                 raise ValueError(f"{name} must be at least {minimum}.")
-        if feasibility_scope not in ("node", "dag"):
-            raise IncompatibilityError(
-                "feasibility_scope must be either 'node' or 'dag'."
-            )
-        if raw_samples < num_restarts:
-            raise ValueError("raw_samples must be at least num_restarts.")
+        recommendation_settings = self.campaign_config
 
         self._validate_configuration_prerequisites()
         if self._has_open_process_context() or self._has_open_configuration():
@@ -1175,7 +1192,7 @@ class MultiStepCampaign(SerialMixin):
         configuration_space = self.dag._configuration_space
         configuration_space.validate_optimization_parameters()
         resolved_acquisition = validate_configuration_optimization_api(
-            acquisition_function,
+            recommendation_settings.configuration_acquisition_function,
             has_discrete_parameters=any(
                 isinstance(parameter, DiscreteParameter)
                 and len(parameter.active_values) > 1
@@ -1201,17 +1218,17 @@ class MultiStepCampaign(SerialMixin):
         mc_seed, optimizer_seed = (
             int(seed.generate_state(1, dtype="uint32")[0]) for seed in seeds
         )
-        if feasibility_scope == "dag":
+        if recommendation_settings.configuration_feasibility_scope == "dag":
             self._fit_node_models(include_dag_feasibility=True)
         else:
             self._fit_node_models()
-        if feasibility_scope == "dag":
+        if recommendation_settings.configuration_feasibility_scope == "dag":
             acquisition = make_configuration_acquisition(
                 self.model,
                 references,
                 resolved_acquisition,
                 sampling_seed=mc_seed,
-                n_mc_samples=n_mc_samples,
+                n_mc_samples=recommendation_settings.n_mc_samples,
                 batch_size=batch_size,
                 feasibility_scope="dag",
             )
@@ -1221,15 +1238,15 @@ class MultiStepCampaign(SerialMixin):
                 references,
                 resolved_acquisition,
                 sampling_seed=mc_seed,
-                n_mc_samples=n_mc_samples,
+                n_mc_samples=recommendation_settings.n_mc_samples,
                 batch_size=batch_size,
             )
         candidates = optimize_configuration(
             self.model,
             acquisition,
             sampling_seed=optimizer_seed,
-            num_restarts=num_restarts,
-            raw_samples=raw_samples,
+            num_restarts=recommendation_settings.num_restarts,
+            raw_samples=recommendation_settings.raw_samples,
             batch_size=batch_size,
         )
         if len(candidates) != batch_size:
@@ -1769,6 +1786,34 @@ class MultiStepCampaign(SerialMixin):
         ]
         return max(numbers, default=0) + 1
 
+    def _get_configuration_action_cost(self, experiment_id: str | None) -> float:
+        """Return the configured cost for the first action of a full configuration.
+
+        Args:
+            experiment_id: The configuration being continued, or ``None`` for a new
+                configuration.
+
+        Returns:
+            The next-node or remaining-process cost selected by ``cost_mode``.
+
+        Raises:
+            IncompatibilityError: If the configuration has no executable next action.
+        """
+        plans = self._executable_plans()
+        if experiment_id is None:
+            plan = next((plan for plan in plans if plan.is_new), None)
+        else:
+            plan = next(
+                (plan for plan in plans if plan.experiment_id == experiment_id), None
+            )
+        if plan is None:
+            raise IncompatibilityError(
+                "A complete configuration cannot be recommended without an "
+                "executable next-node action."
+            )
+        # shortcut: fixed costs only rescale; add project costs to rank candidates.
+        return _get_action_cost(self.dag, plan, self.cost_mode)
+
     def _executable_plans(self) -> tuple[_ExecutablePlan, ...]:
         """Collect every executable action from the current process state.
 
@@ -1857,6 +1902,7 @@ _campaign_unstructure_hook = cattrs.gen.make_dict_unstructure_fn(
     MultiStepCampaign,
     converter,
     _cattrs_include_init_false=True,
+    campaign_config=cattrs.gen.override(omit_if_default=True),
     acquisition_function=cattrs.gen.override(unstruct_hook=_unstructure_acquisition),
 )
 _campaign_structure_hook = cattrs.gen.make_dict_structure_fn(

@@ -9,6 +9,7 @@ from baybe.exceptions import IncompatibilityError
 from baybe.multistep import (
     FeasibilityCondition,
     MultiStepCampaign,
+    MultiStepCampaignConfig,
     MultiStepDAG,
     MultiStepData,
     MultiStepNode,
@@ -111,7 +112,15 @@ def test_dag_feasibility_classifier_fits_alongside_node_classifier(monkeypatch) 
         feasibility_conditions=(FeasibilityCondition("ok", "is_true"),),
     )
     dag = MultiStepDAG(nodes=(node,), objective=NumericalTarget("y").to_objective())
-    campaign = MultiStepCampaign.from_dag(dag)
+    campaign = MultiStepCampaign.from_dag(
+        dag,
+        campaign_config=MultiStepCampaignConfig(
+            configuration_feasibility_scope="dag",
+            n_mc_samples=8,
+            num_restarts=1,
+            raw_samples=1,
+        ),
+    )
     for x, output, label in (
         (0.0, 0.0, True),
         (0.25, 1.0, False),
@@ -168,13 +177,7 @@ def test_dag_feasibility_classifier_fits_alongside_node_classifier(monkeypatch) 
         "optimize_configuration",
         lambda *_args, **_kwargs: pd.DataFrame({"x": [0.5]}),
     )
-    recommendation = campaign.recommend_configuration(
-        feasibility_scope="dag",
-        sampling_seed=9,
-        n_mc_samples=8,
-        num_restarts=1,
-        raw_samples=1,
-    )
+    recommendation = campaign.recommend_configuration(sampling_seed=9)
     assert recommendation["x"].tolist() == [0.5]
 
     with pytest.raises(IncompatibilityError, match="missing configuration parameters"):
