@@ -170,7 +170,7 @@ class ThresholdCondition(Condition):
         validate_all_instance((dtype,), nw.dtypes.NumericType)
 
         if self.operator in _TOLERANCE_OPERATORS:
-            assert self.tolerance is not None
+            assert self.tolerance is not None  # ensured by validator
             close = (expr - self.threshold).abs() <= self.tolerance
             matching = ~close if self.operator == "!=" else close
         else:
