@@ -369,9 +369,6 @@ class SearchSpace(SerialMixin):
         #    `iter_subsets` once the continuous subset iteration has been refactored
         # TODO: Once continuous subset generation has been refactored:
         #   - Harmonize subset iteration mode names across search spaces.
-        #   - Replace the with-replacement draws used in ordered/shuffled modes. They
-        #     avoid materializing the full continuous subset product but can yield
-        #     duplicates; use lazy continuous iteration to preserve unique subsets.
 
         if not self._has_subset_structure:
             return
