@@ -34,6 +34,7 @@ from baybe.parameters.enum import TransferLearningMode
 from baybe.parameters.selectors import NameSelector
 from baybe.priors import GammaPrior
 from baybe.surrogates import GaussianProcessSurrogate
+from baybe.surrogates.gaussian_process._override import iter_gpytorch_kernel_tree
 from baybe.surrogates.gaussian_process.components.kernel import ICMKernelFactory
 from baybe.surrogates.gaussian_process.core import _ModelContext
 from baybe.surrogates.gaussian_process.presets import BayBEKernelFactory
@@ -625,3 +626,46 @@ def test_fitted_override_kernel(searchspace, objective, expected):
         assert all(
             torch.equal(v, override.state_dict()[k]) for k, v in snapshot.items()
         )
+
+
+@pytest.mark.parametrize(
+    ("kernel", "expected"),
+    [
+        param(
+            gk.ProductKernel(
+                gk.RBFKernel(active_dims=[0]), gk.MaternKernel(active_dims=[1, 2])
+            ),
+            [
+                (gk.ProductKernel, (0, 1, 2)),
+                (gk.RBFKernel, (0,)),
+                (gk.MaternKernel, (1, 2)),
+            ],
+            id="nested_active_dims",
+        ),
+        param(
+            gk.ScaleKernel(gk.MaternKernel(active_dims=[1, 2])),
+            [(gk.ScaleKernel, (1, 2)), (gk.MaternKernel, (1, 2))],
+            id="scale_adopts_base_dims",
+        ),
+        param(
+            gk.ScaleKernel(gk.RBFKernel(), active_dims=[1, 2]),
+            [(gk.ScaleKernel, (1, 2)), (gk.RBFKernel, (1, 2))],
+            id="scale_own_dims",
+        ),
+        param(
+            gk.AdditiveKernel(
+                gk.RBFKernel(active_dims=[0]), gk.RBFKernel(active_dims=[2])
+            ),
+            [
+                (gk.AdditiveKernel, (0, 1, 2)),
+                (gk.RBFKernel, (0,)),
+                (gk.RBFKernel, (2,)),
+            ],
+            id="additive",
+        ),
+    ],
+)
+def test_kernel_tree_columns(kernel, expected):
+    """Each kernel of a tree is yielded with the model input columns it acts on."""
+    tree = iter_gpytorch_kernel_tree(kernel, 3)
+    assert [(type(k), columns) for k, columns in tree] == expected

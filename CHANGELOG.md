@@ -19,8 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
   former default (`steepness=1`) was decreasing. Code or configurations relying on
   the default must now explicitly set `slope=-0.25` to preserve the old behavior
+- `get_parameters_by_name` of search spaces and subspaces now raises an error for
+  names that do not belong to them instead of silently skipping them
 
 ### Fixed
+- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
+  own affected parameters
 - Serialization of nested pure recommenders no longer silently drops
   subclass-specific settings when the enclosing field is annotated with an abstract
   recommender base. This also affected campaign serialization for configurations
@@ -38,9 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   convention so that positive slopes produce increasing transformations.
 - `SigmoidTransformation.from_anchors` now raises an error for anchor points sharing
   an x- or a y-coordinate instead of silently creating an invalid transformation
+- `get_parameters_by_name` now rejects a single string instead of matching parameter
+  names by substring
 
 ### Added
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
+- `symmetries` attribute to `GaussianProcessSurrogate` (also accepted by
+  `GaussianProcessSurrogate.from_preset`) for enforcing symmetries via invariant
+  kernels, making the model predictions exactly invariant
 - `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
   learning, selectable via `override_transfer_learning_mode="RGPE"` on a `TaskParameter`
 - `TransferLearningMode.NAIVE`, which pools all tasks into a single-task model
@@ -95,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed `exclusion_constraints` example to `selection_constraints`
 - `DiscreteProductConstraint` now uses `operator`/`rhs`/`tolerance` instead of
   `condition`
+- `get_parameters_by_name` of search spaces and subspaces now returns the parameters
+  in the order of the given names instead of the order of the search space
 
 ### Deprecations
 - `DiscreteExcludeConstraint` in favor of
