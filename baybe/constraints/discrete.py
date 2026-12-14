@@ -1137,7 +1137,7 @@ class DiscreteBatchConstraint(DiscreteConstraint):
             )
 
 
-@define
+@define(frozen=True)
 class DiscreteCardinalityConstraint(  # pyrefly: ignore[invalid-inheritance]
     CardinalityConstraint, DiscreteFilteringConstraint
 ):
