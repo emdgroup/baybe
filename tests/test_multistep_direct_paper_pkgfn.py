@@ -435,6 +435,7 @@ def test_ts_maximizers_use_one_path_each(monkeypatch):
         num_network_samples,
         sampling_seed,
         network_sample_batch_size,
+        _sampling_cache,
     ):
         mean_samples.append(num_network_samples)
         batch_sizes.append(network_sample_batch_size)

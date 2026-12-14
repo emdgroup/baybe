@@ -47,7 +47,9 @@ class _FakeGainModel:
         assert not pending
         return (self,)
 
-    def make_node_fantasies(self, node, inputs, num_fantasies, sampling_seed):
+    def make_node_fantasies(
+        self, node, inputs, num_fantasies, sampling_seed, *, _sampling_cache=None
+    ):
         assert node.name == "leaf"
         batch_shape = torch.Size((num_fantasies, *inputs.shape[:-2]))
         return _FakeGainModel(offset=5.0, batch_shape=batch_shape)

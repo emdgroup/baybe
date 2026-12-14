@@ -737,12 +737,14 @@ def test_broyden_retry_restarts_from_best_finite_state_on_same_path_with_gradien
     component_model_samples: list[tuple[int, int]] = []
 
     def record_component_sample(
-        component_model: Any, inputs: torch.Tensor, sampling_seed: int
+        component_model: Any, inputs: torch.Tensor, sampling_seed: int, **kwargs: Any
     ) -> torch.Tensor:
         """Record the component-model identity and unchanged sampler seed."""
         if id(component_model) in loop_path_model_ids:
             component_model_samples.append((id(component_model), sampling_seed))
-        return original_sample_node_posterior(component_model, inputs, sampling_seed)
+        return original_sample_node_posterior(
+            component_model, inputs, sampling_seed, **kwargs
+        )
 
     monkeypatch.setattr(paths, "_sample_node_posterior", record_component_sample)
     original_solve_ex = torch.linalg.solve_ex

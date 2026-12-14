@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from ...dag import MultiStepDAG
     from ...data import _PendingAction
     from ...model import MultiStepModel
+    from ...model.paths import _NetworkSamplingCache
 
 
 _Reference = Literal["max_mean", "mean", "thompson_max", "observed_max"]
@@ -308,6 +309,9 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
 
         def make_branch(branch_model: MultiStepModel, ei_seed: int) -> Any:
             """Bind one conditioned model and one independent EI random stream."""
+            from ...model.paths import _NetworkSamplingCache
+
+            sampling_cache = _NetworkSamplingCache()
 
             @define(eq=False, repr=False, slots=False, init=False)
             class _SampleExpectedImprovement(BoAcquisitionFunction):
@@ -324,6 +328,7 @@ class ModelReferenceExpectedImprovement(AcquisitionFunction):
                         X,
                         n_samples=n_network_samples,
                         sampling_seed=ei_seed,
+                        _sampling_cache=sampling_cache,
                     )
                     return _compute_sample_expected_improvement(
                         samples, reference_value
@@ -386,12 +391,16 @@ def _draw_final_utility_samples(
     *,
     n_samples: int,
     sampling_seed: int,
+    _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> Tensor:
     """Draw native DAG posterior paths and transform each to scalar final utility."""
     import torch
 
+    cache_kwargs: dict[str, Any] = (
+        {} if _sampling_cache is None else {"_sampling_cache": _sampling_cache}
+    )
     raw_samples = model.draw_network_samples(
-        inputs, n_samples, sampling_seed=sampling_seed
+        inputs, n_samples, sampling_seed=sampling_seed, **cache_kwargs
     )
     if (
         raw_samples.ndim != inputs.ndim + 1
@@ -521,6 +530,9 @@ def _compute_model_reference(
         )
         value = utilities.mean(dim=0).mean()
     elif acquisition.reference == "max_mean":
+        from ...model.paths import _NetworkSamplingCache
+
+        sampling_cache = _NetworkSamplingCache()
         seed = _derive_acquisition_seed(
             acquisition, call_seed, "max-mean-reference-network-samples"
         )
@@ -533,6 +545,7 @@ def _compute_model_reference(
                     inputs.unsqueeze(-2),
                     n_samples=acquisition.n_network_samples,
                     sampling_seed=seed,
+                    _sampling_cache=sampling_cache,
                 )
                 .mean(dim=0)
                 .squeeze(-1)

@@ -82,7 +82,10 @@ def _terminal_mean_max(
     part: str,
 ) -> tuple[Tensor, Tensor]:
     """Return ``(value, point)`` for the global maximum of the sampled mean."""
+    from ...model.paths import _NetworkSamplingCache
+
     seed = _derive_seed(profile.sampling_seed, part)
+    sampling_cache = _NetworkSamplingCache()
     return maximize_configuration_value(
         model,
         value=lambda points: _terminal_means_from_model(
@@ -91,6 +94,7 @@ def _terminal_mean_max(
             num_network_samples=profile.reference_num_samples,
             sampling_seed=seed,
             network_sample_batch_size=profile.network_sample_batch_size,
+            _sampling_cache=sampling_cache,
         ),
         num_restarts=profile.reference_num_restarts,
         raw_samples=profile.reference_raw_samples,

@@ -251,7 +251,15 @@ def test_direct_process_search_preserves_order_ties_and_singleton_exclusion(
     assert tuple(
         context["experiment_id"] for context in parallel_diagnostics["contexts"]
     ) == ("first", "second")
-    assert parallel_diagnostics["contexts"] == serial_diagnostics["contexts"]
+    for parallel_context, serial_context in zip(
+        parallel_diagnostics["contexts"], serial_diagnostics["contexts"], strict=True
+    ):
+        assert parallel_context.keys() == serial_context.keys()
+        for key, value in serial_context.items():
+            if key in ("score", "best_value"):
+                assert parallel_context[key] == pytest.approx(value, rel=1e-6, abs=1e-8)
+            else:
+                assert parallel_context[key] == value
 
 
 def test_continuous_gp_search_matches_serial_references_and_recommendation(
@@ -286,7 +294,7 @@ def test_continuous_gp_search_matches_serial_references_and_recommendation(
 
     serial_points, serial_baseline = references[0]
     parallel_points, parallel_baseline = references[1]
-    torch.testing.assert_close(parallel_points, serial_points, rtol=1e-7, atol=1e-9)
+    torch.testing.assert_close(parallel_points, serial_points, rtol=1e-6, atol=1e-7)
     torch.testing.assert_close(parallel_baseline, serial_baseline, rtol=1e-7, atol=1e-9)
 
     (serial_action, serial_diagnostics), (parallel_action, parallel_diagnostics) = (

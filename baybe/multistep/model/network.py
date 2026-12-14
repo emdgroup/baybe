@@ -70,8 +70,10 @@ from .fitting import (
 from .paths import (
     _derive_seed,
     _draw_network_paths,
+    _get_node_sampler,
     _make_network_posterior,
     _make_terminal_path_value,
+    _NetworkSamplingCache,
 )
 
 if TYPE_CHECKING:
@@ -1904,7 +1906,8 @@ class _MultiStepModelBase(_ModelBase):
         n_paths: int,
         *,
         sampling_seed: int | None = None,
-        path_batch_size: int = 1,
+        path_batch_size: int | None = None,
+        _sampling_cache: _NetworkSamplingCache | None = None,
     ) -> Tensor:
         """Forward-sample complete network paths with deterministic randomness.
 
@@ -1912,9 +1915,12 @@ class _MultiStepModelBase(_ModelBase):
             X: Global candidate configurations in computational representation.
             n_paths: Number of joint network sample paths.
             sampling_seed: Optional seed overriding the model's default seed.
-            path_batch_size: Maximum number of paths evaluated together. Values
-                greater than 1 require Gaussian node posteriors supporting native
-                base samples. The sample count and per-path seeds are unchanged.
+            path_batch_size: Maximum number of paths evaluated together. By default,
+                compatible Gaussian node models are batched automatically; other
+                models remain serial. Explicit values greater than 1 require native
+                Gaussian base samples. The sample count and per-path seeds are
+                unchanged.
+            _sampling_cache: Optional acquisition-local random-base cache.
 
         Returns:
             Samples with shape ``(n_paths, batch..., q, num_outputs)``.
@@ -1932,6 +1938,7 @@ class _MultiStepModelBase(_ModelBase):
             n_paths,
             sampling_seed=sampling_seed,
             path_batch_size=path_batch_size,
+            _sampling_cache=_sampling_cache,
         )[0]
 
     def draw_terminal_path(  # noqa: DOC502
@@ -1964,6 +1971,7 @@ class _MultiStepModelBase(_ModelBase):
         n_paths: int,
         *,
         sampling_seed: int | None = None,
+        _sampling_cache: _NetworkSamplingCache | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Sample outputs and their conditional network success weights.
 
@@ -1976,6 +1984,7 @@ class _MultiStepModelBase(_ModelBase):
             X: Global candidate configurations in computational representation.
             n_paths: Number of network paths.
             sampling_seed: Optional sampling seed.
+            _sampling_cache: Optional acquisition-local random-base cache.
 
         Returns:
             Output samples and network success weights, with matching path/batch/q
@@ -1995,6 +2004,7 @@ class _MultiStepModelBase(_ModelBase):
             n_paths,
             sampling_seed=sampling_seed,
             include_feasibility=True,
+            _sampling_cache=_sampling_cache,
         )
 
     def _draw_network_samples(
@@ -2007,7 +2017,8 @@ class _MultiStepModelBase(_ModelBase):
         output_indices: list[int] | None = None,
         observation_noise: bool | Tensor = False,
         posterior_kwargs: Mapping[str, Any] | None = None,
-        path_batch_size: int = 1,
+        path_batch_size: int | None = None,
+        _sampling_cache: _NetworkSamplingCache | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Forward-sample outputs and optionally accumulate feasibility weights."""
         self._validate_posterior_arguments(
@@ -2021,6 +2032,7 @@ class _MultiStepModelBase(_ModelBase):
             sampling_seed=seed,
             include_feasibility=include_feasibility,
             path_batch_size=path_batch_size,
+            _sampling_cache=_sampling_cache,
         )
 
     def get_node_model(self, node_name: str) -> Model:
@@ -2213,6 +2225,8 @@ class _MultiStepModelBase(_ModelBase):
         inputs: Tensor,
         num_fantasies: int,
         sampling_seed: int,
+        *,
+        _sampling_cache: _NetworkSamplingCache | None = None,
     ) -> MultiStepModel:
         """Create one network model with a batched fantasy node.
 
@@ -2227,6 +2241,7 @@ class _MultiStepModelBase(_ModelBase):
                 representation, with shape ``(batch..., 1, d_node)``.
             num_fantasies: Number of temporary fantasy observations to draw.
             sampling_seed: Base seed for the deterministic fantasy samplers.
+            _sampling_cache: Optional acquisition-local random-base cache.
 
         Returns:
             A temporary network model whose selected node is batched over the
@@ -2239,7 +2254,6 @@ class _MultiStepModelBase(_ModelBase):
         import torch
         from botorch.models.utils.assorted import fantasize as fantasize_flag
         from botorch.posteriors.torch import TorchPosterior
-        from botorch.sampling.get_sampler import get_sampler
         from botorch.settings import propagate_grads
         from gpytorch.settings import fast_pred_var
 
@@ -2263,10 +2277,11 @@ class _MultiStepModelBase(_ModelBase):
                 TorchPosterior,
                 node_model.posterior(inputs, observation_noise=True),
             )
-            sampler = get_sampler(
+            sampler = _get_node_sampler(
                 posterior,
                 torch.Size([num_fantasies]),
-                seed=_derive_seed(sampling_seed, node.name, "action-fantasy"),
+                _derive_seed(sampling_seed, node.name, "action-fantasy"),
+                _sampling_cache=_sampling_cache,
             )
             observations = sampler(posterior)
             try:

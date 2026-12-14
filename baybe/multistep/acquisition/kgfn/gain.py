@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from ...dag import MultiStepDAG, MultiStepNode
     from ...data import _PendingAction
     from ...model import MultiStepModel
+    from ...model.paths import _NetworkSamplingCache
 
 
 GainScale = Literal["linear", "log"]
@@ -180,6 +181,7 @@ def _terminal_means_from_model(
     num_network_samples: int,
     sampling_seed: int,
     network_sample_batch_size: int = 1,
+    _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> Tensor:
     """Draw network paths and return the mean terminal utility."""
     samples = model.draw_network_samples(
@@ -187,6 +189,7 @@ def _terminal_means_from_model(
         num_network_samples,
         sampling_seed=sampling_seed,
         path_batch_size=network_sample_batch_size,
+        _sampling_cache=_sampling_cache,
     )
     return compute_terminal_means_from_network_samples(model.dag, samples)
 
@@ -198,6 +201,7 @@ def _reference_max(
     num_network_samples: int,
     sampling_seed: int,
     network_sample_batch_size: int = 1,
+    _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> Tensor:
     """Return the maximum terminal mean over all references."""
     return _terminal_means_from_model(
@@ -206,6 +210,7 @@ def _reference_max(
         num_network_samples=num_network_samples,
         sampling_seed=sampling_seed,
         network_sample_batch_size=network_sample_batch_size,
+        _sampling_cache=_sampling_cache,
     ).max()
 
 
@@ -250,6 +255,8 @@ def _make_gain_context(
     from botorch.settings import propagate_grads
     from gpytorch.settings import fast_pred_var
 
+    from ...model.paths import _NetworkSamplingCache
+
     if (
         reference_points.ndim != 3
         or reference_points.shape[-2] != 1
@@ -285,6 +292,7 @@ def _make_gain_context(
         if pending
         else (model,)
     )
+    sampling_caches = tuple(_NetworkSamplingCache() for _ in conditioned)
     if baseline is None:
         with torch.no_grad():
             baselines = tuple(
@@ -294,8 +302,11 @@ def _make_gain_context(
                     num_network_samples=num_network_samples,
                     sampling_seed=sampling_seed,
                     network_sample_batch_size=network_sample_batch_size,
+                    _sampling_cache=sampling_cache,
                 )
-                for branch in conditioned
+                for branch, sampling_cache in zip(
+                    conditioned, sampling_caches, strict=True
+                )
             )
     else:
         baselines = tuple(baseline.reshape(()) for _ in conditioned)
@@ -309,10 +320,16 @@ def _make_gain_context(
         candidate_batch = tuple(inputs.shape[:-2])
         fantasy_means: list[Tensor] = []
         fantasy_baselines: list[Tensor] = []
-        for branch_model, branch_baseline in zip(conditioned, baselines):
+        for branch_model, branch_baseline, sampling_cache in zip(
+            conditioned, baselines, sampling_caches, strict=True
+        ):
             with propagate_grads(True), fast_pred_var(False):
                 fantasy_model = branch_model.make_node_fantasies(
-                    node, inputs, num_fantasies, sampling_seed
+                    node,
+                    inputs,
+                    num_fantasies,
+                    sampling_seed,
+                    _sampling_cache=sampling_cache,
                 )
             fantasy_batch = tuple(fantasy_model.get_node_model(node.name).batch_shape)
             expected_batch = (num_fantasies, *candidate_batch)
@@ -342,6 +359,7 @@ def _make_gain_context(
                     num_network_samples=num_network_samples,
                     sampling_seed=sampling_seed,
                     network_sample_batch_size=network_sample_batch_size,
+                    _sampling_cache=sampling_cache,
                 )
             if output_batch != fantasy_batch:
                 means = means.squeeze(-1)

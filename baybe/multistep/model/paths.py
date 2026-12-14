@@ -150,6 +150,8 @@ class _NetworkPosteriorBase(_PosteriorBase):
         base_samples: Tensor,
         *,
         include_feasibility: bool = False,
+        path_batch_size: int | None = None,
+        _sampling_cache: _NetworkSamplingCache | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Propagate local samples and optionally compute success weights.
 
@@ -157,6 +159,8 @@ class _NetworkPosteriorBase(_PosteriorBase):
             sample_shape: The independent network-sample axes.
             base_samples: Integer node-sampler seeds for each network path.
             include_feasibility: Whether to accumulate local success probabilities.
+            path_batch_size: Maximum paths evaluated together, or automatic selection.
+            _sampling_cache: Optional acquisition-local random-base cache.
 
         Returns:
             Complete network outputs and the corresponding success weights.
@@ -197,6 +201,12 @@ class _NetworkPosteriorBase(_PosteriorBase):
                 self.X,
                 path_seeds,
                 include_feasibility=include_feasibility,
+                path_batch_size=(
+                    _automatic_path_batch_size(self.model)
+                    if path_batch_size is None
+                    else path_batch_size
+                ),
+                _sampling_cache=_sampling_cache,
             )
         full_shape = (
             sample_shape + self.X.shape[:-1] + torch.Size([self.model.num_outputs])
@@ -227,6 +237,8 @@ class _NetworkPosteriorBase(_PosteriorBase):
         *,
         sampling_seed: int | None = None,
         include_feasibility: bool = False,
+        path_batch_size: int | None = None,
+        _sampling_cache: _NetworkSamplingCache | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Draw complete network paths and optional conditional success weights.
 
@@ -234,6 +246,8 @@ class _NetworkPosteriorBase(_PosteriorBase):
             sample_shape: Shape of the independent network draws.
             sampling_seed: Optional seed for the network sampler.
             include_feasibility: Whether to accumulate local success probabilities.
+            path_batch_size: Maximum paths evaluated together, or automatic selection.
+            _sampling_cache: Optional acquisition-local random-base cache.
 
         Returns:
             Final-output draws and success weights with matching sample/batch/q axes.
@@ -241,8 +255,12 @@ class _NetworkPosteriorBase(_PosteriorBase):
         sampler = _make_network_sampler(self, sample_shape, seed=sampling_seed)
         return self._draw_from_base_samples(
             sample_shape,
-            _make_network_base_samples(self, sample_shape, sampler.seed),
+            _make_network_base_samples(
+                self, sample_shape, sampler.seed, _sampling_cache=_sampling_cache
+            ),
             include_feasibility=include_feasibility,
+            path_batch_size=path_batch_size,
+            _sampling_cache=_sampling_cache,
         )
 
     @override
@@ -279,15 +297,105 @@ def _make_network_sampler(
 
 
 def _make_network_base_samples(
-    posterior: Posterior, sample_shape: torch.Size, seed: int
+    posterior: Posterior,
+    sample_shape: torch.Size,
+    seed: int,
+    *,
+    _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> Tensor:
     """Draw independent, reproducible seeds for local node samplers."""
     import torch
 
+    shape = sample_shape + posterior.base_sample_shape
+    key = (seed, shape)
+    if _sampling_cache is not None and key in _sampling_cache.network_seeds:
+        return _sampling_cache.network_seeds[key]
     generator = torch.Generator(device="cpu").manual_seed(seed)
-    return torch.randint(
-        0, 2**31, sample_shape + posterior.base_sample_shape, generator=generator
+    seeds = torch.randint(0, 2**31, shape, generator=generator)
+    if _sampling_cache is not None:
+        _sampling_cache.network_seeds[key] = seeds
+    return seeds
+
+
+@define(eq=False, slots=False)
+class _NetworkSamplingCache:
+    """Keep only random bases for the lifetime of one acquisition or sampler."""
+
+    network_seeds: dict[tuple[int, torch.Size], Tensor] = field(factory=dict)
+    """Independent node seeds, keyed by their seed and shape."""
+
+    samplers: dict[tuple[Any, ...], MCSampler] = field(factory=dict)
+    """Reusable native samplers; never posterior values or candidate tensors."""
+
+
+def _sampler_posterior_signature(posterior: Posterior) -> tuple[Any, ...] | None:
+    """Describe built-in Gaussian sampler inputs without retaining a posterior."""
+    import torch
+    from botorch.posteriors.gpytorch import GPyTorchPosterior
+    from botorch.posteriors.posterior_list import PosteriorList
+    from botorch.posteriors.transformed import TransformedPosterior
+    from gpytorch.distributions import MultitaskMultivariateNormal, MultivariateNormal
+
+    if type(posterior) is TransformedPosterior:
+        nested = _sampler_posterior_signature(posterior._posterior)
+        return None if nested is None else (type(posterior), nested)
+    if type(posterior) is PosteriorList:
+        nested = tuple(
+            _sampler_posterior_signature(item) for item in posterior.posteriors
+        )
+        return (
+            None if any(item is None for item in nested) else (type(posterior), nested)
+        )
+    if type(posterior) is not GPyTorchPosterior or type(posterior.distribution) not in (
+        MultivariateNormal,
+        MultitaskMultivariateNormal,
+    ):
+        return None
+    shape = posterior.base_sample_shape
+    start, end = posterior.batch_range
+    collapsed = shape[:start] + torch.Size([1] * len(shape[start:end])) + shape[end:]
+    return (
+        type(posterior),
+        collapsed,
+        posterior.batch_range,
+        posterior.device,
+        posterior.dtype,
     )
+
+
+def _get_node_sampler(
+    posterior: Posterior,
+    sample_shape: torch.Size,
+    seed: int,
+    *,
+    _sampling_cache: _NetworkSamplingCache | None = None,
+) -> MCSampler:
+    """Reuse compatible Gaussian bases while leaving other samplers unchanged."""
+    from botorch.posteriors.torch import TorchPosterior
+    from botorch.sampling.get_sampler import get_sampler
+    from botorch.sampling.list_sampler import ListSampler
+    from botorch.sampling.normal import IIDNormalSampler, SobolQMCNormalSampler
+
+    signature = (
+        _sampler_posterior_signature(posterior) if _sampling_cache is not None else None
+    )
+    key = (seed, sample_shape, signature)
+    if (
+        _sampling_cache is not None
+        and signature is not None
+        and key in _sampling_cache.samplers
+    ):
+        return _sampling_cache.samplers[key]
+    sampler = get_sampler(cast(TorchPosterior, posterior), sample_shape, seed=seed)
+
+    def reusable(item: MCSampler) -> bool:
+        if type(item) is ListSampler:
+            return all(reusable(cast("MCSampler", child)) for child in item.samplers)
+        return type(item) in (IIDNormalSampler, SobolQMCNormalSampler)
+
+    if _sampling_cache is not None and signature is not None and reusable(sampler):
+        _sampling_cache.samplers[key] = sampler
+    return sampler
 
 
 @lru_cache(maxsize=1)
@@ -299,6 +407,11 @@ def _get_network_sampler_class() -> type[MCSampler]:
         """Retain independent node seeds for reproducible network paths."""
 
         base_samples: Tensor | None
+
+        @override
+        def __init__(self, sample_shape: torch.Size, seed: int | None = None) -> None:
+            super().__init__(sample_shape=sample_shape, seed=seed)
+            self._sampling_cache = _NetworkSamplingCache()
 
         def _construct_base_samples(self, posterior: Posterior) -> None:
             """Create a fixed seed for every path and node."""
@@ -312,10 +425,24 @@ def _get_network_sampler_class() -> type[MCSampler]:
         @override
         def forward(self, posterior: Posterior) -> Tensor:
             self._construct_base_samples(posterior)
-            assert self.base_samples is not None
-            return posterior.rsample_from_base_samples(
-                sample_shape=self.sample_shape, base_samples=self.base_samples
-            )
+            base_samples = self.base_samples
+            assert base_samples is not None
+            from botorch.posteriors.transformed import TransformedPosterior
+
+            def draw(current: Posterior) -> Tensor:
+                if type(current) is TransformedPosterior:
+                    return current._sample_transform(draw(current._posterior))
+                if type(current) is _get_network_posterior_class():
+                    return current._draw_from_base_samples(
+                        self.sample_shape,
+                        base_samples,
+                        _sampling_cache=self._sampling_cache,
+                    )[0]
+                return current.rsample_from_base_samples(
+                    sample_shape=self.sample_shape, base_samples=base_samples
+                )
+
+            return draw(posterior)
 
         @override
         def _update_base_samples(
@@ -389,13 +516,22 @@ def _derive_seed(base_seed: int, node_name: str, purpose: str) -> int:
     return int.from_bytes(hashlib.sha256(payload).digest()[:4], "big")
 
 
-def _sample_node_posterior(model: Model, inputs: Tensor, sampling_seed: int) -> Tensor:
+def _sample_node_posterior(
+    model: Model,
+    inputs: Tensor,
+    sampling_seed: int,
+    *,
+    posterior: Posterior | None = None,
+    _sampling_cache: _NetworkSamplingCache | None = None,
+) -> Tensor:
     """Draw a joint local output using the posterior's native BoTorch sampler.
 
     Args:
         model: The fitted node model, which may bundle multiple outputs.
         inputs: Node inputs with shape ``(*batch_shape, q, d)``.
         sampling_seed: Seed for the native local sampler.
+        posterior: Optional posterior already evaluated at these inputs.
+        _sampling_cache: Optional acquisition-local random-base cache.
 
     Returns:
         Node samples with shape ``(*batch_shape, q, num_outputs)``.
@@ -405,13 +541,12 @@ def _sample_node_posterior(model: Model, inputs: Tensor, sampling_seed: int) -> 
             sample shape is unsupported.
     """
     import torch
-    from botorch.posteriors.torch import TorchPosterior
-    from botorch.sampling.get_sampler import get_sampler
 
-    posterior = model.posterior(inputs, observation_noise=False)
+    if posterior is None:
+        posterior = model.posterior(inputs, observation_noise=False)
     try:
-        sampler = get_sampler(
-            cast(TorchPosterior, posterior), torch.Size(), seed=sampling_seed
+        sampler = _get_node_sampler(
+            posterior, torch.Size(), sampling_seed, _sampling_cache=_sampling_cache
         )
         samples = sampler(posterior)
     except NotImplementedError as ex:
@@ -505,6 +640,8 @@ def _sample_node_posterior_batch(
     seeds: Tensor,
     *,
     inputs_include_paths: bool,
+    posterior: Posterior | None = None,
+    _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> Tensor:
     """Evaluate Gaussian node paths together without changing their randomness.
 
@@ -513,6 +650,8 @@ def _sample_node_posterior_batch(
         inputs: Computational inputs, optionally including a leading path batch.
         seeds: The original native sampler seed of each path.
         inputs_include_paths: Whether inputs include a leading path batch.
+        posterior: Optional posterior already evaluated at these inputs.
+        _sampling_cache: Optional acquisition-local random-base cache.
 
     Returns:
         Joint node samples with a leading path axis.
@@ -521,13 +660,14 @@ def _sample_node_posterior_batch(
         IncompatibilityError: If sampling is unsupported or returns an invalid shape.
     """
     import torch
-    from botorch.posteriors.torch import TorchPosterior
-    from botorch.sampling.get_sampler import get_sampler
 
-    posterior = model.posterior(inputs, observation_noise=False)
+    if posterior is None:
+        posterior = model.posterior(inputs, observation_noise=False)
     try:
         samplers = tuple(
-            get_sampler(cast(TorchPosterior, posterior), torch.Size(), seed=int(seed))
+            _get_node_sampler(
+                posterior, torch.Size(), int(seed), _sampling_cache=_sampling_cache
+            )
             for seed in seeds
         )
         samples = _sample_seeded_posteriors(
@@ -858,6 +998,61 @@ def _validate_sampling_seed(sampling_seed: int) -> None:
         )
 
 
+def _automatic_path_batch_size(model: MultiStepModel) -> int:
+    """Select batching only for built-in GP posteriors known to support it."""
+    from botorch.models import ModelListGP, SingleTaskGP
+    from botorch.models.transforms.input import ChainedInputTransform, Normalize
+    from botorch.models.transforms.outcome import (
+        ChainedOutcomeTransform,
+        Log,
+        Standardize,
+    )
+
+    def supported_input_transform(transform: Any) -> bool:
+        if type(transform) is ChainedInputTransform:
+            return all(supported_input_transform(item) for item in transform.values())
+        return transform is None or type(transform) is Normalize
+
+    def supported_outcome_transform(transform: Any) -> bool:
+        if type(transform) is ChainedOutcomeTransform:
+            return all(supported_outcome_transform(item) for item in transform.values())
+        return transform is None or type(transform) in (Log, Standardize)
+
+    def supported_model(node_model: Model) -> bool:
+        if type(node_model) is ModelListGP:
+            return all(
+                supported_model(cast("Model", component))
+                for component in node_model.models
+            )
+        if type(node_model) is not SingleTaskGP:
+            return False
+        return (
+            supported_input_transform(getattr(node_model, "input_transform", None))
+            and supported_outcome_transform(
+                getattr(node_model, "outcome_transform", None)
+            )
+            and all(
+                type(component).__module__.startswith(
+                    ("gpytorch.", "botorch.", "torch.")
+                )
+                for part in (
+                    node_model.covar_module,
+                    node_model.mean_module,
+                    node_model.likelihood,
+                )
+                for component in part.modules()
+            )
+        )
+
+    if model._has_fixed_path_models or any(
+        node.loop_block is not None for node in model.dag.nodes
+    ):
+        return 1
+    return (
+        16 if all(supported_model(item) for item in model._node_models.values()) else 1
+    )
+
+
 def _draw_network_paths(
     model: MultiStepModel,
     X: Tensor,
@@ -865,7 +1060,8 @@ def _draw_network_paths(
     *,
     sampling_seed: int,
     include_feasibility: bool,
-    path_batch_size: int = 1,
+    path_batch_size: int | None = None,
+    _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> tuple[Tensor, Tensor]:
     """Forward-sample complete paths using one seed per local node.
 
@@ -875,7 +1071,8 @@ def _draw_network_paths(
         n_paths: The number of network paths.
         sampling_seed: The base seed for all node draws.
         include_feasibility: Whether to accumulate network success weights.
-        path_batch_size: Maximum number of paths evaluated together.
+        path_batch_size: Maximum number of paths evaluated together, or automatic.
+        _sampling_cache: Optional acquisition-local random-base cache.
 
     Returns:
         Output samples with shape ``(n_paths, *batch_shape, q, num_outputs)`` and
@@ -893,7 +1090,9 @@ def _draw_network_paths(
     if not isinstance(n_paths, int) or isinstance(n_paths, bool) or n_paths < 1:
         raise ValueError(f"'n_paths' must be a positive integer, got {n_paths!r}.")
     _validate_sampling_seed(sampling_seed)
-    if (
+    if path_batch_size is None:
+        path_batch_size = _automatic_path_batch_size(model)
+    elif (
         not isinstance(path_batch_size, int)
         or isinstance(path_batch_size, bool)
         or path_batch_size < 1
@@ -902,34 +1101,15 @@ def _draw_network_paths(
             f"'path_batch_size' must be a positive integer, got {path_batch_size!r}."
         )
     posterior = _make_network_posterior(model, X)
-    if any(node.loop_block is not None for node in model.dag.nodes):
-        seeds = _make_network_base_samples(
-            posterior, torch.Size([n_paths]), sampling_seed
-        )
-        if model._has_fixed_path_models:
-            return _propagate_network_samples(
-                model,
-                X,
-                seeds,
-                include_feasibility=include_feasibility,
-                path_batch_size=path_batch_size,
-            )
-        return _propagate_loop_network_paths(
-            model, X, seeds, include_feasibility=include_feasibility
-        )
-
-    if path_batch_size > 1:
-        return _propagate_network_samples(
-            posterior.model,
-            X,
-            _make_network_base_samples(posterior, torch.Size([n_paths]), sampling_seed),
-            include_feasibility=include_feasibility,
-            path_batch_size=path_batch_size,
-        )
-    return posterior.draw_outcomes(
-        torch.Size([n_paths]),
-        sampling_seed=sampling_seed,
+    sample_shape = torch.Size([n_paths])
+    return posterior._draw_from_base_samples(
+        sample_shape,
+        _make_network_base_samples(
+            posterior, sample_shape, sampling_seed, _sampling_cache=_sampling_cache
+        ),
         include_feasibility=include_feasibility,
+        path_batch_size=path_batch_size,
+        _sampling_cache=_sampling_cache,
     )
 
 
@@ -940,6 +1120,7 @@ def _propagate_network_samples(
     *,
     include_feasibility: bool,
     path_batch_size: int = 1,
+    _sampling_cache: _NetworkSamplingCache | None = None,
 ) -> tuple[Tensor, Tensor]:
     """Forward-propagate one complete DAG path per supplied base sample.
 
@@ -949,6 +1130,7 @@ def _propagate_network_samples(
         base_samples: Local sampler seeds with shape ``(n_paths, n_nodes)``.
         include_feasibility: Whether to accumulate conditional success probabilities.
         path_batch_size: Maximum number of paths evaluated together.
+        _sampling_cache: Optional acquisition-local random-base cache.
 
     Returns:
         Final-output draws and success weights with aligned path/batch/q axes.
@@ -999,6 +1181,11 @@ def _propagate_network_samples(
         )
     paths: list[Tensor] = []
     weights: list[Tensor] = []
+    root_posteriors: dict[str, Posterior] = {}
+    reuse_root_posteriors = (
+        base_samples.shape[0] > path_batch_size > 1
+        and _automatic_path_batch_size(model) > 1
+    )
     for path_seeds in base_samples.split(path_batch_size):
         n_paths = len(path_seeds)
         path_inputs = X.unsqueeze(0).expand(n_paths, *X.shape)
@@ -1049,9 +1236,20 @@ def _propagate_network_samples(
                 )
 
             node_model = model._node_models[node_name]
+            posterior = None
+            if reuse_root_posteriors and not output_columns:
+                if node_name not in root_posteriors:
+                    root_posteriors[node_name] = node_model.posterior(
+                        node_x[0], observation_noise=False
+                    )
+                posterior = root_posteriors[node_name]
             if n_paths == 1:
                 samples[node_name] = _sample_node_posterior(
-                    node_model, node_x[0], int(path_seeds[0, node_index])
+                    node_model,
+                    node_x[0],
+                    int(path_seeds[0, node_index]),
+                    posterior=posterior,
+                    _sampling_cache=_sampling_cache,
                 ).unsqueeze(0)
             else:
                 samples[node_name] = _sample_node_posterior_batch(
@@ -1059,6 +1257,8 @@ def _propagate_network_samples(
                     node_x if output_columns else node_x[0],
                     path_seeds[:, node_index],
                     inputs_include_paths=bool(output_columns),
+                    posterior=posterior,
+                    _sampling_cache=_sampling_cache,
                 )
         paths.append(
             torch.cat([samples[name] for name in model.dag.final_nodes], dim=-1)

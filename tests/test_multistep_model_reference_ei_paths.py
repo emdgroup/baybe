@@ -955,9 +955,16 @@ def test_real_mean_and_ei_network_draws_use_separate_fresh_streams(
     observed_seeds = []
     draw_network_samples = model.draw_network_samples
 
-    def capture_real_draws(inputs, n_paths, *, sampling_seed=None):
+    def capture_real_draws(
+        inputs, n_paths, *, sampling_seed=None, _sampling_cache=None
+    ):
         observed_seeds.append(sampling_seed)
-        return draw_network_samples(inputs, n_paths, sampling_seed=sampling_seed)
+        return draw_network_samples(
+            inputs,
+            n_paths,
+            sampling_seed=sampling_seed,
+            _sampling_cache=_sampling_cache,
+        )
 
     monkeypatch.setattr(model, "draw_network_samples", capture_real_draws)
     candidate = torch.tensor([[[0.5]]], dtype=torch.double)
@@ -1014,7 +1021,7 @@ def test_reference_branch_uses_global_final_utility_reference(
     )
     reference_seed = _derive_acquisition_seed(acquisition, 0, purpose)
 
-    def fake_draws(inputs, n_paths, *, sampling_seed=None):
+    def fake_draws(inputs, n_paths, *, sampling_seed=None, _sampling_cache=None):
         """Return controlled utility-reference and independent EI draws."""
         if sampling_seed == reference_seed:
             if reference == "mean":
@@ -1096,7 +1103,9 @@ def test_pending_ei_branches_keep_their_own_models_and_random_streams(
     )
     draws = []
 
-    def draw_samples(branch_model, inputs, *, n_samples, sampling_seed):
+    def draw_samples(
+        branch_model, inputs, *, n_samples, sampling_seed, _sampling_cache
+    ):
         draws.append((branch_model, sampling_seed))
         utility = 1.0 if branch_model is branch_models[0] else 3.0
         return inputs.new_full((n_samples, *inputs.shape[:-1]), utility)
@@ -1184,7 +1193,9 @@ def test_thompson_reference_branch_uses_independent_ei_samples(
         ),
     )
 
-    def independent_ei_samples(_model, inputs, *, n_samples, sampling_seed):
+    def independent_ei_samples(
+        _model, inputs, *, n_samples, sampling_seed, _sampling_cache
+    ):
         assert n_samples == 2
         return inputs.new_tensor([9.0, 12.0]).reshape(2, *inputs.shape[:-1])
 

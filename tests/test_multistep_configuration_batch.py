@@ -326,7 +326,7 @@ def test_global_feasibility_weights_the_full_candidate_batch_once(
 
     calls = []
 
-    def draw_network_outcomes(candidates, n_paths, *, sampling_seed):
+    def draw_network_outcomes(candidates, n_paths, *, sampling_seed, _sampling_cache):
         calls.append((tuple(candidates.shape), n_paths, sampling_seed))
         success = candidates.new_tensor([[[0.5, 0.2]], [[1.0, 1.0]]])
         success = success.expand(n_paths, *candidates.shape[:-1])

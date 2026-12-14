@@ -1428,6 +1428,10 @@ def _make_feasibility_weighted_configuration_acquisition(
     )
     from botorch.utils.transforms import t_batch_mode_transform
 
+    from ..model.paths import _NetworkSamplingCache
+
+    sampling_cache = _NetworkSamplingCache()
+
     class _FeasibilityWeightedConfigurationAcquisition(BoAcquisitionFunction):
         """Apply the DAG's path-level success probability to an acquisition gain."""
 
@@ -1466,6 +1470,7 @@ def _make_feasibility_weighted_configuration_acquisition(
                     candidates,
                     n_mc_samples,
                     sampling_seed=sampling_seed,
+                    _sampling_cache=sampling_cache,
                 )
                 joint_success_probability = path_success.prod(dim=-1).mean(dim=0)
             raw_score = acquisition(X)
