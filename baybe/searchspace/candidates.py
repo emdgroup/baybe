@@ -206,9 +206,9 @@ class ProductCandidates(CandidatesProtocol):
                     assert_never(filter_)  # type: ignore
             return evolve(self, filters=self.filters + (inverted,))
 
-        # TODO: Complementing a conjunction of row-wise filters amounts to a
-        #   disjunction (De Morgan), which is not yet expressible symbolically.
-        #   A composite constraint could close this gap; until then, use a lazy table.
+        # TODO: Complementing a multiple filters amounts to a disjunction (De Morgan),
+        #   which is not yet expressible symbolically. A composite constraint could
+        #   close this gap; until then, use a lazy table.
         backend = active_settings.default_dataframe_backend
         if backend not in get_args(LazyAllowed):
             warnings.warn(

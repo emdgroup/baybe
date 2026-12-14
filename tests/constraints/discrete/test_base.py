@@ -1,10 +1,12 @@
 """Tests for shared discrete constraint behavior."""
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 import pytest
 from pytest import param
 
 from baybe.constraints._dataframe import _DataFrameConstraint
+from baybe.constraints._rowwise import _RowwiseExpression
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
 from baybe.constraints.conditions import SubSelectionCondition, ThresholdCondition
 from baybe.constraints.discrete import (
@@ -25,6 +27,7 @@ pytestmark = requires_fulltest
 
 _CONSTRAINTS = [
     (_DataFrameConstraint, ["A"], {"dataframe": pd.DataFrame({"A": [1.0]})}),
+    (_RowwiseExpression, ["A"], {"expression": nw.col("A") == 1}),
     (DiscreteBatchConstraint, ["A"], {}),
     (DiscreteCardinalityConstraint, ["A", "B"], {"max_cardinality": 1}),
     (DiscreteCustomConstraint, ["A", "B"], {"validator": lambda df: df}),

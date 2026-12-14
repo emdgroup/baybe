@@ -57,7 +57,7 @@ def test_permutation_to_symmetry(with_dependencies):
 
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 def test_permutation_invariance(exclude, backend):
-    """Keep the first equivalent row, respecting unrelated columns and inversion."""
+    """Keep one equivalent row, respecting unrelated columns and inversion."""
     data = [
         {"a": "x", "b": "y", "group": "one"},
         {"a": "y", "b": "x", "group": "one"},
@@ -68,6 +68,53 @@ def test_permutation_invariance(exclude, backend):
     ]
     constraint = DiscretePermutationInvarianceConstraint(["a", "b"], exclude=exclude)
     expected = [data[1], data[5]] if exclude else [data[i] for i in (0, 2, 3, 4)]
+    assert_filter(constraint, data, expected, backend)
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize(
+    ("values", "matching"),
+    [
+        param([("y", "x"), ("x", "y"), ("x", "y")], [False, True, False], id="forward"),
+        param([("x", "y"), ("x", "y"), ("y", "x")], [True, False, False], id="reverse"),
+    ],
+)
+def test_permutation_lexicographic_representatives(values, matching, exclude, backend):
+    """Choose by sorted column names and retain the first identical row."""
+    data = [{"b": b, "a": a} for a, b in values]
+    constraint = DiscretePermutationInvarianceConstraint(["b", "a"], exclude=exclude)
+    expected = [
+        row for row, match in zip(data, matching, strict=True) if match != exclude
+    ]
+    assert_filter(constraint, data, expected, backend)
+    frame = nw.from_dicts(data, backend=backend)
+    assert constraint._to_mask(frame).to_list() == [
+        match != exclude for match in matching
+    ]
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+def test_permutation_selects_available_row(exclude, backend):
+    """Keep an available row when a lexicographically smaller permutation is absent."""
+    data = [{"a": "y", "b": "x"}]
+    constraint = DiscretePermutationInvarianceConstraint(["a", "b"], exclude=exclude)
+    assert_filter(constraint, data, [] if exclude else data, backend)
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize(
+    "a_values", [["z", "x"], ["x", "z"]], ids=["forward", "reverse"]
+)
+def test_permutation_with_dependencies_lexicographic_order(a_values, exclude, backend):
+    """Inactive dependencies collapse distinct permutations to the smallest row."""
+    data = [{"a": value, "b": "y", "switch": "off"} for value in a_values]
+    dependencies = DiscreteDependenciesConstraint(
+        ["switch"], [SubSelectionCondition(["on"])], [["a", "b"]]
+    )
+    constraint = DiscretePermutationInvarianceConstraint(
+        ["a", "b"], dependencies, exclude=exclude
+    )
+    expected = [{"a": "z" if exclude else "x", "b": "y", "switch": "off"}]
     assert_filter(constraint, data, expected, backend)
 
 

@@ -116,7 +116,7 @@ def test_dependencies_to_symmetries():
 
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 def test_dependencies_filter(exclude, backend):
-    """Keep the first equivalent row while respecting other columns and inversion."""
+    """Keep one equivalent row while respecting other columns and inversion."""
     data = [
         {"switch": "on", "value": 1, "group": "a"},
         {"switch": "on", "value": 2, "group": "a"},
@@ -130,6 +130,30 @@ def test_dependencies_filter(exclude, backend):
     )
     expected = [data[3]] if exclude else [data[i] for i in (0, 1, 2, 4, 5)]
     assert_filter(constraint, data, expected, backend)
+
+
+@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
+@pytest.mark.parametrize(
+    ("values", "matching"),
+    [
+        param([10, 2, 2], [False, True, False], id="forward"),
+        param([2, 2, 10], [True, False, False], id="reverse"),
+    ],
+)
+def test_dependencies_lexicographic_representatives(values, matching, exclude, backend):
+    """Choose numerically smallest available values and retain first duplicates."""
+    data = [{"switch": "off", "value": value} for value in values]
+    constraint = DiscreteDependenciesConstraint(
+        ["switch"], [SubSelectionCondition(["on"])], [["value"]], exclude=exclude
+    )
+    expected = [
+        row for row, match in zip(data, matching, strict=True) if match != exclude
+    ]
+    assert_filter(constraint, data, expected, backend)
+    frame = nw.from_dicts(data, backend=backend)
+    assert constraint._to_mask(frame).to_list() == [
+        match != exclude for match in matching
+    ]
 
 
 @pytest.mark.parametrize(

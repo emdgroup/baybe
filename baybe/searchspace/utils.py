@@ -139,19 +139,13 @@ def _can_apply_filter(frame: nw.LazyFrame, filter_: nw.Expr | IntoDataFrame, /) 
 
 
 def _apply_evaluable_filters(
-    frame: nw.LazyFrame,
-    filters: Sequence[Filter],
-    *,
-    sequential: bool = False,
+    frame: nw.LazyFrame, filters: Sequence[Filter]
 ) -> tuple[nw.LazyFrame, list[Filter]]:
     """Apply evaluable filters and return those still pending.
 
     Args:
         frame: The frame to filter.
         filters: The filters to consider.
-        sequential: If ``True``, stop at the first filter that cannot yet be fully
-            applied so that the given order is preserved. Otherwise, all evaluable
-            filters are applied.
 
     Returns:
         The filtered frame and the filters that are not yet fully applied.
@@ -179,8 +173,6 @@ def _apply_evaluable_filters(
             frame = _apply_filter(frame, filter_)
 
         if missing or not evaluable:
-            if sequential:
-                return frame, list(filters[index:])
             pending.append(filter_)
     return frame, pending
 
@@ -195,8 +187,8 @@ def _make_filtered_cartesian_product(
 ) -> nw.LazyFrame:
     """Create a filtered Cartesian product.
 
-    Commutative filters are applied before non-commutative filters, preserving the
-    provided order within each group.
+    Row-wise filters are applied first and may be reordered during incremental
+    construction. Other filters are applied afterward in their provided order.
 
     Args:
         parameters: The discrete parameters to combine.
@@ -206,8 +198,9 @@ def _make_filtered_cartesian_product(
         backend: An optional backend to use while constructing the product. If omitted,
             the backend is inferred from the initial frame (when provided) or from the
             active settings (when no initial frame is provided).
-        incremental: If ``True``, apply constraints as soon as they can be evaluated.
-            Set to ``False`` to build the full Cartesian product before filtering.
+        incremental: If ``True``, apply row-wise filters as soon as they can be
+            evaluated. Set to ``False`` to build the full Cartesian product before
+            filtering.
 
     Returns:
         The filtered Narwhals lazy frame.
@@ -284,26 +277,19 @@ def _make_filtered_cartesian_product(
         product = _filter_dataframe(product, *filters)
 
     else:
-        commutative_filters, non_commutative_filters = _partition_filters(filters)
-        pending_commutative = list(commutative_filters)
-        pending_non_commutative = list(non_commutative_filters)
+        pending_rowwise, other = _partition_filters(filters)
 
         for next_frame in [None, *frames[1:]]:
             if next_frame is not None:
                 product = product.join(next_frame, how="cross")
 
-            if pending_commutative:
-                product, pending_commutative = _apply_evaluable_filters(
-                    product, pending_commutative
-                )
-            if not pending_commutative and pending_non_commutative:
-                product, pending_non_commutative = _apply_evaluable_filters(
-                    product, pending_non_commutative, sequential=True
+            if pending_rowwise:
+                product, pending_rowwise = _apply_evaluable_filters(
+                    product, pending_rowwise
                 )
 
-        # The full schema is now available, so remaining filters cannot become
-        # evaluable later. Apply them once to raise the usual error for invalid filters.
-        pending_filters = [*pending_commutative, *pending_non_commutative]
+        # Other filters may depend on rows introduced by later cross-joins
+        pending_filters = [*pending_rowwise, *other]
         if pending_filters:
             product = _filter_dataframe(product, *pending_filters)
 

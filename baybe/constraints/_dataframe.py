@@ -72,6 +72,11 @@ class _DataFrameConstraint(DiscreteFilteringConstraint):
         ):
             raise ValueError("Tolerance columns must contain numerical values.")
 
+    @property
+    @override
+    def _is_rowwise(self) -> bool:
+        return True
+
     @classmethod
     def from_dataframe(
         cls,
