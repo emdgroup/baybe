@@ -16,6 +16,7 @@ from typing_extensions import override
 
 from baybe.constraints import validate_constraints
 from baybe.constraints._dataframe import _DataFrameConstraint
+from baybe.constraints._rowwise import _RowwiseExpression
 from baybe.constraints.base import DiscreteFilteringConstraint
 from baybe.exceptions import InfiniteSpaceError
 from baybe.parameters.base import DiscreteParameter
@@ -355,16 +356,18 @@ def _get_invalid_configurations(
     #   approach may be replaced altogether. Potentially, this will allow us to
     #   go back to a pure membership test in the future, provided the candidate
     #   representation can answer it.
-    in_grid = lf.filter(
+    in_grid = _RowwiseExpression(
+        names,
         nw.all_horizontal(
             *(
                 nw.col(p.name).is_in(list(p.active_values))
                 for p in candidates.parameters
             ),
             ignore_nulls=False,
-        )
+        ),
+        supports_partial_schema=True,
     )
-    valid = _filter_dataframe(in_grid, *candidates.filters)
+    valid = _filter_dataframe(lf, in_grid, *candidates.filters)
     return _join_with_aligned_dtypes(lf, valid, names, how="anti")
     # <<<<<
 
