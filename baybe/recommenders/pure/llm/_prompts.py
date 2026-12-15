@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 import narwhals.stable.v2 as nw
 import pandas as pd
+from attrs import evolve
 from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.constraints._dataframe import _DataFrameConstraint
@@ -18,6 +19,7 @@ from baybe.searchspace import SearchSpace
 from baybe.searchspace.candidates import NullCandidates, ProductCandidates
 from baybe.transformations.base import Transformation
 from baybe.utils.basic import get_subclasses
+from baybe.utils.dataframe import _df_with_backend, _filter_by_dataframe
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -89,6 +91,9 @@ representation of the parameter values.
 {% if measurements is not none %}
 
 PREVIOUS MEASUREMENTS:
+{% if measured_excluded %}
+Do not recommend the previously measured configurations again.
+{% endif %}
 {{ measurements }}
 {% endif %}
 {%- if pending_experiments is not none %}
@@ -134,6 +139,7 @@ class _PromptContext(TypedDict):
     constraints: str | None
     example_configurations: str
     experiment_description: str
+    measured_excluded: bool
     measurements: str | None
     objective: str | None
     original_response: str | None
@@ -236,6 +242,40 @@ def _expression_to_prompt_dict(expression: nw.Expr, /) -> dict[str, Any]:
     return {"type": "Expression", "include": True, "expression": text}
 
 
+def _drop_measured_rows(filter_: Filter, measured: nw.DataFrame, /) -> Filter:
+    """Drop the measured configurations from a filter that excludes all of them.
+
+    Args:
+        filter_: The filter to reduce.
+        measured: The measured configurations, restricted to the parameter columns.
+
+    Returns:
+        The filter without the measured rows, or the given filter object itself if
+        it is not an exact full-configuration exclusion covering all measured
+        configurations.
+    """
+    if (
+        not isinstance(filter_, _DataFrameConstraint)
+        or not filter_.exclude
+        or any(filter_.tolerances.values())
+        or set(filter_.dataframe.columns) != set(measured.columns)
+    ):
+        return filter_
+    frame = filter_.dataframe
+    measured = _df_with_backend(measured, nw.get_native_namespace(frame))
+    # NOTE: The prompt replaces the dropped rows by a sentence excluding all measured
+    #   configurations. If any of them is not excluded by this filter, the sentence
+    #   would forbid allowed configurations, so the filter is kept unchanged.
+    # IMPROVE: Marking excluded measurements individually (e.g. via an extra column
+    #   in the measurements table) would allow dropping the overlapping rows even if
+    #   not all measured configurations are excluded by the filter.
+    if not _filter_by_dataframe(measured, frame, exclude=True).is_empty():
+        return filter_
+    return evolve(
+        filter_, dataframe=_filter_by_dataframe(frame, measured, exclude=True)
+    )
+
+
 def _describe_candidate_filters(
     filters: tuple[Filter, ...], /
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -331,7 +371,9 @@ def make_prompt(
     The objective, parameters and constraints are included in their serialized form,
     and the transformations used by the objective are described via their docstrings.
     Dataframe-based candidate filters are rendered as row tables, and expression
-    filters as best-effort descriptions. Measurements and pending experiments are
+    filters as best-effort descriptions. Measured configurations are omitted from
+    exclusion filters covering all of them, and the prompt instead instructs the
+    model not to recommend them again. Measurements and pending experiments are
     restricted to their parameter and target columns. In addition, a few
     configurations taken from the search space are included as examples (see
     :func:`_sample_example_configurations`).
@@ -394,6 +436,16 @@ def make_prompt(
             f"'{type(candidates).__name__}'. Only '{NullCandidates.__name__}' "
             f"and '{ProductCandidates.__name__}' are supported."
         )
+    # IMPROVE: Pending experiments excluded via candidate filters are equally listed
+    #   twice and could be handled analogously with a corresponding sentence.
+    measured_excluded = False
+    if measurements_pd is not None and not measurements_pd.empty:
+        measured = nw.from_native(measurements_pd[parameter_names], eager_only=True)
+        reduced = tuple(_drop_measured_rows(f, measured) for f in filters)
+        # Unchanged filters are returned as the same object, so any new object means
+        # that measured rows were dropped and must be excluded by the prompt instead
+        measured_excluded = any(r is not f for r, f in zip(reduced, filters))
+        filters = reduced
     constraint_dicts, row_filter_blocks = _describe_candidate_filters(filters)
     constraint_dicts.extend(
         to_prompt_dict(c)
@@ -408,6 +460,7 @@ def make_prompt(
     )
     context: _PromptContext = {
         "experiment_description": experiment_description,
+        "measured_excluded": measured_excluded,
         "objective": objective_json,
         "transformations": (
             _describe_transformations(objective_json)

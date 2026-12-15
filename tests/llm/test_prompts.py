@@ -5,6 +5,7 @@ import json
 
 import narwhals.stable.v2 as nw
 import pandas as pd
+import polars as pl
 import pytest
 from pytest import param
 
@@ -34,6 +35,7 @@ from baybe.recommenders.pure.llm._prompts import (
 from baybe.searchspace import SearchSpace
 from baybe.targets import BinaryTarget, NumericalTarget
 from baybe.transformations import BellTransformation
+from tests.llm._mock import MEASUREMENT_EXCLUSION_MESSAGE
 
 if not JINJA2_INSTALLED:
     pytest.skip("Jinja2 not installed.", allow_module_level=True)
@@ -407,6 +409,118 @@ def test_make_prompt_row_filters(
     assert rows == expected_rows
     for text in expected_absent:
         assert text not in prompt
+
+
+_MEASURED = pd.DataFrame({"Cat": ["A"], "Num": [1.0], "yield": [42.0]})
+
+
+def _exclude(rows: dict, tolerances: dict | None = None) -> _DataFrameConstraint:
+    """Create an exclusion filter from the given rows."""
+    return _DataFrameConstraint.from_dataframe(
+        pd.DataFrame(rows), exclude=True, tolerances=tolerances
+    )
+
+
+@pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")
+@pytest.mark.parametrize(
+    ("filters", "measurements", "expected_rows", "expected_excluded"),
+    [
+        param(
+            [_exclude({"Cat": ["A"], "Num": [1.0]})],
+            _MEASURED,
+            [],
+            True,
+            id="all_rows_measured",
+        ),
+        param(
+            [_exclude({"Num": [2.0, 1.0], "Cat": ["B", "A"]})],
+            _MEASURED,
+            [["Num", "Cat", "2.0", "B"]],
+            True,
+            id="remaining_rows",
+        ),
+        param(
+            [
+                _DataFrameConstraint.from_dataframe(
+                    pl.DataFrame({"Cat": ["A", "B"], "Num": [1.0, 2.0]}), exclude=True
+                )
+            ],
+            _MEASURED,
+            [["Cat", "Num", "B", "2.0"]],
+            True,
+            id="other_backend",
+        ),
+        param(
+            [
+                _exclude({"Cat": ["A", "B"], "Num": [1.0, 2.0]}),
+                _exclude({"Cat": ["A"], "Num": [1.0]}),
+            ],
+            pd.DataFrame({"Cat": ["A", "B"], "Num": [1.0, 2.0]}),
+            [["Cat", "Num", "A", "1.0"]],
+            True,
+            id="covering_and_non_covering_filter",
+        ),
+        param(
+            [_exclude({"Cat": ["A"], "Num": [1.0]})],
+            pd.DataFrame({"Cat": ["A", "B"], "Num": [1.0, 2.0]}),
+            [["Cat", "Num", "A", "1.0"]],
+            False,
+            id="uncovered_measurement",
+        ),
+        param(
+            [_exclude({"Cat": ["A"]})],
+            _MEASURED,
+            [["Cat", "A"]],
+            False,
+            id="partial_columns",
+        ),
+        param(
+            [_exclude({"Cat": ["A"], "Num": [1.0]}, tolerances={"Num": 0.1})],
+            _MEASURED,
+            [["Cat", "Num", "A", "1.0"]],
+            False,
+            id="tolerance",
+        ),
+        param(
+            [
+                _DataFrameConstraint.from_dataframe(
+                    pd.DataFrame({"Cat": ["A"], "Num": [1.0]})
+                )
+            ],
+            _MEASURED,
+            [["Cat", "Num", "A", "1.0"]],
+            False,
+            id="include",
+        ),
+        param(
+            [pd.DataFrame({"Cat": ["A"], "Num": [1.0]})],
+            _MEASURED,
+            [["Cat", "Num", "A", "1.0"]],
+            False,
+            id="raw_dataframe",
+        ),
+        param(
+            [_exclude({"Cat": ["A"], "Num": [1.0]})],
+            None,
+            [["Cat", "Num", "A", "1.0"]],
+            False,
+            id="no_measurements",
+        ),
+    ],
+)
+def test_make_prompt_measured_exclusions(
+    filters, measurements, expected_rows, expected_excluded
+):
+    """Measured rows are dropped from exclusion filters covering all measurements."""
+    prompt = make_prompt(
+        batch_size=1,
+        searchspace=_DISCRETE_SS.discrete.filter(*filters).to_searchspace(),
+        measurements=measurements,
+        experiment_description=_DESCRIPTION,
+    )
+    blocks = _get_row_filter_section(prompt).split("Rows:\n")[1:]
+    assert [block.split("\n\n")[0].split() for block in blocks] == expected_rows
+    assert (MEASUREMENT_EXCLUSION_MESSAGE in prompt) == expected_excluded
 
 
 @pytest.mark.skipif(not LLM_INSTALLED, reason="LLM dependencies not installed.")

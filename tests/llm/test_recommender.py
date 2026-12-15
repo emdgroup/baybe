@@ -33,6 +33,7 @@ from baybe.transformations import (
     CustomTransformation,
 )
 from tests.llm._mock import (
+    MEASUREMENT_EXCLUSION_MESSAGE,
     PATCH_TARGET,
     make_continuous_searchspace,
     make_discrete_searchspace,
@@ -387,6 +388,58 @@ def test_recommend_with_campaign_default_flags():
 
     third_prompt = _get_ith_response(mock, 2)
     assert _get_filter_rows(third_prompt) == ["Cat", "A", "B"]
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected_rows"),
+    [
+        param({}, ["Cat", "B"], id="recommended_partially_measured"),
+        param(
+            {
+                "allow_recommending_already_measured": False,
+                "allow_recommending_already_recommended": True,
+            },
+            None,
+            id="disallow_measured",
+        ),
+    ],
+)
+def test_recommend_with_campaign_drops_measured_filter_rows(flags, expected_rows):
+    """Measured configurations are excluded via the prompt instead of filter rows."""
+    campaign = Campaign(
+        searchspace=SearchSpace.from_product(
+            [CategoricalParameter("Cat", ("A", "B", "C"))]
+        ),
+        objective=_OBJECTIVE,
+        recommender=LLMRecommender(model="test/model", experiment_description="Test."),
+        **flags,
+    )
+    responses = [
+        mock_response(
+            to_response_json(
+                [
+                    {"explanation": "Mock.", "parameters": {"Cat": "A"}},
+                    {"explanation": "Mock.", "parameters": {"Cat": "B"}},
+                ]
+            )
+        ),
+        mock_response(
+            to_response_json([{"explanation": "Mock.", "parameters": {"Cat": "C"}}])
+        ),
+    ]
+    with patch(PATCH_TARGET, side_effect=responses) as mock:
+        measured = campaign.recommend(2).iloc[[0]].copy()
+        measured["yield"] = 42.0
+        campaign.add_measurements(measured)
+        campaign.recommend(1)
+
+    prompt = _get_ith_response(mock, 1)
+    if expected_rows is None:
+        assert "ROW-BASED CANDIDATE FILTERS" not in prompt
+    else:
+        assert _get_filter_rows(prompt) == expected_rows
+    table = measured[["Cat", "yield"]].to_string(index=False)
+    assert f"{MEASUREMENT_EXCLUSION_MESSAGE}\n{table}\n" in prompt
 
 
 @pytest.mark.parametrize(
