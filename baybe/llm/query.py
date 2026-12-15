@@ -38,6 +38,7 @@ def query_model(
     Raises:
         ValueError: If ``litellm_args`` contains a reserved key or LiteLLM raises
             ``TypeError``/``ValueError`` locally while preparing the request.
+        OptionalImportError: If an optional LLM dependency is not installed.
         LLMAuthenticationError: If authentication with the provider fails.
         LLMCallError: If the call fails for another reason (e.g. network, rate
             limiting, timeout, unknown model, or arguments rejected by the provider)
