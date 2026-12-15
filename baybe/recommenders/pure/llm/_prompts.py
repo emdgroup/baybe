@@ -337,6 +337,10 @@ def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
     Returns:
         Up to :data:`_N_EXAMPLE_CONFIGURATIONS` configurations.
     """
+    # IMPROVE: Examples are always the first candidates. Lazy random sampling is not
+    #   available directly: `iter_subsets` only works for subset-structured spaces
+    #   and samples groups, while row-level sampling would require counting and
+    #   filtering the full candidate space instead of early-stopping `.head(n)`.
     n = _N_EXAMPLE_CONFIGURATIONS
     if searchspace.discrete.is_empty:
         return searchspace.continuous.sample_uniform(n)
