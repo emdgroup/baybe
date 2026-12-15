@@ -132,6 +132,3 @@ workflows. For the recommender's user-facing behavior, see the
 * {func}`~baybe.llm.extraction.extract_payload`: extracts the last JSON object
   matching an ``attrs`` schema from free-form model output. Primitive values are
   validated strictly, except that integers are accepted for ``float`` fields.
-
-All LLM exceptions and warnings are public in {mod}`baybe.llm.exceptions`; see the API
-reference for the full hierarchy and the recovery-instruction contract.
