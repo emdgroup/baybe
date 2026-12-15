@@ -74,27 +74,36 @@ class CandidatesProtocol(Protocol):
 def _validate_filters(
     filters: Collection[Filter], parameters: Collection[DiscreteParameter]
 ) -> None:
-    """Validate filter types and dataframe columns against candidate parameters.
+    """Validate filters against candidate parameters.
 
     Args:
         filters: The filter criteria to validate.
         parameters: The parameters spanning the candidate set.
 
     Raises:
-        TypeError: If a filter is not a supported type.
         ValueError: If a dataframe filter contains unknown columns.
     """
     _validate_filter_types(*filters)
+    constraints: list[DiscreteFilteringConstraint] = []
     parameter_names = {parameter.name for parameter in parameters}
     for filter_ in filters:
-        if isinstance(filter_, (nw.Expr, DiscreteFilteringConstraint)):
-            continue
-        columns = set(nw.from_native(filter_, eager_only=True).columns)
-        if unknown := columns - parameter_names:
-            raise ValueError(
-                "The dataframe filter contains columns that do not correspond "
-                f"to any parameter: {sorted(unknown)}."
-            )
+        match filter_:
+            case DiscreteFilteringConstraint():
+                constraints.append(filter_)
+            case nw.Expr():
+                # TODO: https://github.com/emdgroup/baybe/issues/990
+                pass
+            case _ if is_into_dataframe(filter_):
+                columns = set(nw.from_native(filter_, eager_only=True).columns)
+                if unknown := columns - parameter_names:
+                    raise ValueError(
+                        "The dataframe filter contains columns that do not correspond "
+                        f"to any parameter: {sorted(unknown)}."
+                    )
+            case _:
+                # TODO[typing]: https://github.com/narwhals-dev/narwhals/issues/4064
+                assert_never(filter_)  # type: ignore[arg-type]
+    validate_constraints(constraints, parameters)
 
 
 def _filter_candidates(
@@ -165,12 +174,6 @@ class ProductCandidates(CandidatesProtocol):
     def _validate_filters(self, _: Attribute, value: tuple[Filter, ...]) -> None:  # noqa: DOC101, DOC103
         """Validate filters."""
         _validate_filters(value, self.parameters)
-        constraints = [
-            filter_
-            for filter_ in value
-            if isinstance(filter_, DiscreteFilteringConstraint)
-        ]
-        validate_constraints(constraints, self.parameters)
 
     @override
     @property
