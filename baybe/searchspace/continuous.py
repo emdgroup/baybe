@@ -72,7 +72,11 @@ class SubspaceContinuous(SerialMixin):
         default=(),
         converter=to_tuple,
         validator=[
-            deep_iterable(member_validator=instance_of(ContinuousConstraint)),
+            deep_iterable(
+                member_validator=instance_of(
+                    (ContinuousLinearConstraint, ContinuousCardinalityConstraint)
+                )
+            ),
         ],
     )
     """Optional constraints filtering the subspace."""

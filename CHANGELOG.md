@@ -160,6 +160,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception instead of reporting only the first invalid row
 
 ### Fixed
+- `SubspaceContinuous` rejects unsupported continuous constraint types instead of
+  silently ignoring them
 - `CategoricalParameter` now rejects domains mixing strings and Booleans during
   construction instead of failing later during candidate generation
 - Serialization of nested pure recommenders no longer silently drops

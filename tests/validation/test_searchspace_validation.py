@@ -9,6 +9,7 @@ from baybe.constraints import (
     ContinuousLinearConstraint,
     DiscreteLinearConstraint,
 )
+from baybe.constraints.base import ContinuousConstraint
 from baybe.parameters import (
     CategoricalParameter,
     NumericalContinuousParameter,
@@ -18,6 +19,19 @@ from baybe.searchspace import SearchSpace, SubspaceContinuous, SubspaceDiscrete
 from baybe.utils.dataframe import get_transform_objects
 
 parameters = [NumericalDiscreteParameter("d1", [0, 1])]
+
+
+def test_unsupported_continuous_constraints():
+    """Creating a subspace with an unsupported continuous constraint raises an error."""
+
+    class UnsupportedConstraint(ContinuousConstraint):
+        pass
+
+    with pytest.raises(TypeError, match="UnsupportedConstraint"):
+        SubspaceContinuous(
+            [NumericalContinuousParameter("x", (0, 1))],
+            [UnsupportedConstraint(["x"])],
+        )
 
 
 @pytest.mark.parametrize(
