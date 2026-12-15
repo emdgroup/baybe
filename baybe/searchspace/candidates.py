@@ -106,7 +106,7 @@ def _validate_filters(
     validate_constraints(constraints, parameters)
 
 
-def _filter_candidates(
+def _filter_into_table_candidates(
     candidates: CandidatesProtocol, *filters: Filter, exclude: bool
 ) -> TableCandidates:
     """Filter a candidate set into a new lazy :class:`TableCandidates`.
@@ -222,7 +222,7 @@ class ProductCandidates(CandidatesProtocol):
                 UserWarning,
                 stacklevel=2,
             )
-        return _filter_candidates(self, *filters, exclude=exclude)
+        return _filter_into_table_candidates(self, *filters, exclude=exclude)
 
     @override
     def _to_lazy(self) -> nw.LazyFrame:
@@ -310,7 +310,7 @@ class TableCandidates(CandidatesProtocol):
 
     @override
     def filter(self, *filters: Filter, exclude: bool = False) -> CandidatesProtocol:
-        return _filter_candidates(self, *filters, exclude=exclude)
+        return _filter_into_table_candidates(self, *filters, exclude=exclude)
 
     @override
     def _to_lazy(self) -> nw.LazyFrame:
