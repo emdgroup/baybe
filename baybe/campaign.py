@@ -405,26 +405,19 @@ class Campaign(SerialMixin):
         """Replace an entire batch of previously added measurements.
 
         Replaces the batch at the given index with the provided measurement data. The
-        dry-run option allows inspection of the batch before replacement and helps
-        identify the correct index.
+        dry-run option validates the replacement and returns the existing batch without
+        modifying the campaign, allowing inspection of the batch at the selected index.
 
         Args:
             df: The updated batch of measurements.
             batch_index: The index of the batch to update.
             numerical_measurements_must_be_within_tolerance: Flag indicating if
                 numerical parameters need to be within their tolerances.
-            dry_run: If ``True``, the current batch is returned without performing
-                the update. Useful for inspecting the batch before actually
-                replacing it.
+            dry_run: If ``True``, validate the replacement without performing it.
 
         Returns:
             The batch previously stored at the index.
         """
-        if dry_run:
-            # Clone to prevent aliasing: the returned frame would otherwise share
-            # storage with the stored batch
-            return self._measurements[batch_index].clone().to_native()
-
         # Preprocess incoming data
         data_nw = nw.from_native(
             preprocess_dataframe(
@@ -439,12 +432,14 @@ class Campaign(SerialMixin):
         # Drop potential non-default pandas index
         data_nw = nw.maybe_reset_index(data_nw)
 
-        # With changed measurements, the recommendations must be recomputed
-        self.clear_cache()
-
         # Replace the batch, returning the old one
         old_batch = self._measurements[batch_index]
-        self._measurements[batch_index] = data_nw
+        if dry_run:
+            # Clone to prevent aliasing with the stored batch
+            old_batch = old_batch.clone()
+        else:
+            self.clear_cache()
+            self._measurements[batch_index] = data_nw
         return old_batch.to_native()
 
     def drop_batch(
