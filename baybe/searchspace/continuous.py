@@ -37,7 +37,7 @@ from baybe.searchspace.validation import validate_parameters
 from baybe.serialization import SerialMixin, converter, select_constructor_hook
 from baybe.serialization.core import _CONSTRUCTOR_FIELD
 from baybe.settings import active_settings
-from baybe.utils.basic import flatten, is_all_instance, to_tuple
+from baybe.utils.basic import flatten, to_tuple
 from baybe.utils.conversion import to_string
 from baybe.utils.dataframe import get_transform_objects, pretty_print_df
 from baybe.utils.random import _make_random_seed
@@ -411,33 +411,35 @@ class SubspaceContinuous(SerialMixin):
             parameter_names: The names of the parameter to be removed.
 
         Raises:
-            NotImplementedError: If the subspace contains constraints that are not
-                linear intrapoint constraints.
+            NotImplementedError: If there are constraints involving the dropped
+                parameters that are not linear intrapoint constraints.
 
         Returns:
             The reduced subspace.
         """
         # Filter constraints that involve the parameters being dropped
-        affected_constraints = [
+        affected_constraints: list[ContinuousConstraint] = [
             c for c in self.constraints if set(c.parameters) & set(parameter_names)
         ]
 
-        # Check if all affected constraints are linear intrapoint constraints
-        if not is_all_instance(affected_constraints, ContinuousLinearConstraint) or any(
-            c.is_interpoint for c in affected_constraints
-        ):
+        reduced_constraints: list[ContinuousLinearConstraint] = []
+        problematic_parameters: set[str] = set()
+        for c in affected_constraints:
+            if isinstance(c, ContinuousLinearConstraint) and not c.is_interpoint:
+                if set(c.parameters) - set(parameter_names):
+                    reduced_constraints.append(c._drop_parameters(parameter_names))
+            else:
+                problematic_parameters.update(set(c.parameters) & set(parameter_names))
+
+        if problematic_parameters:
             raise NotImplementedError(
-                "Dropping parameters is only supported for subspaces without "
-                "constraints or with linear intrapoint constraints."
+                f"Cannot drop parameters {sorted(problematic_parameters)} because "
+                "they are involved in constraints that are not linear intrapoint "
+                "constraints."
             )
 
-        unaffected_constraints = [
+        unaffected_constraints: list[ContinuousConstraint] = [
             c for c in self.constraints if c not in affected_constraints
-        ]
-        reduced_constraints = [
-            c._drop_parameters(parameter_names)
-            for c in affected_constraints
-            if (set(c.parameters) - set(parameter_names))
         ]
         return evolve(
             self,
