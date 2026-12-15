@@ -296,7 +296,8 @@ class SubspaceContinuous(SerialMixin):
         """Create a hyperrectangle-shaped continuous subspace with given bounds.
 
         Args:
-            bounds: The bounds of the parameters.
+            bounds: The bounds of the parameters as a dataframe. The first row
+                contains the minima and the second row contains the maxima.
 
         Raises:
             ValueError: If the bounds do not have two rows.
@@ -397,7 +398,11 @@ class SubspaceContinuous(SerialMixin):
 
     @property
     def comp_rep_bounds(self) -> IntoDataFrame:
-        """The minimum and maximum values of the computational representation."""
+        """The bounds of the computational representation.
+
+        The first row contains the minima and the second row contains the maxima.
+        If the subspace is empty, an empty dataframe is returned.
+        """
         return nw.from_dict(
             {p.name: p.bounds.to_tuple() for p in self.parameters},
             backend=active_settings.default_dataframe_backend,
@@ -405,7 +410,11 @@ class SubspaceContinuous(SerialMixin):
 
     @property
     def scaling_bounds(self) -> IntoDataFrame:
-        """The bounds used for scaling the surrogate model input."""
+        """The bounds used for scaling the surrogate model input.
+
+        The first row contains the minima and the second row contains the maxima.
+        If the subspace is empty, an empty dataframe is returned.
+        """
         return self.comp_rep_bounds
 
     def _drop_parameters(self, parameter_names: Collection[str]) -> Self:

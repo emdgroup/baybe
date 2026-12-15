@@ -258,7 +258,10 @@ class SearchSpace(SerialMixin):
 
     @property
     def comp_rep_bounds(self) -> IntoDataFrame:
-        """The minimum and maximum values of the computational representation."""
+        """The bounds of the computational representation.
+
+        The first row contains the minima and the second row contains the maxima.
+        """
         frames = [
             nw.from_native(self.discrete.comp_rep_bounds, eager_only=True),
             nw.from_native(self.continuous.comp_rep_bounds, eager_only=True),
@@ -269,7 +272,10 @@ class SearchSpace(SerialMixin):
 
     @property
     def scaling_bounds(self) -> IntoDataFrame:
-        """The bounds used for scaling the surrogate model input."""
+        """The bounds used for scaling the surrogate model input.
+
+        The first row contains the minima and the second row contains the maxima.
+        """
         frames = [
             nw.from_native(self.discrete.scaling_bounds, eager_only=True),
             nw.from_native(self.continuous.scaling_bounds, eager_only=True),

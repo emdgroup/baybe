@@ -678,7 +678,11 @@ class SubspaceDiscrete(SerialMixin):
 
     @property
     def comp_rep_bounds(self) -> IntoDataFrame:
-        """The minimum and maximum values of the computational representation."""
+        """The bounds of the computational representation.
+
+        The first row contains the minima and the second row contains the maxima.
+        If the subspace is empty, an empty dataframe is returned.
+        """
         backend = active_settings.default_dataframe_backend
 
         if not self.parameters:
@@ -693,7 +697,11 @@ class SubspaceDiscrete(SerialMixin):
 
     @property
     def scaling_bounds(self) -> IntoDataFrame:
-        """The bounds used for scaling the surrogate model input."""
+        """The bounds used for scaling the surrogate model input.
+
+        The first row contains the minima and the second row contains the maxima.
+        If the subspace is empty, an empty dataframe is returned.
+        """
         return self.comp_rep_bounds
 
     @staticmethod
