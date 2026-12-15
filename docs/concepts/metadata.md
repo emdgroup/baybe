@@ -65,14 +65,3 @@ assert temperature.metadata.misc == {"measured_at": "Reactor outlet"}
 
 You can also pass an instance of the appropriate metadata class directly. When using
 JSON serialization, choose values that can be serialized to JSON.
-
-## Serialization
-
-Metadata remains available after a serialization roundtrip:
-
-```python
-restored = NumericalContinuousParameter.from_json(temperature.to_json())
-assert restored.metadata == temperature.metadata
-```
-
-See {doc}`serialization` for details on saving and restoring BayBE objects.
