@@ -216,6 +216,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intended for internal use
 
 ### Deprecations
+- `Settings.use_polars_for_constraints` and its corresponding
+  `BAYBE_USE_POLARS_FOR_CONSTRAINTS` environment variable. Discrete constraints now use
+  the active dataframe backend. Use `Settings.default_dataframe_backend` to choose the
+  default backend.
 - `Campaign.toggle_discrete_candidates` calls passing filter criteria via the
   `constraints` argument (use positional `Filter` arguments instead)
 - `DiscreteParameter.comp_df` property (use `transform()` instead)
@@ -363,7 +367,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   corresponding `use_single_precision_numpy`/`use_single_precision_torch` attributes of
   the new `Settings` class
 - The environment variable `BAYBE_DEACTIVATE_POLARS` has been replaced with
-  `BAYBE_USE_POLARS` linked to the `use_polars` attribute of the new `Settings` class
+  `BAYBE_USE_POLARS_FOR_CONSTRAINTS` linked to the `use_polars_for_constraints`
+  attribute of the new `Settings` class
 - The environment variable `BAYBE_PARALLEL_SIMULATION_RUNS` has been replaced with
   `BAYBE_PARALLELIZE_SIMULATION_RUNS` linked to the `parallelize_simulation_runs`
   attribute of the new `Settings` class

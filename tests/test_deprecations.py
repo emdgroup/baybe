@@ -3,6 +3,8 @@
 import base64
 import os
 import pickle
+import subprocess
+import sys
 import warnings
 from contextlib import nullcontext
 from copy import deepcopy
@@ -76,6 +78,7 @@ from baybe.targets.base import Target
 from baybe.targets.binary import BinaryTarget
 from baybe.transformations.basic import AffineTransformation
 from baybe.utils.basic import UNSPECIFIED
+from baybe.utils.boolean import AutoBool
 from baybe.utils.dataframe import create_fake_input
 from baybe.utils.random import set_random_seed, temporary_seed
 
@@ -507,32 +510,53 @@ def test_deprecated_floating_point_environment_variables(
     assert attr is namespace.float32 if value else namespace.float64
 
 
-@pytest.mark.parametrize("value", [True, False])
-def test_deprecated_polars_environment_variables(monkeypatch, value: bool):
-    """Using the deprecated polars environment variable raises an error."""
-    monkeypatch.setenv("BAYBE_USE_POLARS_FOR_CONSTRAINTS", "")
-    monkeypatch.setenv("BAYBE_DEACTIVATE_POLARS", str(value))
-    with (
-        pytest.warns(
-            DeprecationWarning, match="'BAYBE_DEACTIVATE_POLARS' has been deprecated"
-        ),
-        pytest.raises(DeprecationError, match="use_polars_for_constraints"),
-    ):
-        Settings(restore_environment=True)
+@pytest.mark.parametrize(
+    ("name", "value", "warning"),
+    [
+        ("BAYBE_DEACTIVATE_POLARS", "true", "BAYBE_DEACTIVATE_POLARS"),
+        ("BAYBE_USE_POLARS_FOR_CONSTRAINTS", "false", "use_polars_for_constraints"),
+        ("BAYBE_USE_POLARS_FOR_CONSTRAINTS", "auto", "use_polars_for_constraints"),
+    ],
+    ids=["legacy", "setting", "auto"],
+)
+def test_deprecated_polars_environment_variables(monkeypatch, name, value, warning):
+    """Deprecated environment variables warn without breaking imports or the backend."""
+    monkeypatch.delenv("BAYBE_DEACTIVATE_POLARS", raising=False)
+    monkeypatch.delenv("BAYBE_USE_POLARS_FOR_CONSTRAINTS", raising=False)
+    monkeypatch.setenv(name, value)
+    monkeypatch.setenv("BAYBE_DEFAULT_DATAFRAME_BACKEND", "pandas")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-Wd",
+            "-c",
+            "from baybe import active_settings; "
+            "assert active_settings.default_dataframe_backend.value == 'pandas'",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert warning in result.stderr
 
 
-@pytest.mark.parametrize("value", [True, False])
-def test_removed_use_polars_for_constraints_setting(value: bool):
-    """Using the removed polars constraint setting raises an error."""
-    with pytest.raises(DeprecationError, match="use_polars_for_constraints"):
-        Settings(use_polars_for_constraints=value)
-
-    settings = Settings()
-    with pytest.raises(DeprecationError, match="use_polars_for_constraints"):
+@pytest.mark.parametrize(
+    "value",
+    [True, False, "auto", AutoBool.AUTO, None],
+    ids=["true", "false", "auto-string", "auto-enum", "none"],
+)
+def test_deprecated_use_polars_for_constraints_setting(value):
+    """Using the deprecated polars constraint setting warns and has no effect."""
+    match = "use_polars_for_constraints.*no effect.*default_dataframe_backend"
+    with pytest.warns(DeprecationWarning, match=match):
+        settings = Settings(use_polars_for_constraints=value)
+    assert settings._use_polars_for_constraints is UNSPECIFIED
+    with pytest.raises(DeprecationError, match=match):
         settings.use_polars_for_constraints
 
-    with pytest.raises(DeprecationError, match="use_polars_for_constraints"):
+    with pytest.warns(DeprecationWarning, match=match):
         settings.use_polars_for_constraints = value
+    assert settings._use_polars_for_constraints is UNSPECIFIED
 
 
 @pytest.mark.parametrize("value", [True, False])

@@ -25,7 +25,7 @@ from typing_extensions import override
 
 from baybe._optional.info import FPSAMPLE_INSTALLED
 from baybe.exceptions import DeprecationError, NotAllowedError, OptionalImportError
-from baybe.utils.basic import classproperty
+from baybe.utils.basic import UNSPECIFIED, UnspecifiedType, classproperty
 from baybe.utils.boolean import AutoBool, strtobool, to_bool
 from baybe.utils.random import _RandomState
 
@@ -152,19 +152,20 @@ def _use_polars_for_constraints_deprecation_msg() -> str:
     """Create the deprecation message for the polars constraint setting."""
     name = fields(Settings)._use_polars_for_constraints.alias
     backend = fields(Settings)._default_dataframe_backend.alias
+    assert name is not None
     return (
-        f"The setting '{name}' is no longer supported. Discrete constraints are now "
-        f"always evaluated on the active dataframe backend. Use '{backend}' to choose "
-        f"the backend."
+        f"The setting '{name}' is deprecated and has no effect. Discrete constraints "
+        f"are now always evaluated on the active dataframe backend. Use '{backend}' "
+        f"to choose the backend."
     )
 
 
-def _convert_use_polars_for_constraints(value: Any, /) -> AutoBool:
-    """Convert the removed polars constraint setting, rejecting explicit use."""
-    converted = AutoBool.from_unstructured(value)
-    if converted is not AutoBool.AUTO:
-        raise DeprecationError(_use_polars_for_constraints_deprecation_msg())
-    return converted
+def _convert_use_polars_for_constraints(value: Any, /) -> UnspecifiedType:
+    """Convert the deprecated polars constraint setting, warning on explicit use."""
+    if value is not UNSPECIFIED:
+        AutoBool.from_unstructured(value)
+        warnings.warn(_use_polars_for_constraints_deprecation_msg(), DeprecationWarning)
+    return UNSPECIFIED
 
 
 def _on_set_random_seed(instance: Settings, __: Attribute, value: _TSeed) -> _TSeed:
@@ -273,12 +274,12 @@ class Settings(_SlottedContextDecorator):
     )
     """Controls if `fpsample <https://github.com/leonardodalinky/fpsample>`_ acceleration is to be used, if available."""  # noqa: E501
 
-    _use_polars_for_constraints: AutoBool = field(
+    _use_polars_for_constraints: UnspecifiedType = field(
         alias="use_polars_for_constraints",
-        default=AutoBool.AUTO,
+        default=UNSPECIFIED,
         converter=_convert_use_polars_for_constraints,
     )
-    """Removed! Discrete constraints are evaluated on the active backend."""
+    """Deprecated! Discrete constraints are evaluated on the active backend."""
 
     use_single_precision_dataframes: bool = field(
         default=False, validator=instance_of(bool)
@@ -294,10 +295,21 @@ class Settings(_SlottedContextDecorator):
     def __attrs_pre_init__(self) -> None:
         # >>>>> Deprecation
         flds = fields(Settings)
+        if (value := os.environ.pop("BAYBE_DEACTIVATE_POLARS", None)) is not None:
+            to_bool(value)
+            backend = flds._default_dataframe_backend.alias
+            assert backend is not None
+            warnings.warn(
+                "The environment variable 'BAYBE_DEACTIVATE_POLARS' is deprecated "
+                "and ignored. Discrete constraints are now evaluated on the active "
+                "dataframe backend. Use "
+                f"'BAYBE_{backend.upper()}' to choose "
+                "the default backend.",
+                DeprecationWarning,
+            )
         pairs: list[tuple[str, Attribute]] = [
             ("BAYBE_NUMPY_USE_SINGLE_PRECISION", flds.use_single_precision_numpy),
             ("BAYBE_TORCH_USE_SINGLE_PRECISION", flds.use_single_precision_torch),
-            ("BAYBE_DEACTIVATE_POLARS", flds._use_polars_for_constraints),
             ("BAYBE_PARALLEL_SIMULATION_RUNS", flds.parallelize_simulation_runs),
             ("BAYBE_CACHE_DIR", flds.cache_directory),
         ]
@@ -313,9 +325,7 @@ class Settings(_SlottedContextDecorator):
                     f"For now, we've automatically handled the translation for you.",
                     DeprecationWarning,
                 )
-                if env_var.endswith("POLARS"):
-                    value = "false" if to_bool(value) else "true"
-                elif env_var.endswith("SIMULATION_RUNS"):
+                if env_var.endswith("SIMULATION_RUNS"):
                     value = "true" if to_bool(value) else "false"
                 os.environ[f"BAYBE_{name.upper()}"] = value
         # <<<<< Deprecation
@@ -373,7 +383,7 @@ class Settings(_SlottedContextDecorator):
 
     @property
     def use_polars_for_constraints(self) -> NoReturn:
-        """Removed! Discrete constraints are evaluated on the active backend."""
+        """Raise an error because this setting no longer controls the backend."""
         raise DeprecationError(_use_polars_for_constraints_deprecation_msg())
 
     @use_polars_for_constraints.setter
