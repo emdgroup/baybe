@@ -1325,8 +1325,15 @@ def _structure_campaign(d: dict, cl: type) -> Campaign:
     # >>>>>>>>>> Deprecation
     # Post-structure reconstruction from configurations selected in legacy exp_rep
     if legacy_recommended_experiments is not None:
-        campaign._recommended_experiments = nw.from_native(
-            legacy_recommended_experiments, eager_only=True
+        # Legacy metadata only tracks discrete values, so add unknown continuous
+        # values and align the columns with the full recommendation schema
+        campaign._recommended_experiments = (
+            nw.from_native(legacy_recommended_experiments, eager_only=True)
+            .with_columns(
+                nw.lit(None).cast(nw.Float64).alias(p.name)
+                for p in campaign.searchspace.continuous.parameters
+            )
+            .select(campaign.searchspace.parameter_names)
         )
     if legacy_excluded_experiments is not None:
         campaign._excluded_experiments = nw.from_native(
