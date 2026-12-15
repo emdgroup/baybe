@@ -16,7 +16,9 @@ pytestmark = requires_fulltest
 def test_rowwise_constraint_invalid_expression():
     """The wrapped value must be a Narwhals expression."""
     with pytest.raises(TypeError, match="expression"):
-        _RowwiseExpression(parameters=["A"], expression=True)
+        _RowwiseExpression(
+            parameters=["A"], expression=True, supports_partial_schema=True
+        )
 
 
 @pytest.mark.parametrize(
@@ -27,7 +29,9 @@ def test_rowwise_constraint_invalid_expression():
 def test_rowwise_constraint_invalid_result(expression, lazy, backend):
     """An expression must produce exactly one Boolean column."""
     frame = nw.from_dict({"A": [1], "B": [2]}, backend=backend)
-    constraint = _RowwiseExpression(parameters=["A"], expression=expression)
+    constraint = _RowwiseExpression(
+        parameters=["A"], expression=expression, supports_partial_schema=False
+    )
     with pytest.raises(TypeError, match="single Boolean column"):
         constraint._filter(frame.lazy() if lazy else frame)
 
@@ -53,12 +57,17 @@ def test_rowwise_constraint(exclude, expected_rows, backend):
         .otherwise(nw.col("A") == 1)
     )
     constraint = _RowwiseExpression(
-        parameters=["A"], expression=expression, exclude=exclude
+        parameters=["A"],
+        expression=expression,
+        exclude=exclude,
+        supports_partial_schema=True,
     )
     assert_filter(constraint, _ROWWISE_DATA, expected_rows, backend)
 
 
 def test_rowwise_constraint_partial_rejected(backend):
     """A row-wise expression requires all declared parameters."""
-    constraint = _RowwiseExpression(parameters=["A"], expression=nw.col("A") == 1)
+    constraint = _RowwiseExpression(
+        parameters=["A"], expression=nw.col("A") == 1, supports_partial_schema=True
+    )
     assert_partial_rejected(constraint, [{"B": 1}], backend)

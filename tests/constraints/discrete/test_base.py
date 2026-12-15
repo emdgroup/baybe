@@ -27,7 +27,11 @@ pytestmark = requires_fulltest
 
 _CONSTRAINTS = [
     (_DataFrameConstraint, ["A"], {"dataframe": pd.DataFrame({"A": [1.0]})}),
-    (_RowwiseExpression, ["A"], {"expression": nw.col("A") == 1}),
+    (
+        _RowwiseExpression,
+        ["A"],
+        {"expression": nw.col("A") == 1, "supports_partial_schema": True},
+    ),
     (DiscreteBatchConstraint, ["A"], {}),
     (DiscreteCardinalityConstraint, ["A", "B"], {"max_cardinality": 1}),
     (DiscreteCustomConstraint, ["A", "B"], {"validator": lambda df: df}),

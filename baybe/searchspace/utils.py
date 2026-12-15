@@ -9,6 +9,7 @@ import narwhals.stable.v2 as nw
 import numpy as np
 from narwhals.stable.v2.dependencies import is_into_dataframe
 
+from baybe.constraints._rowwise import _RowwiseExpression
 from baybe.constraints.base import DiscreteConstraint, DiscreteFilteringConstraint
 from baybe.exceptions import DataFrameBackendError
 from baybe.parameters.base import DiscreteParameter
@@ -277,7 +278,17 @@ def _make_filtered_cartesian_product(
         product = _filter_dataframe(product, *filters)
 
     else:
-        pending_rowwise, other = _partition_filters(filters)
+        rowwise, other = _partition_filters(filters)
+        pending_rowwise: list[Filter] = []
+        deferred: list[Filter] = []
+        for filter_ in rowwise:
+            if (
+                isinstance(filter_, _RowwiseExpression)
+                and not filter_.supports_partial_schema
+            ):
+                deferred.append(filter_)
+            else:
+                pending_rowwise.append(filter_)
 
         for next_frame in [None, *frames[1:]]:
             if next_frame is not None:
@@ -289,7 +300,7 @@ def _make_filtered_cartesian_product(
                 )
 
         # Other filters may depend on rows introduced by later cross-joins
-        pending_filters = [*pending_rowwise, *other]
+        pending_filters = [*pending_rowwise, *deferred, *other]
         if pending_filters:
             product = _filter_dataframe(product, *pending_filters)
 

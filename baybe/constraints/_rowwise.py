@@ -38,6 +38,9 @@ class _RowwiseExpression(DiscreteFilteringConstraint):
     )
     """The wrapped expression."""
 
+    supports_partial_schema: bool = field(validator=instance_of(bool), kw_only=True)
+    """Whether the expression can be evaluated before all columns are present."""
+
     @property
     @override
     def _is_rowwise(self) -> bool:

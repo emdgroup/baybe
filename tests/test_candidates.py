@@ -283,7 +283,11 @@ def fixture_candidates(request):
             id="expr",
         ),
         pytest.param(
-            [_RowwiseExpression(["disc"], nw.col("disc") == 1)],
+            [
+                _RowwiseExpression(
+                    ["disc"], nw.col("disc") == 1, supports_partial_schema=True
+                )
+            ],
             {
                 False: {"disc": [1.0, 1.0], "disc2": [0.0, 10.0]},
                 True: {"disc": [2.0, 2.0], "disc2": [0.0, 10.0]},
