@@ -512,8 +512,6 @@ class Campaign(SerialMixin):
         )
         # <<<<<<<<<< Deprecation
 
-        self.clear_cache()
-
         discrete = self.searchspace.discrete
         if filters:
             candidates = discrete.filter(*filters, exclude=complement)._get_candidates()
@@ -524,6 +522,7 @@ class Campaign(SerialMixin):
         points_nw = nw.maybe_reset_index(candidates.collect())
 
         if not dry_run:
+            self.clear_cache()
             if exclude and not points_nw.is_empty():
                 # Clone to prevent aliasing: the returned native frame would otherwise
                 # share storage with the exclusion record

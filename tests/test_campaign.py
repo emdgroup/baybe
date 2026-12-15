@@ -168,6 +168,32 @@ def test_candidate_toggling_multiple_filters():
     assert len(merged) == len(expected)
 
 
+@Settings(default_dataframe_backend="pandas", cache_campaign_recommendations=True)
+def test_candidate_toggling_dry_run_preserves_cache():
+    """A preview preserves the cache, while an actual toggle invalidates it."""
+    searchspace = NumericalDiscreteParameter("p", [0, 1]).to_searchspace()
+    recommender = Mock(wraps=RandomRecommender(), spec=RecommenderProtocol)
+    campaign = Campaign(
+        searchspace,
+        recommender=recommender,
+        allow_recommending_already_recommended=True,
+    )
+    recommendation = campaign.recommend(1)
+
+    preview = campaign.toggle_discrete_candidates(
+        recommendation, exclude=True, dry_run=True
+    )
+    pd.testing.assert_frame_equal(preview, recommendation)
+    pd.testing.assert_frame_equal(campaign.recommend(1), recommendation)
+    recommender.recommend.assert_called_once()
+
+    campaign.toggle_discrete_candidates(recommendation, exclude=True)
+    assert campaign._cached_recommendation is None
+    next_recommendation = campaign.recommend(1)
+    assert recommender.recommend.call_count == 2
+    assert next_recommendation.iloc[0, 0] != recommendation.iloc[0, 0]
+
+
 @pytest.mark.parametrize("n_batches", [1, 2], ids=["single_batch", "multi_batch"])
 @pytest.mark.parametrize(
     ("export", "get_state"),
