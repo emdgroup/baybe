@@ -39,7 +39,7 @@ from baybe.constraints.discrete import (
     DiscreteSelectionConstraint,
     DiscreteSumConstraint,
 )
-from baybe.exceptions import DeprecationError
+from baybe.exceptions import DeprecationError, UnusedObjectWarning
 from baybe.kernels.basic import MaternKernel
 from baybe.objectives.desirability import DesirabilityObjective
 from baybe.objectives.single import SingleTargetObjective
@@ -58,7 +58,7 @@ from baybe.recommenders.pure.bayesian import (
 from baybe.recommenders.pure.nonpredictive.sampling import RandomRecommender
 from baybe.searchspace.candidates import NullCandidates, TableCandidates
 from baybe.searchspace.continuous import SubspaceContinuous
-from baybe.searchspace.core import SearchSpace
+from baybe.searchspace.core import SearchSpace, SearchSpaceType
 from baybe.searchspace.discrete import SubspaceDiscrete
 from baybe.searchspace.validation import get_transform_parameters
 from baybe.serialization import converter, deserialize_dataframe
@@ -1086,6 +1086,7 @@ def test_deserialize_dataframe_pandas_only_constructor_is_deprecated(impl):
     assert isinstance(result, pd.DataFrame)
 
 
+@Settings(default_dataframe_backend="pandas", cache_campaign_recommendations=False)
 def test_legacy_campaign_v0150_deserialization():
     """A campaign serialized with v0.15.0 can be deserialized with the current code.
 
@@ -1111,6 +1112,24 @@ def test_legacy_campaign_v0150_deserialization():
     # with the correct number of rows
     assert len(campaign._recommended_experiments) == 4
     assert len(campaign._excluded_experiments) == 5
+
+    # Legacy metadata tracked only the discrete part, whereas new recommendations
+    # contain all parameters, so verify that their schemas are properly reconciled
+    assert campaign.searchspace.type is SearchSpaceType.HYBRID
+    campaign.recommender = RandomRecommender()
+    with pytest.warns(UnusedObjectWarning, match="does not"):
+        recommendation = campaign.recommend(1)
+    tracked = campaign._recommended_experiments.to_pandas()
+    assert (
+        set(tracked.columns)
+        == set(recommendation.columns)
+        == set(campaign.searchspace.parameter_names)
+    )
+
+    # The missing legacy continuous values must be null, while new values are retained
+    continuous = list(campaign.searchspace.continuous.parameter_names)
+    assert tracked[continuous].isna().all(axis=1).sum() == 4
+    assert tracked.eq(recommendation.iloc[0]).all(axis=1).any()
 
 
 @pytest.mark.parametrize("positional", [True, False])
