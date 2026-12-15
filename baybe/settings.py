@@ -364,7 +364,7 @@ class Settings(_SlottedContextDecorator):
     def default_dataframe_backend(self) -> EagerAllowed:
         """The dataframe backend used for constructing dataframes from scratch."""
         if self._default_dataframe_backend is None:
-            self._default_dataframe_backend = _get_default_dataframe_backend()
+            return cast(EagerAllowed, _get_default_dataframe_backend())
         return cast(EagerAllowed, self._default_dataframe_backend)
 
     @default_dataframe_backend.setter
