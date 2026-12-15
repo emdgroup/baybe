@@ -511,9 +511,11 @@ class Campaign(SerialMixin):
 
         discrete = self.searchspace.discrete
         if filters:
-            candidates = discrete.filter(*filters, exclude=complement)._get_candidates()
+            candidates = discrete.filter(
+                *filters, exclude=complement
+            )._get_candidates_nw()
         else:
-            candidates = discrete._get_candidates()
+            candidates = discrete._get_candidates_nw()
             if complement:
                 candidates = candidates.head(0)
         points_nw = nw.maybe_reset_index(candidates.collect())

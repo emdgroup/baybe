@@ -132,7 +132,7 @@ def test_subsets_derive_from_effective_candidates(representation):
             batch_constraints=constraints,
         )
 
-    assert set(subspace._get_candidates().collect().rows()) == {
+    assert set(subspace._get_candidates_nw().collect().rows()) == {
         ("a1", "b1"),
         ("a2", "b2"),
     }

@@ -112,7 +112,7 @@ def recommend_discrete_without_subsets(
 
     from botorch.optim import optimize_acqf_discrete
 
-    candidates = subspace_discrete._get_candidates().collect()
+    candidates = subspace_discrete._get_candidates_nw().collect()
     candidates_comp = subspace_discrete.transform(candidates)
     choices = to_tensor(candidates_comp)
 

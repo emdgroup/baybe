@@ -308,7 +308,7 @@ class PureRecommender(ABC, RecommenderProtocol, SerialMixin):
         # TODO [15917]: This check is not perfectly correct.
         min_n_candidates = 1 if is_hybrid_space else batch_size
         if (
-            searchspace.discrete._get_candidates().select(nw.len()).collect().item()
+            searchspace.discrete._get_candidates_nw().select(nw.len()).collect().item()
             < min_n_candidates
         ):
             raise NotEnoughPointsLeftError(

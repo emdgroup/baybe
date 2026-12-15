@@ -283,7 +283,7 @@ def _simulate_groupby(
     #   space constructor, the integer-based indexing provides a second safety net.
     #   Hence, the "reset_index" call.
     candidates = (
-        campaign.searchspace.discrete._get_candidates()
+        campaign.searchspace.discrete._get_candidates_nw()
         .collect()
         .to_pandas()
         .reset_index()

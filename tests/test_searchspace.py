@@ -241,7 +241,10 @@ def test_iter_subset_pairs(constraints, candidate_limit, expected, n_subsets):
 
     def signatures(pairs):
         return [
-            (frozenset(subspace._get_candidates().collect()["d"].to_list()), inactive)
+            (
+                frozenset(subspace._get_candidates_nw().collect()["d"].to_list()),
+                inactive,
+            )
             for subspace, inactive in pairs
         ]
 
@@ -310,7 +313,7 @@ def test_discrete_searchspace_creation_from_dataframe(backend):
 
     assert searchspace.type == SearchSpaceType.DISCRETE
     assert searchspace.parameters == all_params
-    candidates = searchspace.discrete._get_candidates().collect()
+    candidates = searchspace.discrete._get_candidates_nw().collect()
     assert candidates.implementation == backend
     assert candidates.rows(named=True) == nw.from_native(df).rows(named=True)
 

@@ -111,7 +111,7 @@ class SKLearnClusteringRecommender(NonPredictiveRecommender, ABC):
         from sklearn.preprocessing import StandardScaler
 
         # TODO [Scaling]: scaling should be handled by search space object
-        candidates = subspace_discrete._get_candidates().collect()
+        candidates = subspace_discrete._get_candidates_nw().collect()
         candidates_comp = subspace_discrete.transform(candidates)
         scaler = StandardScaler()
         scaler.fit(candidates_comp)

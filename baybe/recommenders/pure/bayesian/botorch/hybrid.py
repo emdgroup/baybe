@@ -88,7 +88,7 @@ def recommend_hybrid_without_subsets(
     from botorch.optim import optimize_acqf_mixed
 
     # Transform discrete candidates
-    candidates = searchspace.discrete._get_candidates().collect().to_pandas()
+    candidates = searchspace.discrete._get_candidates_nw().collect().to_pandas()
     candidates_comp = searchspace.discrete.transform(candidates)
 
     # Calculate the number of samples from the given percentage

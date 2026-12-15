@@ -169,7 +169,7 @@ def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
     if searchspace.discrete.is_empty:
         return searchspace.continuous.sample_uniform(n)
 
-    candidates = searchspace.discrete._get_candidates().collect().to_pandas()
+    candidates = searchspace.discrete._get_candidates_nw().collect().to_pandas()
     discrete = candidates.sample(
         min(n, len(candidates)), random_state=_make_random_seed()
     ).reset_index(drop=True)

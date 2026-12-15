@@ -112,7 +112,7 @@ def test_discrete_searchspace_creation_from_degenerate_dataframe():
     """A degenerate dataframe with index but no columns yields an empty space."""
     df = pd.DataFrame(index=[0])
     subspace = SubspaceDiscrete.from_dataframe(df)
-    assert subspace._get_candidates().collect().is_empty()
+    assert subspace._get_candidates_nw().collect().is_empty()
 
 
 @Settings(default_dataframe_backend="pandas")

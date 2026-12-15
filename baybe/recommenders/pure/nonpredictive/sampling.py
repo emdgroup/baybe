@@ -69,9 +69,9 @@ class RandomRecommender(NonPredictiveRecommender):
                     "No feasible subset found for the given subset-generating "
                     "constraints."
                 ) from ex
-            candidates_exp = subset._get_candidates().collect()
+            candidates_exp = subset._get_candidates_nw().collect()
         else:
-            candidates_exp = searchspace.discrete._get_candidates().collect()
+            candidates_exp = searchspace.discrete._get_candidates_nw().collect()
 
         disc_random = nw.maybe_reset_index(
             _df_with_backend(
@@ -164,7 +164,7 @@ class FPSRecommender(NonPredictiveRecommender):
         from sklearn.preprocessing import StandardScaler
 
         # TODO [Scaling]: scaling should be handled by search space object
-        candidates = subspace_discrete._get_candidates().collect()
+        candidates = subspace_discrete._get_candidates_nw().collect()
         candidates_comp = subspace_discrete.transform(candidates)
         scaler = StandardScaler()
         scaler.fit(candidates_comp)

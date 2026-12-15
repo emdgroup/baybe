@@ -653,7 +653,7 @@ class SubspaceDiscrete(SerialMixin):
             DeprecationWarning,
             stacklevel=2,
         )
-        return self._get_candidates().collect().to_pandas()
+        return self._get_candidates_nw().collect().to_pandas()
 
     @property
     def comp_rep(self) -> pd.DataFrame:
@@ -667,7 +667,7 @@ class SubspaceDiscrete(SerialMixin):
             DeprecationWarning,
             stacklevel=2,
         )
-        return self.transform(self._get_candidates().collect().to_pandas())
+        return self.transform(self._get_candidates_nw().collect().to_pandas())
 
     # <<<<<<<<<< Deprecation
 
@@ -814,7 +814,7 @@ class SubspaceDiscrete(SerialMixin):
     def _make_subset_keys(self) -> nw.LazyFrame:
         """Create a lazy frame of distinct subset keys in lexicographic order."""
         names = [constraint.parameters[0] for constraint in self.batch_constraints]
-        return self._get_candidates().select(names).unique().sort(names)
+        return self._get_candidates_nw().select(names).unique().sort(names)
 
     def _make_subset(self, key: nw.DataFrame, /) -> Self:
         """Create the subset identified by the given subset key."""
@@ -846,19 +846,19 @@ class SubspaceDiscrete(SerialMixin):
 
     def count_candidates(self) -> int:
         """Count the candidates in the subspace."""
-        return int(self._get_candidates().select(nw.len()).collect().item())
+        return int(self._get_candidates_nw().select(nw.len()).collect().item())
 
-    def _get_candidates(self) -> nw.LazyFrame:
+    def _get_candidates_nw(self) -> nw.LazyFrame:
         """Return all candidate parameter configurations as a narwhals LazyFrame."""
         return self.candidates._to_lazy()
 
     def _has_candidates(self) -> bool:
         """Check whether the subspace has any candidates."""
-        return not self._get_candidates().head(1).collect().is_empty()
+        return not self._get_candidates_nw().head(1).collect().is_empty()
 
     def get_candidates(self) -> IntoLazyFrame:
         """Return all candidate parameter configurations."""
-        return self._get_candidates().to_native()
+        return self._get_candidates_nw().to_native()
 
     def filter(self, *filters: Filter, exclude: bool = False) -> Self:
         """Filter the discrete candidate set.
