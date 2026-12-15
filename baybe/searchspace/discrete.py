@@ -374,8 +374,6 @@ class SubspaceDiscrete(SerialMixin):
         already during the creation of parameter combinations, resulting in a
         significantly faster construction.
 
-        The construction is restricted to the parameters' active values.
-
         Args:
             max_sum: The maximum (weighted) sum of the parameter values defining the
                 simplex size.
