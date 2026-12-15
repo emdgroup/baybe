@@ -84,9 +84,9 @@ a filter are not restricted by it.
 {% endif %}
 
 EXAMPLE CONFIGURATIONS:
-The following configurations are examples from the search space. Follow these \
-examples when making new recommendations, in particular regarding the format and \
-representation of the parameter values.
+The following configurations are examples from the search space. Use them only \
+as formatting examples for the parameter values; do not let them bias your \
+recommendations.
 {{ example_configurations }}
 {% if measurements is not none %}
 
