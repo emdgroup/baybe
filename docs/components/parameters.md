@@ -285,7 +285,6 @@ enlarged data corpus.
 For details, refer to [transfer learning](../concepts/transfer_learning.md).
 ```
 
-(parameter_metadata)=
 ## Metadata
 
 Parameters accept optional metadata for descriptions, units and other user-defined
