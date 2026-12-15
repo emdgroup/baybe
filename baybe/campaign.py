@@ -213,7 +213,16 @@ class Campaign(SerialMixin):
 
     @override
     def __str__(self) -> str:
-        fields = [self.searchspace, self.objective, self.recommender]
+        metadata = to_string(
+            "Meta Data",
+            to_string("Number of Batches", self.n_batches, single_line=True),
+            to_string(
+                "Number of Measurement",
+                sum(len(batch) for batch in self._measurements),
+                single_line=True,
+            ),
+        )
+        fields = [self.searchspace, self.objective, self.recommender, metadata]
         return to_string(self.__class__.__name__, *fields)
 
     @property
