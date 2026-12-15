@@ -323,9 +323,9 @@ class SubspaceContinuous(SerialMixin):
     @classmethod
     def from_dataframe(
         cls,
-        df: pd.DataFrame,
+        df: IntoDataFrame,
         parameters: Sequence[ContinuousParameter] | None = None,
-    ) -> SubspaceContinuous:
+    ) -> Self:
         """Create a hyperrectangle-shaped continuous subspace from a dataframe.
 
         More precisely, create the smallest axis-aligned hyperrectangle-shaped

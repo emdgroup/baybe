@@ -476,21 +476,30 @@ def test_continuous_searchspace_creation_from_invalid_bounds(
         SubspaceContinuous.from_bounds(dataframe_factory({"x": values}))
 
 
-def test_hyperrectangle_searchspace_creation():
+@pytest.mark.parametrize(
+    "dataframe_factory", [pd.DataFrame, pl.DataFrame], ids=["pandas", "polars"]
+)
+@pytest.mark.parametrize("use_parameter", [False, True], ids=["inferred", "specified"])
+def test_hyperrectangle_searchspace_creation(dataframe_factory, use_parameter):
     """A purely continuous search space is created that spans a certain set of points.
 
     As the name suggests, this searchspace is hyperrectangle- shaped
     """
-    points = pd.DataFrame(
+    points = dataframe_factory(
         {
             "param1": [0, 1, 2],
             "param2": [-1, 0, 1],
         }
     )
-    searchspace = SearchSpace(continuous=SubspaceContinuous.from_dataframe(points))
+    specified = NumericalContinuousParameter("param1", (-1, 3))
+    searchspace = SearchSpace(
+        continuous=SubspaceContinuous.from_dataframe(
+            points, parameters=[specified] if use_parameter else None
+        )
+    )
 
     parameters = (
-        NumericalContinuousParameter("param1", (0, 2)),
+        specified if use_parameter else NumericalContinuousParameter("param1", (0, 2)),
         NumericalContinuousParameter("param2", (-1, 1)),
     )
 
