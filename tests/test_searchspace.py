@@ -439,17 +439,41 @@ def test_cartesian_product_rejects_lazy_initial_backend_conversion():
         )
 
 
-def test_continuous_searchspace_creation_from_bounds():
+@pytest.mark.parametrize(
+    "dataframe_factory", [pd.DataFrame, pl.DataFrame], ids=["pandas", "polars"]
+)
+def test_continuous_searchspace_creation_from_bounds(dataframe_factory):
     """A purely continuous search space is created from example bounds."""
     parameters = (
         NumericalContinuousParameter("param1", (0, 1)),
         NumericalContinuousParameter("param2", (-1, 1)),
     )
-    bounds = pd.DataFrame({p.name: p.bounds.to_tuple() for p in parameters})
+    bounds = dataframe_factory({p.name: p.bounds.to_tuple() for p in parameters})
     searchspace = SearchSpace(continuous=SubspaceContinuous.from_bounds(bounds))
 
     assert searchspace.type == SearchSpaceType.CONTINUOUS
     assert searchspace.parameters == parameters
+
+
+@pytest.mark.parametrize(
+    "dataframe_factory", [pd.DataFrame, pl.DataFrame], ids=["pandas", "polars"]
+)
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        pytest.param([0], "two rows", id="row-count"),
+        pytest.param(["a", "b"], "numeric", id="non-numeric"),
+        pytest.param([1, 0], "ordered", id="reversed"),
+        pytest.param([None, 1.0], "ordered", id="null"),
+        pytest.param([float("nan"), 1.0], "ordered", id="nan"),
+    ],
+)
+def test_continuous_searchspace_creation_from_invalid_bounds(
+    dataframe_factory, values, message
+):
+    """Passing invalid bounds raises a corresponding error."""
+    with pytest.raises(ValueError, match=message):
+        SubspaceContinuous.from_bounds(dataframe_factory({"x": values}))
 
 
 def test_hyperrectangle_searchspace_creation():

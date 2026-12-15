@@ -8,7 +8,7 @@ import random
 import warnings
 from collections.abc import Collection, Iterator, Sequence
 from itertools import chain
-from typing import TYPE_CHECKING, Any, Literal, Self, cast
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import cattrs.gen
 import narwhals.stable.v2 as nw
@@ -288,24 +288,35 @@ class SubspaceContinuous(SerialMixin):
         return cls(parameters, constraints)
 
     @classmethod
-    def from_bounds(cls, bounds: pd.DataFrame) -> Self:
+    def from_bounds(cls, bounds: IntoDataFrame) -> Self:
         """Create a hyperrectangle-shaped continuous subspace with given bounds.
 
         Args:
             bounds: The bounds of the parameters.
 
+        Raises:
+            ValueError: If the bounds do not have two rows.
+            ValueError: If the bounds are not numeric.
+            ValueError: If the bounds are null or unordered.
+
         Returns:
             The constructed subspace.
         """
-        # Assert that the input represents valid bounds
-        assert bounds.shape[0] == 2
-        assert (np.diff(bounds.values, axis=0) >= 0).all()
-        assert bounds.apply(pd.api.types.is_numeric_dtype).all()
+        bounds_nw = nw.from_native(bounds, eager_only=True)
+        if bounds_nw.shape[0] != 2:
+            raise ValueError("The given dataframe must have exactly two rows.")
+        if not all(dtype.is_numeric() for dtype in bounds_nw.schema.values()):
+            raise ValueError("The specified bounds must be numeric.")
+        bounds_dict = bounds_nw.to_dict(as_series=False)
+        if not all(
+            lower is not None and upper is not None and lower <= upper
+            for lower, upper in bounds_dict.values()
+        ):
+            raise ValueError("The specified bounds must be non-null and ordered.")
 
-        # Create the corresponding parameters and from them the search space
         parameters = [
-            NumericalContinuousParameter(cast(str, name), bound)
-            for (name, bound) in bounds.items()
+            NumericalContinuousParameter(name, bound)
+            for name, bound in bounds_dict.items()
         ]
         return cls(parameters)
 
