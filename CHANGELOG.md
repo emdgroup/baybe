@@ -115,8 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attribute of type `CandidatesProtocol` instead of raw `parameters` and `exp_rep`
   attributes, and `parameters` is now a read-only property delegating to it. The
   associated constructor calls and all related legacy attributes have been deprecated. 
-- Internal `Campaign` state model simplified: recommended and excluded experiments
-  are now stored as dataframes instead of being tracked as metadata flags
+- Internal `Campaign` state model simplified: recommended experiments and excluded
+  discrete candidates are now stored as dataframes instead of metadata flags
 - `SubspaceContinuous` now offers a simpler interface for passing constraints,
   no longer requiring users to manually group constraints according to their type
 - Parameter and constraint validation has been streamlined, using `validate_parameters`

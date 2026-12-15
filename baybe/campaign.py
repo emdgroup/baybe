@@ -175,8 +175,10 @@ class Campaign(SerialMixin):
     """Allow recommending pending experiments."""
 
     # Private
-    _excluded_experiments: nw.DataFrame = field(eq=cmp_using(_df_equals), init=False)
-    """The parameter configurations that have been excluded from recommendations."""
+    _excluded_discrete_candidates: nw.DataFrame = field(
+        eq=cmp_using(_df_equals), init=False
+    )
+    """The discrete candidates that have been excluded from recommendations."""
 
     _measurements: list[nw.DataFrame] = field(
         factory=list,
@@ -193,10 +195,10 @@ class Campaign(SerialMixin):
     )
     """The cached recommendations."""
 
-    @_excluded_experiments.default
-    def _default_excluded_experiments(self) -> nw.DataFrame:
-        """Create an empty excluded experiments DataFrame with correct schema."""
-        cols = [p.name for p in self.searchspace.parameters]
+    @_excluded_discrete_candidates.default
+    def _default_excluded_discrete_candidates(self) -> nw.DataFrame:
+        """Create an empty excluded candidates DataFrame with correct schema."""
+        cols = self.searchspace.discrete.parameter_names
         return nw.from_dict(
             {c: [] for c in cols},
             backend=active_settings.default_dataframe_backend,
@@ -527,18 +529,18 @@ class Campaign(SerialMixin):
                 # Clone to prevent aliasing: the returned native frame would otherwise
                 # share storage with the exclusion record
                 to_store = points_nw.clone()
-                if self._excluded_experiments.is_empty():
-                    self._excluded_experiments = to_store
+                if self._excluded_discrete_candidates.is_empty():
+                    self._excluded_discrete_candidates = to_store
                 else:
                     concatenated = nw.concat(
-                        [self._excluded_experiments, to_store], how="vertical"
+                        [self._excluded_discrete_candidates, to_store], how="vertical"
                     )
-                    self._excluded_experiments = nw.maybe_reset_index(
+                    self._excluded_discrete_candidates = nw.maybe_reset_index(
                         concatenated.unique()
                     )
-            elif not exclude and not self._excluded_experiments.is_empty():
-                self._excluded_experiments = nw.maybe_reset_index(
-                    self._excluded_experiments.join(
+            elif not exclude and not self._excluded_discrete_candidates.is_empty():
+                self._excluded_discrete_candidates = nw.maybe_reset_index(
+                    self._excluded_discrete_candidates.join(
                         points_nw, on=points_nw.columns, how="anti"
                     )
                 )
@@ -707,8 +709,10 @@ class Campaign(SerialMixin):
             discrete = self.searchspace.discrete
 
             # Drop excluded experiments
-            if not self._excluded_experiments.is_empty():
-                discrete = discrete.filter(self._excluded_experiments, exclude=True)
+            if not self._excluded_discrete_candidates.is_empty():
+                discrete = discrete.filter(
+                    self._excluded_discrete_candidates, exclude=True
+                )
 
             # Drop already recommended experiments
             if (
@@ -1223,7 +1227,7 @@ def _migrate_legacy_campaign(dict_: dict, /) -> dict:
     - Single ``pd.DataFrame`` ``measurements`` (pickle/base64) converted to
       ``list[nw.DataFrame]`` (parquet/base64)
     - ``searchspace_metadata`` with ``_RECOMMENDED`` / ``_EXCLUDED`` columns
-      migrated to ``recommended_experiments`` / ``excluded_experiments``
+      migrated to ``recommended_experiments`` / ``excluded_discrete_candidates``
     - ``cached_recommendation`` (any format) discarded
     """
     dict_.pop("n_fits_done", None)
@@ -1251,7 +1255,8 @@ def _migrate_legacy_campaign(dict_: dict, /) -> dict:
             _RECOMMENDED in metadata.columns and "recommended_experiments" not in dict_
         )
         migrate_excluded = (
-            _EXCLUDED in metadata.columns and "excluded_experiments" not in dict_
+            _EXCLUDED in metadata.columns
+            and "excluded_discrete_candidates" not in dict_
         )
         if migrate_recommended or migrate_excluded:
             # Resolve the metadata labels against the serialized legacy exp_rep before
@@ -1267,7 +1272,7 @@ def _migrate_legacy_campaign(dict_: dict, /) -> dict:
                 ].reset_index(drop=True)
             if migrate_excluded:
                 excluded_idxs = metadata.index[metadata[_EXCLUDED]]
-                dict_["_legacy_excluded_experiments"] = legacy_exp_rep.loc[
+                dict_["_legacy_excluded_discrete_candidates"] = legacy_exp_rep.loc[
                     excluded_idxs
                 ].reset_index(drop=True)
 
@@ -1319,7 +1324,9 @@ def _structure_campaign(d: dict, cl: type) -> Campaign:
     legacy_recommended_experiments = prepared.pop(
         "_legacy_recommended_experiments", None
     )
-    legacy_excluded_experiments = prepared.pop("_legacy_excluded_experiments", None)
+    legacy_excluded_candidates = prepared.pop(
+        "_legacy_excluded_discrete_candidates", None
+    )
     campaign = structure_hook(prepared, cl)
 
     # >>>>>>>>>> Deprecation
@@ -1335,11 +1342,10 @@ def _structure_campaign(d: dict, cl: type) -> Campaign:
             )
             .select(campaign.searchspace.parameter_names)
         )
-    if legacy_excluded_experiments is not None:
-        campaign._excluded_experiments = nw.from_native(
-            legacy_excluded_experiments, eager_only=True
+    if legacy_excluded_candidates is not None:
+        campaign._excluded_discrete_candidates = nw.from_native(
+            legacy_excluded_candidates, eager_only=True
         )
-
     # <<<<<<<<<< Deprecation
 
     return campaign

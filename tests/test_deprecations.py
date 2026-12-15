@@ -922,10 +922,10 @@ def test_legacy_recommended_metadata_deserialization(ongoing_campaign):
     # Recommend to mark some entries as recommended
     rec = ongoing_campaign.recommend(batch_size=2)
 
-    # Serialize and simulate legacy format (no recommended/excluded_experiments)
+    # Serialize and simulate legacy format (no recommendation/exclusion fields)
     data = ongoing_campaign.to_dict()
     del data["recommended_experiments"]
-    del data["excluded_experiments"]
+    del data["excluded_discrete_candidates"]
 
     # Construct legacy searchspace_metadata with a "recommended" column and encode
     # it as a pickle/base64 string as the old serialization format produced
@@ -1007,9 +1007,9 @@ def test_legacy_excluded_metadata_deserialization():
     campaign = Campaign(p.to_searchspace(), t.to_objective())
 
     # Simulate legacy format: searchspace_metadata with an "excluded" column,
-    # and no excluded_experiments field
+    # and no excluded_discrete_candidates field
     data = campaign.to_dict()
-    del data["excluded_experiments"]
+    del data["excluded_discrete_candidates"]
     exp_rep = campaign.searchspace.discrete.get_candidates()
     # Structuring this legacy exp_rep as TableCandidates resets its index. Permuted
     # labels ensure metadata must be resolved against this original frame, or it will
@@ -1022,14 +1022,14 @@ def test_legacy_excluded_metadata_deserialization():
     data["searchspace_metadata"] = _legacy_serialize(metadata)
     _use_legacy_exp_rep(data, campaign, exp_rep)
 
-    # Deserialization must reconstruct _excluded_experiments
+    # Deserialization must reconstruct _excluded_discrete_candidates
     with pytest.warns(DeprecationWarning, match="exp_rep"):
         restored = Campaign.from_dict(data)
     excluded_idxs = metadata.index[metadata[_EXCLUDED]]
     expected = exp_rep.loc[excluded_idxs].reset_index(drop=True)
     pd.testing.assert_frame_equal(
-        restored._excluded_experiments.to_pandas()
-        .sort_values(restored._excluded_experiments.columns)
+        restored._excluded_discrete_candidates.to_pandas()
+        .sort_values(restored._excluded_discrete_candidates.columns)
         .reset_index(drop=True),
         expected.sort_values(expected.columns.tolist()).reset_index(drop=True),
     )
@@ -1091,7 +1091,8 @@ def test_legacy_campaign_v0150_deserialization():
     """A campaign serialized with v0.15.0 can be deserialized with the current code.
 
     It exercises all structural differences vs. the current format:
-    ``searchspace_metadata`` → ``recommended_experiments`` / ``excluded_experiments``,
+    ``searchspace_metadata`` → ``recommended_experiments`` and
+    ``excluded_discrete_candidates``,
     ``measurements_exp`` → ``measurements`` (list), ``FitNr`` / ``BatchNr`` columns
     stripped, ``n_fits_done`` / ``n_batches_done`` discarded.
 
@@ -1111,7 +1112,7 @@ def test_legacy_campaign_v0150_deserialization():
     # Recommended and excluded experiments reconstructed from searchspace_metadata
     # with the correct number of rows
     assert len(campaign._recommended_experiments) == 4
-    assert len(campaign._excluded_experiments) == 5
+    assert len(campaign._excluded_discrete_candidates) == 5
 
     # Legacy metadata tracked only the discrete part, whereas new recommendations
     # contain all parameters, so verify that their schemas are properly reconciled

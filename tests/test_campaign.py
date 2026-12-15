@@ -128,15 +128,17 @@ def test_candidate_toggling(filter_factory, exclude, complement):
 
     if exclude:
         # The toggled rows should be excluded, the rest should not
-        assert len(campaign._excluded_experiments) == len(toggled_rows)
+        assert len(campaign._excluded_discrete_candidates) == len(toggled_rows)
         merged = pd.merge(
-            campaign._excluded_experiments.to_native(), toggled_rows, how="inner"
+            campaign._excluded_discrete_candidates.to_native(),
+            toggled_rows,
+            how="inner",
         )
         assert len(merged) == len(toggled_rows)
     else:
         # The toggled rows should be re-included, the rest should remain excluded
         expected_remaining = len(all_candidates) - len(toggled_rows)
-        assert len(campaign._excluded_experiments) == expected_remaining
+        assert len(campaign._excluded_discrete_candidates) == expected_remaining
 
     # Assert that recommendation with toggled candidates still works
     campaign.recommend(1)
@@ -163,8 +165,10 @@ def test_candidate_toggling_multiple_filters():
 
     # Only the row matching both filters (a == 0 and b != 3) should be excluded
     expected = all_candidates[(all_candidates["a"] == 0) & (all_candidates["b"] != 3)]
-    assert len(campaign._excluded_experiments) == len(expected)
-    merged = pd.merge(campaign._excluded_experiments.to_native(), expected, how="inner")
+    assert len(campaign._excluded_discrete_candidates) == len(expected)
+    merged = pd.merge(
+        campaign._excluded_discrete_candidates.to_native(), expected, how="inner"
+    )
     assert len(merged) == len(expected)
 
 
@@ -217,7 +221,7 @@ def test_candidate_toggling_dry_run_preserves_cache():
         ),
         param(
             lambda c: c.toggle_discrete_candidates(nw.col("a") == 0.0, exclude=True),
-            lambda c: [c._excluded_experiments],
+            lambda c: [c._excluded_discrete_candidates],
             id="toggle_discrete_candidates",
         ),
     ],
