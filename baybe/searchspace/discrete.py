@@ -14,6 +14,8 @@ import pandas as pd
 from attrs import define, evolve, field, fields
 from attrs.validators import deep_iterable, instance_of
 from cattrs import IterableValidationError
+from cattrs.gen import make_dict_unstructure_fn
+from cattrs.gen import override as cattrs_override
 from narwhals.stable.v2.typing import IntoDataFrame
 from typing_extensions import override
 
@@ -115,6 +117,19 @@ class SubspaceDiscrete(SerialMixin):
     """Constraints operating on the recommendation batch level."""
 
     # >>>>>>>>>> Deprecation
+    _legacy_filtering_constraints: tuple[DiscreteFilteringConstraint, ...] = field(
+        alias="_legacy_filtering_constraints",
+        default=(),
+        converter=to_tuple,
+        validator=deep_iterable(
+            member_validator=instance_of(DiscreteFilteringConstraint)
+        ),
+        kw_only=True,
+        eq=False,
+        repr=False,
+    )
+    """Filtering constraints retained only for the deprecated accessor."""
+
     def __init__(
         self,
         candidates: CandidatesProtocol = UNSPECIFIED,  # type: ignore[assignment]
@@ -124,6 +139,7 @@ class SubspaceDiscrete(SerialMixin):
         exp_rep: pd.DataFrame | UnspecifiedType = UNSPECIFIED,
         constraints: Sequence[DiscreteConstraint] | UnspecifiedType = UNSPECIFIED,
         comp_rep: Any | UnspecifiedType = UNSPECIFIED,
+        _legacy_filtering_constraints: Collection[DiscreteFilteringConstraint] = (),
     ) -> None:
         # Detect legacy positional calls: SubspaceDiscrete([p, ...], df) where
         # the parameters list and exp_rep DataFrame were passed as positional args.
@@ -193,7 +209,11 @@ class SubspaceDiscrete(SerialMixin):
             if batch_from_legacy:
                 batch_constraints = tuple(batch_constraints) + tuple(batch_from_legacy)
 
-        self.__attrs_init__(candidates=candidates, batch_constraints=batch_constraints)  # type: ignore[attr-defined]
+        self.__attrs_init__(  # type: ignore[attr-defined]
+            candidates=candidates,
+            batch_constraints=batch_constraints,
+            _legacy_filtering_constraints=_legacy_filtering_constraints,
+        )
 
     # <<<<<<<<<< Deprecation
 
@@ -572,7 +592,7 @@ class SubspaceDiscrete(SerialMixin):
         batch_constraints_list = [
             c for c in constraints if isinstance(c, DiscreteBatchConstraint)
         ]
-        filtering_constraints: list[Filter] = [
+        filtering_constraints = [
             c for c in constraints if isinstance(c, DiscreteFilteringConstraint)
         ]
 
@@ -594,7 +614,11 @@ class SubspaceDiscrete(SerialMixin):
         all_parameters = [*simplex_parameters, *product_parameters]
         candidates = TableCandidates(all_parameters, exp_rep)
 
-        return cls(candidates, batch_constraints=batch_constraints_list)
+        return cls(
+            candidates,
+            batch_constraints=batch_constraints_list,
+            _legacy_filtering_constraints=filtering_constraints,
+        )
 
     @property
     def metadata(self) -> pd.DataFrame:
@@ -727,8 +751,8 @@ class SubspaceDiscrete(SerialMixin):
             f"Accessing '{type(self).__name__}.constraints' is deprecated and "
             f"will no longer be supported in a future version. For discrete spaces, "
             f"the concept of space-filtering constraints is only meaningful when "
-            f"working with filtered candidate set representations. In this specific "
-            f"case, they can still be accessed via "
+            f"working with filtered candidate set representations. For product "
+            f"spaces, they can still be accessed via "
             f"'{ProductCandidates.__name__}.{filters_field}'. Discrete batch "
             f"constraints can be retrieved via "
             f"'{type(self).__name__}.{batch_field}'.",
@@ -744,7 +768,11 @@ class SubspaceDiscrete(SerialMixin):
             if isinstance(self.candidates, ProductCandidates)
             else ()
         )
-        return (*filtering_constraints, *self.batch_constraints)
+        return (
+            *filtering_constraints,
+            *self._legacy_filtering_constraints,
+            *self.batch_constraints,
+        )
 
     @property
     def constraints_batch(self) -> tuple[DiscreteBatchConstraint, ...]:
@@ -1048,6 +1076,14 @@ def _structure_subspace_discrete(specs: dict, cls: type) -> SubspaceDiscrete:
 # Uncomment when removing the deprecation:
 # converter.register_structure_hook(SubspaceDiscrete, select_constructor_hook)
 converter.register_structure_hook(SubspaceDiscrete, _structure_subspace_discrete)
+converter.register_unstructure_hook(
+    SubspaceDiscrete,
+    make_dict_unstructure_fn(
+        SubspaceDiscrete,
+        converter,
+        _legacy_filtering_constraints=cattrs_override(omit_if_default=True),
+    ),
+)
 # <<<<<<<<<< Deprecation
 
 # Collect leftover original slotted classes processed by `attrs.define`

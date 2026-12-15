@@ -33,6 +33,7 @@ from baybe.constraints.discrete import (
     DiscreteBatchConstraint,
     DiscreteExcludeConstraint,
     DiscreteLinearConstraint,
+    DiscretePermutationInvarianceConstraint,
     DiscreteProductConstraint,
     DiscreteRepetitionLimitConstraint,
     DiscreteSelectionConstraint,
@@ -1577,6 +1578,30 @@ def test_deprecated_subspace_constraints_property():
         constraints = subspace.constraints
 
     assert constraints == (filtering_constraint, batch_constraint)
+
+
+def test_deprecated_simplex_constraints_property():
+    """Simplex constraints remain accessible after filtering and serialization."""
+    x = NumericalDiscreteParameter("x", [0, 1, 2])
+    z = NumericalDiscreteParameter("z", [0, 1, 2])
+    filtering_constraint = DiscretePermutationInvarianceConstraint(["x", "z"])
+    batch_constraint = DiscreteBatchConstraint(["x"])
+    subspace = SubspaceDiscrete.from_simplex(
+        5.0, [x, z], constraints=[filtering_constraint, batch_constraint]
+    )
+
+    for result in (
+        subspace,
+        SubspaceDiscrete.from_json(subspace.to_json()),
+        subspace.filter(nw.col("x") <= 1),
+    ):
+        with pytest.warns(DeprecationWarning, match="will no longer be supported"):
+            assert result.constraints == (filtering_constraint, batch_constraint)
+        with pytest.warns(DeprecationWarning, match="will no longer be supported"):
+            assert result.to_searchspace().constraints == (
+                filtering_constraint,
+                batch_constraint,
+            )
 
 
 def test_deprecated_searchspace_constraints_property():
