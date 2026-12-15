@@ -59,8 +59,11 @@ For dictionary inputs, recognized keys populate the corresponding fields; other
 user-defined keys are collected in ``misc``:
 
 ```python
-assert temperature.metadata.unit == "°C"
-assert temperature.metadata.misc == {"measured_at": "Reactor outlet"}
+print(temperature.metadata)
+```
+
+```text
+MeasurableMetadata(description='Mixture temperature; conversion stalls below 40 °C.', misc={'measured_at': 'Reactor outlet'}, unit='°C')
 ```
 
 You can also pass an instance of the appropriate metadata class directly. When using
