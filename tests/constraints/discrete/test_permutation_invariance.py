@@ -82,22 +82,42 @@ def test_invalid_dependency_structure_rejected(parameters, causing, affected, ma
         DiscretePermutationInvarianceConstraint(parameters, dependencies)
 
 
-@pytest.mark.parametrize("with_dependencies", [False, True], ids=["plain", "linked"])
-def test_permutation_to_symmetry(with_dependencies):
-    """Conversion preserves the primary and linked permutation groups."""
-    dependencies = (
-        DiscreteDependenciesConstraint(
+@pytest.mark.parametrize(
+    ("parameters", "causing", "affected", "groups"),
+    [
+        param(["a", "b"], None, None, [["a", "b"]], id="no-dependencies"),
+        param(
+            ["a", "b"],
             ["amount_a", "amount_b"],
-            [ThresholdCondition(0, ">"), ThresholdCondition(0, ">")],
             [["a"], ["b"]],
+            [["a", "b"], ["amount_a", "amount_b"]],
+            id="per-parameter",
+        ),
+        param(
+            ["a", "b", "c"],
+            ["amount_b", "amount_c", "amount_a"],
+            [["b"], ["c"], ["a"]],
+            [["a", "b", "c"], ["amount_a", "amount_b", "amount_c"]],
+            id="other-dependency-order",
+        ),
+        param(
+            ["a", "b"],
+            ["amount_a", "amount_b"],
+            [["a", "temp_a"], ["b", "temp_b"]],
+            [["a", "b"], ["amount_a", "amount_b"], ["temp_a", "temp_b"]],
+            id="several-affected",
+        ),
+        param(["a", "b"], ["switch"], [["a", "b"]], [["a", "b"]], id="shared"),
+    ],
+)
+def test_permutation_to_symmetry(parameters, causing, affected, groups):
+    """Conversion groups the causing and affected parameters by name."""
+    dependencies = None
+    if causing is not None:
+        dependencies = DiscreteDependenciesConstraint(
+            causing, [ThresholdCondition(0, ">")] * len(causing), affected
         )
-        if with_dependencies
-        else None
-    )
-    constraint = DiscretePermutationInvarianceConstraint(["a", "b"], dependencies)
-    groups = (
-        [["a", "b"], ["amount_a", "amount_b"]] if with_dependencies else [["a", "b"]]
-    )
+    constraint = DiscretePermutationInvarianceConstraint(parameters, dependencies)
     assert constraint.to_symmetry() == PermutationSymmetry(groups)
 
 
