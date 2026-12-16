@@ -21,6 +21,7 @@ from baybe.parameters.numerical import (
 )
 from baybe.parameters.substance import SubstanceParameter
 from baybe.parameters.validation import validate_decorrelation
+from baybe.targets.numerical import NumericalTarget
 from baybe.utils.interval import InfiniteIntervalError
 
 
@@ -35,6 +36,27 @@ def test_invalid_parameter_name(name, error):
     """Providing an invalid parameter name raises an exception."""
     with pytest.raises(error):
         NumericalDiscreteParameter(name=name, values=[1, 2, 3])
+
+
+@pytest.mark.parametrize(
+    "make_object",
+    [
+        param(lambda name: NumericalDiscreteParameter(name, [1, 2]), id="parameter"),
+        param(NumericalTarget, id="target"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("name", "match"),
+    [
+        param("a\x00b", "contains characters", id="nul_character"),
+        param("*", "column pattern", id="wildcard"),
+        param("^a$", "column pattern", id="regex"),
+    ],
+)
+def test_unsupported_names(make_object, name, match):
+    """Names unsupported by dataframe backends are rejected."""
+    with pytest.raises(ValueError, match=match):
+        make_object(name)
 
 
 @pytest.mark.parametrize(

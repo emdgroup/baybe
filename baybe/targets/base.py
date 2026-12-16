@@ -14,6 +14,7 @@ from baybe.serialization import (
     SerialMixin,
 )
 from baybe.utils.metadata import MeasurableMetadata, to_metadata
+from baybe.utils.validation import validate_name
 
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import IntoSeriesT
@@ -28,7 +29,7 @@ class Target(ABC, SerialMixin):
     Stores information about the range, transformations, etc.
     """
 
-    name: str = field(validator=instance_of(str))
+    name: str = field(validator=(instance_of(str), validate_name))
     """The name of the target."""
 
     metadata: MeasurableMetadata = field(
