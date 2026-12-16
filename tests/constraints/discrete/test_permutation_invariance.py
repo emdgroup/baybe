@@ -33,6 +33,55 @@ def test_invalid_dependencies_rejected():
         DiscretePermutationInvarianceConstraint(["a", "b"], dependencies="invalid")
 
 
+@pytest.mark.parametrize(
+    ("parameters", "causing", "affected", "match"),
+    [
+        param(
+            ["a", "b"],
+            ["amount_a"],
+            [["a"]],
+            "one dependency per parameter",
+            id="only-some-parameters",
+        ),
+        param(
+            ["a", "b", "c"],
+            ["switch"],
+            [["a", "b"]],
+            "one dependency per parameter",
+            id="shared-by-some-parameters",
+        ),
+        param(
+            ["a", "b", "c"],
+            ["switch", "amount_c"],
+            [["a", "b"], ["c"]],
+            "one dependency per parameter",
+            id="shared-and-individual",
+        ),
+        param(
+            ["a", "b"],
+            ["amount_a", "amount_b", "switch"],
+            [["a"], ["b"], ["other"]],
+            "one dependency per parameter",
+            id="unrelated-dependency",
+        ),
+        param(
+            ["a", "b"],
+            ["amount_a", "amount_b"],
+            [["a", "temp_a"], ["b"]],
+            "same number of parameters",
+            id="unequal-affected",
+        ),
+    ],
+)
+def test_invalid_dependency_structure_rejected(parameters, causing, affected, match):
+    """Dependencies must be given per parameter or once for all parameters."""
+    dependencies = DiscreteDependenciesConstraint(
+        causing, [ThresholdCondition(0, ">")] * len(causing), affected
+    )
+    with pytest.raises(ValueError, match=match):
+        DiscretePermutationInvarianceConstraint(parameters, dependencies)
+
+
 @pytest.mark.parametrize("with_dependencies", [False, True], ids=["plain", "linked"])
 def test_permutation_to_symmetry(with_dependencies):
     """Conversion preserves the primary and linked permutation groups."""
@@ -191,7 +240,9 @@ def test_permutation_partial_accepted(backend):
 def test_permutation_with_dependencies_partial_rejected(exclude, backend):
     """Partial filtering is unsafe when connected dependencies are incomplete."""
     dependencies = DiscreteDependenciesConstraint(
-        ["amount"], [ThresholdCondition(0, ">")], [["a"]]
+        ["amount_a", "amount_b"],
+        [ThresholdCondition(0, ">"), ThresholdCondition(0, ">")],
+        [["a"], ["b"]],
     )
     constraint = DiscretePermutationInvarianceConstraint(
         ["a", "b"], dependencies, exclude=exclude
