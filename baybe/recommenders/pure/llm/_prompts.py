@@ -462,6 +462,11 @@ def make_prompt(
     objective_json = (
         to_json_lines([to_prompt_dict(objective)]) if objective is not None else None
     )
+    # IMPROVE: The prompt size is not limited. Row-based filters, measurements and
+    #   pending experiments are rendered in full and grow with the campaign, which can
+    #   exceed the context window of the model. Limiting the number of rendered rows or
+    #   characters, with a warning when approaching or reaching the limit, would keep
+    #   the prompt within reasonable bounds.
     context: _PromptContext = {
         "experiment_description": experiment_description,
         "measured_excluded": measured_excluded,
