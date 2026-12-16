@@ -65,7 +65,7 @@ def validate_name(  # noqa: DOC101, DOC103
 
     * Empty names.
     * Names containing characters from the Unicode categories listed in
-      :data:`_INVALID_NAME_CHARACTER_CATEGORIES`, such as the NUL character, which
+      ``_INVALID_NAME_CHARACTER_CATEGORIES``, such as the NUL character, which
       cannot be exchanged between backends.
     * The name ``*`` and names starting with ``^`` and ending with ``$``, which
       `polars <https://pola.rs/>`_ interprets as column patterns instead of literal
