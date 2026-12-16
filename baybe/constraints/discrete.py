@@ -858,51 +858,32 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
             for name in group
         }
 
-    def _make_permutation_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
-        """Identify canonical rows, treating affected groups order-insensitively."""
+    def _iter_censored_rows(self, df: nw.DataFrame, /) -> Iterator[tuple[Any, ...]]:
+        """Iterate over the rows, replacing inactive affected values with ``None``.
+
+        For example, with the dependencies ``amount_a > 0 -> ["a"]`` and
+        ``amount_b > 0 -> ["b"]``, the row ``(x, y, 1.0, 0.0)`` of the columns
+        ``("a", "b", "amount_a", "amount_b")`` becomes ``(x, None, 1.0, 0.0)``.
+
+        Args:
+            df: The dataframe whose rows are to be censored.
+
+        Returns:
+            An iterator over the censored rows, in the order of the dataframe.
+        """
         schema = df.schema
-        columns = df.columns
-        other = [
-            i for i, name in enumerate(columns) if name not in self._required_parameters
-        ]
-        # For each affected parameter: the column positions of the parameter and of its
-        # causing parameter, plus the position of the causing parameter's condition in
-        # the frame of evaluated conditions. That frame has exactly one column per
-        # causing parameter, no matter how many affected parameters share it.
-        pairs = [
-            (columns.index(affected), columns.index(causing), condition_position)
-            for condition_position, (causing, _, group) in enumerate(
-                zip(
-                    self.parameters,
-                    self.conditions,
-                    self.affected_parameters,
-                    strict=True,
-                )
-            )
-            for affected in group
-        ]
-        conditions = df.select(
-            condition._to_expr(nw.col(parameter), schema[parameter])
-            for parameter, condition in zip(
-                self.parameters, self.conditions, strict=True
-            )
-        )
-
-        def keys() -> Iterator[Hashable]:
-            """Build order-insensitive indicators without mutating the input."""
-            for row, evaluated in zip(
-                df.iter_rows(), conditions.iter_rows(), strict=True
-            ):
-                indicators = (
-                    (
-                        row[affected] if evaluated[condition_position] else None,
-                        row[causing],
-                    )
-                    for affected, causing, condition_position in pairs
-                )
-                yield (*(row[i] for i in other), frozenset(Counter(indicators).items()))
-
-        return _make_first_occurrence_mask(df, keys())
+        columns = df.to_dict(as_series=False)
+        for parameter, condition, group in zip(
+            self.parameters, self.conditions, self.affected_parameters, strict=True
+        ):
+            expr = condition._to_expr(nw.col(parameter), schema[parameter])
+            active = df.select(expr).get_column(parameter).to_list()
+            for name in group:
+                columns[name] = [
+                    value if is_active else None
+                    for value, is_active in zip(columns[name], active, strict=True)
+                ]
+        return zip(*columns.values(), strict=True)
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
@@ -951,9 +932,10 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
 
     More precisely, this means that, ``(val_from_param1, val_from_param2)`` is
     equivalent to ``(val_from_param2, val_from_param1)``. Permuted columns must have
-    the same dtype, as must the columns of any linked permutation group. Each
-    group of equivalent rows retains the lexicographically smallest available row,
-    comparing columns in alphabetical order.
+    the same dtype, as must the causing parameters of the ``dependencies``, which
+    are permuted in lockstep with the parameters they affect. Each group of
+    equivalent rows retains the lexicographically smallest available row, comparing
+    columns in alphabetical order.
 
     *Note:* This constraint is evaluated during creation. In the future it might also be
     evaluated during modeling to make use of the invariance.
@@ -1034,39 +1016,93 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
 
     def _make_first_occurrence_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
         """Identify the first row per permutation key in the given order."""
+        # The examples below follow one row through all steps, for permuted parameters
+        # ["a", "b"], once without dependencies and once with the dependencies
+        # amount_a > 0 -> ["a"] and amount_b > 0 -> ["b"]:
+        #   columns: ("a", "b", "amount_a", "amount_b", "temp")
+        #   row:     ( x,   y,   1.0,        0.0,        5    )
         columns = df.columns
-        params = [name for name in self.parameters if name in columns]
-        params_idx = [columns.index(name) for name in params]
-        other_idx = [i for i, name in enumerate(columns) if name not in params]
+        rows: Iterable[tuple[Any, ...]] = df.iter_rows()
 
-        # Key on values with their counts, so (x, x, y) != (x, y, y). Unlike sorting,
-        # this works for incomparable values such as None, and avoids list-valued keys,
-        # which pandas cannot deduplicate and which are slower on Polars.
+        # Step 1 - Group into slots: Each permuted parameter forms a slot with the
+        # parameters that are permuted in lockstep with it.
+        #   without dependencies: ("a",), ("b",)
+        #   with dependencies:    ("a", "amount_a"), ("b", "amount_b")
+        slots = {n: slot for n, slot in self._make_slots().items() if n in columns}
+
+        # Step 2 - Censor: Values of affected parameters whose condition is not met
+        # are irrelevant and replaced by None.
+        #   without dependencies: (x, y,    1.0, 0.0, 5)
+        #   with dependencies:    (x, None, 1.0, 0.0, 5)
+        if self.dependencies is not None:
+            rows = self.dependencies._iter_censored_rows(df)
+
+        slot_idx = [[columns.index(n) for n in names] for names in slots.values()]
+        in_slots = {n for names in slots.values() for n in names}
+        other_idx = [i for i, n in enumerate(columns) if n not in in_slots]
+
         def keys() -> Iterator[Hashable]:
             """Build order-insensitive keys without mutating the input."""
-            for row in df.iter_rows():
-                yield (
-                    *(row[i] for i in other_idx),
-                    frozenset(Counter(row[i] for i in params_idx).items()),
-                )
+            for row in rows:
+                # Step 3 - Read the slot values:
+                #   without dependencies: (x,), (y,)
+                #   with dependencies:    (x, 1.0), (None, 0.0)
+                slot_values = (tuple(row[i] for i in idx) for idx in slot_idx)
 
-        matching = _make_first_occurrence_mask(df, keys())
-        if self.dependencies is None:
-            return matching
+                # Step 4 - Count: Repeated slots must be distinguishable, e.g. the
+                # slots (x,), (x,), (y,) differ from (x,), (y,), (y,).
+                #   without dependencies: {(x,): 1, (y,): 1}
+                #   with dependencies:    {(x, 1.0): 1, (None, 0.0): 1}
+                counts = Counter(slot_values)
 
-        dependency_mask = self.dependencies._make_permutation_matching_mask(
-            df.filter(matching)
-        )
-        dependency_matches = iter(dependency_mask.to_list())
-        return nw.new_series(
-            "matching",
-            [
-                next(dependency_matches) if match else False
-                for match in matching.to_list()
-            ],
-            dtype=nw.Boolean,
-            backend=df.implementation,
-        )
+                # Step 5 - Drop the slot order: A frozenset is hashable and ignores
+                # order, so the row with swapped slots (y, x, 0.0, 1.0, 5) gets the
+                # same result. Unlike sorting, this works for incomparable values such
+                # as None.
+                permutation_key = frozenset(counts.items())
+
+                # Step 6 - Join with the other columns: Parameters outside the slots
+                # keep their position.
+                #   without dependencies: (1.0, 0.0, 5, permutation_key)
+                #   with dependencies:    (5, permutation_key)
+                yield (*(row[i] for i in other_idx), permutation_key)
+
+        # The incoming rows are sorted lexicographically, so the first row per key is
+        # the smallest row of each group of equivalent rows.
+        return _make_first_occurrence_mask(df, keys())
+
+    def _make_slots(self) -> dict[str, list[str]]:
+        """Map each permuted parameter to the parameters forming its slot.
+
+        A slot holds the permuted parameter itself, followed by the causing parameter
+        of its dependency and the other parameters affected by that dependency, which
+        are permuted in lockstep with it. A dependency affecting several permuted
+        parameters is shared between them and thus not permuted.
+
+        Examples for the permuted parameters ``["a", "b"]``::
+
+            no dependencies:
+                {"a": ["a"], "b": ["b"]}
+            amount_a -> ["a"], amount_b -> ["b"]:
+                {"a": ["a", "amount_a"], "b": ["b", "amount_b"]}
+            amount_a -> ["a", "temp_a"], amount_b -> ["b", "temp_b"]:
+                {"a": ["a", "amount_a", "temp_a"], "b": ["b", "amount_b", "temp_b"]}
+            switch -> ["a", "b"]:
+                {"a": ["a"], "b": ["b"]}
+
+        Returns:
+            The slot of each permuted parameter, in the order of the parameters.
+        """
+        slots = {name: [name] for name in self.parameters}
+        if (dependencies := self.dependencies) is not None:
+            for causing, group in zip(
+                dependencies.parameters, dependencies.affected_parameters, strict=True
+            ):
+                permuted = [name for name in group if name in slots]
+                others = [name for name in group if name not in slots]
+                if len(permuted) == 1:
+                    slots[permuted[0]] += [causing, *others]
+        return slots
 
     def to_symmetry(self) -> PermutationSymmetry:
         """Convert to a :class:`~baybe.symmetries.permutation.PermutationSymmetry`.
