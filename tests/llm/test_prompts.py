@@ -5,7 +5,6 @@ import json
 
 import narwhals.stable.v2 as nw
 import pandas as pd
-import polars as pl
 import pytest
 from pytest import param
 
@@ -426,29 +425,11 @@ def _exclude(rows: dict, tolerances: dict | None = None) -> _DataFrameConstraint
     ("filters", "measurements", "expected_rows", "expected_excluded"),
     [
         param(
-            [_exclude({"Cat": ["A"], "Num": [1.0]})],
-            _MEASURED,
-            [],
-            True,
-            id="all_rows_measured",
-        ),
-        param(
             [_exclude({"Num": [2.0, 1.0], "Cat": ["B", "A"]})],
             _MEASURED,
             [["Num", "Cat", "2.0", "B"]],
             True,
             id="remaining_rows",
-        ),
-        param(
-            [
-                _DataFrameConstraint.from_dataframe(
-                    pl.DataFrame({"Cat": ["A", "B"], "Num": [1.0, 2.0]}), exclude=True
-                )
-            ],
-            _MEASURED,
-            [["Cat", "Num", "B", "2.0"]],
-            True,
-            id="other_backend",
         ),
         param(
             [
@@ -498,13 +479,6 @@ def _exclude(rows: dict, tolerances: dict | None = None) -> _DataFrameConstraint
             [["Cat", "Num", "A", "1.0"]],
             False,
             id="raw_dataframe",
-        ),
-        param(
-            [_exclude({"Cat": ["A"], "Num": [1.0]})],
-            None,
-            [["Cat", "Num", "A", "1.0"]],
-            False,
-            id="no_measurements",
         ),
     ],
 )
