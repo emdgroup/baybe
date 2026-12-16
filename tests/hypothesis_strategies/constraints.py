@@ -30,6 +30,9 @@ from tests.hypothesis_strategies.conditions import (
     sub_selection_conditions,
     threshold_conditions,
 )
+from tests.hypothesis_strategies.parameters import (
+    parameter_names as _parameter_names,
+)
 
 _nonzero_finite_floats = finite_floats().filter(lambda x: x != 0.0)
 """A strategy producing non-zero finite floats."""
@@ -41,7 +44,7 @@ def discrete_selection_constraints(
 ):
     """Generate :class:`baybe.constraints.discrete.DiscreteSelectionConstraint`."""
     if parameters is None:
-        parameter_names = draw(st.lists(st.text(), unique=True, min_size=1))
+        parameter_names = draw(st.lists(_parameter_names, unique=True, min_size=1))
         conditions = draw(
             st.lists(
                 st.one_of(sub_selection_conditions(), threshold_conditions()),
@@ -85,7 +88,7 @@ def discrete_dependencies_constraints(
         )
         parameter_names = draw(
             st.lists(
-                st.text().filter(lambda x: x not in affected),
+                _parameter_names.filter(lambda x: x not in affected),
                 unique=True,
                 min_size=1
                 if affected_parameter_names is None
@@ -119,7 +122,7 @@ def discrete_dependencies_constraints(
         # parameters and split it evenly, so that no name appears in multiple groups
         affected_parameter_names = draw(
             st.lists(
-                st.text().filter(lambda x: x not in parameter_names),
+                _parameter_names.filter(lambda x: x not in parameter_names),
                 unique=True,
                 min_size=len(parameter_names),
             )
@@ -149,7 +152,7 @@ def discrete_permutation_invariance_constraints(
 ):
     if parameters is None:
         # Draw random unique parameter names
-        parameter_names = draw(st.lists(st.text(), unique=True, min_size=1))
+        parameter_names = draw(st.lists(_parameter_names, unique=True, min_size=1))
     else:
         parameter_names = [p.name for p in parameters]
 
@@ -180,7 +183,7 @@ def discrete_linear_constraints(
 ):
     """Generate :class:`baybe.constraints.discrete.DiscreteLinearConstraint`."""
     if parameter_names is None:
-        params = draw(st.lists(st.text(), unique=True, min_size=1))
+        params = draw(st.lists(_parameter_names, unique=True, min_size=1))
     else:
         assert len(parameter_names) > 0
         assert len(parameter_names) == len(set(parameter_names))
@@ -218,7 +221,7 @@ def discrete_product_constraints(
 ):
     """Generate :class:`baybe.constraints.discrete.DiscreteProductConstraint`."""
     if parameter_names is None:
-        params = draw(st.lists(st.text(), unique=True, min_size=1))
+        params = draw(st.lists(_parameter_names, unique=True, min_size=1))
     else:
         assert len(parameter_names) > 0
         assert len(parameter_names) == len(set(parameter_names))
@@ -244,7 +247,7 @@ def discrete_repetition_limit_constraints(
 ):
     """Generate a :class:`~baybe.constraints.DiscreteRepetitionLimitConstraint`."""
     if parameter_names is None:
-        params = draw(st.lists(st.text(), unique=True, min_size=2))
+        params = draw(st.lists(_parameter_names, unique=True, min_size=2))
     else:
         assert len(parameter_names) >= 2
         params = parameter_names
@@ -262,7 +265,7 @@ def discrete_cardinality_constraints(
 ):
     """Generate a :class:`~baybe.constraints.DiscreteCardinalityConstraint`."""
     if parameter_names is None:
-        params = draw(st.lists(st.text(), unique=True, min_size=2))
+        params = draw(st.lists(_parameter_names, unique=True, min_size=2))
     else:
         assert len(parameter_names) >= 2
         params = parameter_names
@@ -286,7 +289,7 @@ def discrete_batch_constraints(
 ):
     """Generate a :class:`~baybe.constraints.DiscreteBatchConstraint`."""
     if parameter_names is None:
-        params = draw(st.lists(st.text(), unique=True, min_size=1, max_size=1))
+        params = draw(st.lists(_parameter_names, unique=True, min_size=1, max_size=1))
     else:
         assert len(parameter_names) >= 1
         params = [draw(st.sampled_from(parameter_names))]
@@ -301,7 +304,7 @@ def continuous_linear_constraints(
 ):
     """Generate continuous linear constraints."""  # noqa:E501
     if parameter_names is None:
-        parameter_names = draw(st.lists(st.text(), unique=True, min_size=1))
+        parameter_names = draw(st.lists(_parameter_names, unique=True, min_size=1))
     else:
         assert len(parameter_names) > 0
         assert len(parameter_names) == len(set(parameter_names))
