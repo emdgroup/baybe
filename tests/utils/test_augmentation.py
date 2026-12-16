@@ -113,6 +113,28 @@ from baybe.utils.augmentation import (
             },
             id="3inv_1add",
         ),
+        param(  # 3 invariant cols with a repeated value in one group
+            {
+                "data": {
+                    "A": [1],
+                    "B": [1],
+                    "C": [2],
+                    "D": ["x"],
+                },
+                "index": [0],
+            },
+            [["A", "B", "C"]],
+            {
+                "data": {
+                    "A": [1, 1, 1, 1, 2, 2],
+                    "B": [1, 2, 1, 2, 1, 1],
+                    "C": [2, 1, 2, 1, 1, 1],
+                    "D": ["x", "x", "x", "x", "x", "x"],
+                },
+                "index": [0, 0, 0, 0, 0, 0],
+            },
+            id="3inv+repeated_1add",
+        ),
         param(  # 2 lockstep groups with 2 entries each, 2 additional columns
             {
                 "data": {
