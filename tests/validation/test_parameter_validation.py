@@ -48,7 +48,9 @@ def test_invalid_parameter_name(name, error):
 @pytest.mark.parametrize(
     ("name", "match"),
     [
+        param("", "names cannot be empty", id="empty_string"),
         param("a\x00b", "contains characters", id="nul_character"),
+        param("a\ud800b", "contains characters", id="surrogate_character"),
         param("*", "column pattern", id="wildcard"),
         param("^a$", "column pattern", id="regex"),
     ],
