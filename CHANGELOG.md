@@ -216,6 +216,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   may appear in only one group and must differ from the causing `parameters`
 - `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
   values of invariant points are degenerate
+- `DiscretePermutationInvarianceConstraint` no longer erroneously treats rows with the
+  same values but different counts, e.g. `(x, x, y)` and `(x, y, y)`, as permutations
+  of each other
 - Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
   number of required models instead of the number of transform outputs
 - `SigmoidTransformation` no longer produces NaN gradients for inputs far from its
