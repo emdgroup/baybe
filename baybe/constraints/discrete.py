@@ -868,22 +868,30 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
         Args:
             df: The dataframe whose rows are to be censored.
 
-        Returns:
-            An iterator over the censored rows, in the order of the dataframe.
+        Yields:
+            The censored rows, in the order of the dataframe.
         """
         schema = df.schema
-        columns = df.to_dict(as_series=False)
-        for parameter, condition, group in zip(
-            self.parameters, self.conditions, self.affected_parameters, strict=True
-        ):
-            expr = condition._to_expr(nw.col(parameter), schema[parameter])
-            active = df.select(expr.alias(parameter)).get_column(parameter).to_list()
-            for name in group:
-                columns[name] = [
-                    value if is_active else None
-                    for value, is_active in zip(columns[name], active, strict=True)
-                ]
-        return zip(*columns.values(), strict=True)
+        columns = df.columns
+        # The column position of each affected parameter, mapped to the position of
+        # its dependency, e.g. {0: 0, 1: 1} for the columns
+        # ("a", "b", "amount_a", "amount_b")
+        affected = {
+            columns.index(name): condition_position
+            for condition_position, group in enumerate(self.affected_parameters)
+            for name in group
+        }
+        conditions = df.select(
+            condition._to_expr(nw.col(parameter), schema[parameter]).alias(parameter)
+            for parameter, condition in zip(
+                self.parameters, self.conditions, strict=True
+            )
+        )
+        for row, evaluated in zip(df.iter_rows(), conditions.iter_rows(), strict=True):
+            yield tuple(
+                value if i not in affected or evaluated[affected[i]] else None
+                for i, value in enumerate(row)
+            )
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
