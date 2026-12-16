@@ -968,11 +968,52 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
 
         Raises:
             ValueError: If the dependencies constraint uses ``exclude=True``.
+            ValueError: If the dependencies neither assign each parameter its own
+                dependency nor consist of a single dependency affecting all
+                parameters.
+            ValueError: If the dependencies of the individual parameters affect
+                different numbers of parameters.
         """
-        if value is not None and value.exclude:
+        if value is None:
+            return
+
+        if value.exclude:
             raise ValueError(
                 "The dependencies of a permutation invariance constraint cannot be "
                 "inverted."
+            )
+
+        # Only two dependency structures have a well-defined meaning. Example for the
+        # permuted parameters ["a", "b"]:
+        #   one dependency per parameter:  amount_a -> ["a"], amount_b -> ["b"]
+        #   one dependency for all:        switch -> ["a", "b"]
+        # Anything in between is rejected, e.g. amount_a -> ["a"] alone, which would
+        # leave "b" without an amount to permute in lockstep.
+        alias = fields(type(self)).dependencies.alias
+        permuted = set(self.parameters)
+        hits = [permuted & set(group) for group in value.affected_parameters]
+        is_shared = len(hits) == 1 and hits[0] == permuted
+        is_per_parameter = len(hits) == len(permuted) and all(
+            len(hit) == 1 for hit in hits
+        )
+        if not (is_shared or is_per_parameter):
+            raise ValueError(
+                f"The '{alias}' of a '{self.__class__.__name__}' must either contain "
+                f"one dependency per parameter, each affecting exactly one of the "
+                f"parameters {list(self.parameters)}, or a single dependency affecting "
+                f"all of them, but the given dependencies affect "
+                f"{[list(group) for group in value.affected_parameters]}."
+            )
+
+        # The affected parameters of each dependency are permuted in lockstep, which
+        # requires a counterpart in every other dependency. Example:
+        #   valid:    amount_a -> ["a", "temp_a"], amount_b -> ["b", "temp_b"]
+        #   invalid:  amount_a -> ["a", "temp_a"], amount_b -> ["b"]
+        if len({len(group) for group in value.affected_parameters}) != 1:
+            raise ValueError(
+                f"The '{alias}' of a '{self.__class__.__name__}' must affect the same "
+                f"number of parameters each, but the given dependencies affect "
+                f"{[list(group) for group in value.affected_parameters]}."
             )
 
     @property

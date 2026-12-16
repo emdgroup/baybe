@@ -479,8 +479,9 @@ from baybe.constraints import (
 
 DiscretePermutationInvarianceConstraint(
     parameters=["Solvent_1", "Solvent_2", "Solvent_3"],
-    # `dependencies` is optional; it is only required if some of the permutation
-    # invariant entries in `parameters` have dependencies on other parameters
+    # `dependencies` is optional; it is only required if the permutation invariant
+    # entries in `parameters` have dependencies on other parameters. In that case,
+    # either each entry needs its own dependency or one dependency affects all entries
     dependencies=DiscreteDependenciesConstraint(
         parameters=["Fraction_1", "Fraction_2", "Fraction_3"],
         conditions=[
