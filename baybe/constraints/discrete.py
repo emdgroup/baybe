@@ -877,7 +877,7 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
             self.parameters, self.conditions, self.affected_parameters, strict=True
         ):
             expr = condition._to_expr(nw.col(parameter), schema[parameter])
-            active = df.select(expr).get_column(parameter).to_list()
+            active = df.select(expr.alias(parameter)).get_column(parameter).to_list()
             for name in group:
                 columns[name] = [
                     value if is_active else None
