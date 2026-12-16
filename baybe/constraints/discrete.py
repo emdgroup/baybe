@@ -1148,19 +1148,26 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
     def to_symmetry(self) -> PermutationSymmetry:
         """Convert to a :class:`~baybe.symmetries.permutation.PermutationSymmetry`.
 
-        The constraint's parameters form the primary permutation group. If
-        dependencies are attached, their parameters are added as an additional
-        group that is permuted in lockstep.
+        The constraint's parameters form the primary permutation group. If each of
+        them has its own dependency, the causing parameters form a second group, and
+        further parameters affected by these dependencies form additional groups. All
+        groups are permuted in lockstep. For example, the parameters ``["a", "b"]``
+        with the dependencies ``amount_a -> ["a"]`` and ``amount_b -> ["b"]`` yield
+        the groups ``["a", "b"]`` and ``["amount_a", "amount_b"]``. A single
+        dependency affecting all of the constraint's parameters is not permuted.
 
         Returns:
             The corresponding permutation symmetry.
         """
         from baybe.symmetries.permutation import PermutationSymmetry
 
-        groups = [self.parameters]
-        if self.dependencies:
-            groups.append(self.dependencies.parameters)
-        return PermutationSymmetry(permutation_groups=groups)
+        # The i-th entries of all slots form a group that is permuted in lockstep.
+        # Since the slots pair the parameters by name, the order in which the
+        # dependencies are specified is irrelevant. Example:
+        #   slots:   ("a", "amount_a"), ("b", "amount_b")
+        #   groups:  ("a", "b"), ("amount_a", "amount_b")
+        slots = self._make_slots().values()
+        return PermutationSymmetry(permutation_groups=list(zip(*slots, strict=True)))
 
 
 @define(frozen=True)
