@@ -1050,9 +1050,10 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
 
     @override
     def _to_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
-        _validate_same_dtypes(df.schema, self.parameters)
-        if self.dependencies is not None:
-            _validate_same_dtypes(df.schema, self.dependencies.parameters)
+        # All parameters permuted in lockstep must have the same dtype, e.g. the
+        # groups ("a", "b"), ("amount_a", "amount_b") and ("temp_a", "temp_b")
+        for group in zip(*self._make_slots().values(), strict=True):
+            _validate_same_dtypes(df.schema, group)
         return _make_lexicographic_mask(df, self._make_first_occurrence_matching_mask)
 
     def _make_first_occurrence_matching_mask(self, df: nw.DataFrame, /) -> nw.Series:
