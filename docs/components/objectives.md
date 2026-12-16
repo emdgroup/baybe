@@ -236,3 +236,9 @@ mask = objective.identify_non_dominated_configurations(configurations)
 assert mask.equals(pd.Series([False, True, False, True]))
 ```
 
+## Metadata
+
+Objectives accept optional metadata for descriptions and other user-defined
+context. It is serialized with the objective and can provide additional context to
+the {ref}`LLM recommender <llm_recommender>`. See {ref}`metadata` for supported
+fields and examples.

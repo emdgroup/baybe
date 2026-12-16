@@ -7,48 +7,74 @@ from unittest.mock import Mock, call, patch
 import pytest
 from pytest import param
 
-from baybe._llm.exceptions import LLMMalformedResponseError, LLMTruncatedResponseError
-from baybe._llm.query import query_model, query_model_with_recovery
 from baybe._optional.info import LLM_INSTALLED
-from baybe.exceptions import (
+from baybe.llm.exceptions import (
     LLMAuthenticationError,
     LLMCallError,
+    LLMMalformedResponseError,
     LLMRecoveryFailedError,
+    LLMTruncatedResponseError,
 )
+from baybe.llm.query import query_model, query_model_with_recovery
 from tests.llm._mock import PATCH_TARGET, mock_response
 
 if not LLM_INSTALLED:
     pytest.skip("LLM dependencies not installed.", allow_module_level=True)
 
 
+from litellm import BadRequestError
+
 from baybe._optional.llm import AuthenticationError
 
 _AUTH_ERROR = AuthenticationError(
     message="bad key", llm_provider="test", model="test/model"
+)
+_BAD_REQUEST = BadRequestError(
+    message="Invalid argument", llm_provider="test", model="test/model"
 )
 _USABLE = "usable"
 _UNUSABLE = "unusable"
 
 
 @pytest.mark.parametrize(
-    ("exception", "expected_error"),
+    ("exception", "expected_error", "match"),
     [
         param(
             _AUTH_ERROR,
             LLMAuthenticationError,
+            "Authentication with the language model provider failed",
             id="auth",
+        ),
+        param(
+            _BAD_REQUEST,
+            LLMCallError,
+            "The call to the language model failed.*Invalid argument",
+            id="bad_request",
         ),
         param(
             ConnectionError("timeout"),
             LLMCallError,
+            "The call to the language model failed.*timeout",
             id="provider",
+        ),
+        param(
+            TypeError("bad type"),
+            ValueError,
+            "Invalid argument to the language model call",
+            id="local_type",
+        ),
+        param(
+            ValueError("bad value"),
+            ValueError,
+            "Invalid argument to the language model call",
+            id="local_value",
         ),
     ],
 )
-def test_call_errors(exception, expected_error):
-    """Provider-level failures are wrapped and preserve the original cause."""
+def test_query_errors(exception, expected_error, match):
+    """Query failures are wrapped with the documented type and preserve the cause."""
     with patch(PATCH_TARGET, side_effect=exception) as mock:
-        with pytest.raises(expected_error) as exc_info:
+        with pytest.raises(expected_error, match=match) as exc_info:
             query_model("Prompt.", model="test/model")
     assert mock.call_count == 1
     assert exc_info.value.__cause__ is exception

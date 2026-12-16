@@ -20,6 +20,11 @@ if CHEM_INSTALLED:
 PATCH_TARGET = "baybe._optional.llm.completion"
 """Patch target for mocking the LiteLLM ``completion`` function."""
 
+MEASUREMENT_EXCLUSION_MESSAGE = (
+    "Do not recommend the previously measured configurations again."
+)
+"""Instruction added when measured rows are dropped from exclusion filters."""
+
 
 def mock_response(content, finish_reason="stop"):
     """Build a fake LiteLLM response object from raw text content.

@@ -13,14 +13,14 @@ from attrs.validators import deep_mapping, instance_of, min_len
 from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT
 from typing_extensions import override
 
-from baybe._llm.exceptions import LLMResponseError
-from baybe._llm.query import (
-    query_model,
-    query_model_with_recovery,
-    validate_litellm_args,
-)
 from baybe._optional.info import LLM_INSTALLED
 from baybe.exceptions import IncompatibilityError, OptionalImportError
+from baybe.llm._validation import (
+    validate_litellm_args,
+    warn_about_sensitive_litellm_args,
+)
+from baybe.llm.exceptions import LLMResponseError
+from baybe.llm.query import query_model, query_model_with_recovery
 from baybe.objectives.base import Objective
 from baybe.recommenders.pure.base import PureRecommender
 from baybe.recommenders.pure.llm._parsing import parse_llm_response
@@ -36,14 +36,10 @@ from baybe.utils.metadata import Metadata
 class LLMRecommender(PureRecommender):
     """Recommender that uses a language model to recommend new experimental points.
 
-    Recommendations involving a discrete subspace are indexed by the matching stored
-    configurations. Recommendations without a matching stored configuration have missing
-    indices and remain untracked when used in a :class:`~baybe.campaign.Campaign`.
-
-    Measurements remain recorded and are included in the model's prompt. In discrete
-    campaigns, set ``allow_recommending_already_measured=False`` to exclude tracked
-    measured configurations. That flag defaults to ``True``, so adding results alone
-    does not prevent repeats. Symmetry-equivalent configurations may remain untracked.
+    Measurements and pending experiments passed to :meth:`recommend` are included in
+    the prompt. Candidate filters are described in the prompt as well: dataframe-based
+    filters are rendered as candidate rows, while expression-based filters are described
+    on a best-effort basis.
     """
 
     # Class variables
@@ -69,23 +65,20 @@ class LLMRecommender(PureRecommender):
         converter=dict,
         repr=False,
         validator=(
-            deep_mapping(
-                key_validator=instance_of(str),
-                # Values are intentionally unconstrained: LiteLLM accepts
-                # heterogeneous argument types (str, int, float, bool, nested
-                # dicts, ...).
-                value_validator=lambda *_: None,
-            ),
+            deep_mapping(key_validator=instance_of(str)),
             validate_litellm_args,
         ),
     )
     """Additional arguments to pass to LiteLLM (e.g. ``temperature``, ``max_tokens``).
 
-    Since these arguments may contain sensitive information, their values are neither
-    shown in string representations nor serialized, i.e. they need to be provided
-    again after deserialization. Nevertheless, prefer configuring API credentials via
-    the environment variables that LiteLLM reads automatically based on the model
-    prefix (e.g. ``OPENAI_API_KEY``, ``ANTHROPIC_API_KEY``).
+    The arguments are passed through to LiteLLM unchanged and may contain arbitrary
+    values. Since they may include sensitive information, their values are not shown in
+    string representations, and keys that look like credentials trigger an
+    :class:`~baybe.llm.exceptions.LLMSensitiveArgumentWarning`. Credential-like
+    values are nevertheless stored in plain text when the object is serialized. Prefer
+    configuring credentials via the environment variables that LiteLLM reads
+    automatically based on the model prefix (e.g. ``OPENAI_API_KEY``,
+    ``ANTHROPIC_API_KEY``).
     """
 
     # Stashed context necessary for prompt building
@@ -154,15 +147,18 @@ class LLMRecommender(PureRecommender):
             A dataframe containing the recommendations as individual rows.
 
         Raises:
-            IncompatibilityError: If the searchspace or objective contains a custom
-                component that cannot be described to the language model.
+            IncompatibilityError: If the search space's candidate set or a component
+                of the search space or objective cannot be described to the language
+                model.
             LLMAuthenticationError: If authentication with the language model
                 provider fails.
             LLMCallError: If the call fails for another reason (e.g. network, rate
-                limiting, timeout, unknown model) before a response is produced.
+                limiting, timeout, unknown model, or arguments rejected by the
+                provider) before a response is produced.
             LLMRecoveryFailedError: If the response cannot be turned into a valid
                 recommendation batch, even after a recovery attempt.
-            ValueError: If ``batch_size`` is smaller than 1.
+            ValueError: If ``batch_size`` is smaller than 1 or the LiteLLM arguments
+                contain a reserved key.
 
         Warns:
             LLMResponseWarning: If the search space contains continuous constraints
@@ -245,26 +241,18 @@ class LLMRecommender(PureRecommender):
         return to_string(self.__class__.__name__, *flds)
 
 
-_unstructure_with_litellm_args = converter.get_unstructure_hook(LLMRecommender)
+_unstructure_llm_recommender = converter.get_unstructure_hook(LLMRecommender)
 
 
-def _unstructure_without_litellm_args(obj: LLMRecommender, /) -> dict[str, Any]:
-    """Unstructure an LLM recommender without its LiteLLM arguments."""
-    attribute = fields(LLMRecommender).litellm_args
-    if obj.litellm_args:
-        warnings.warn(
-            f"The '{attribute.alias}' of '{obj.__class__.__name__}' "
-            f"({sorted(obj.litellm_args)}) are not serialized since they may contain "
-            f"sensitive information. Provide them again after deserialization.",
-            UserWarning,
-        )
-    specs = _unstructure_with_litellm_args(obj)
-    del specs[attribute.alias]
-    return specs
+def _unstructure_with_sensitive_arg_warning(obj: LLMRecommender, /) -> dict[str, Any]:
+    """Unstructure an LLM recommender, warning about sensitive LiteLLM arguments."""
+    warn_about_sensitive_litellm_args(obj.litellm_args)
+    return _unstructure_llm_recommender(obj)
 
 
-# The LiteLLM arguments may contain credentials and are hence never serialized
-converter.register_unstructure_hook(LLMRecommender, _unstructure_without_litellm_args)
+converter.register_unstructure_hook(
+    LLMRecommender, _unstructure_with_sensitive_arg_warning
+)
 
 # Collect leftover original slotted classes processed by `attrs.define`
 gc.collect()
