@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Discrete subset counts and iteration now include only non-empty subsets
 
 ### Added
+- Support for multiple dataframe backends through narwhals
 - `Settings.use_single_precision_dataframes` to control float precision of dataframes
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
 - `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
@@ -46,7 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TransferLearningMode.NAIVE`, which pools all tasks into a single-task model
 - `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
   weighted simplex sum constraints
-- `narwhals` as a hard dependency
 - `CandidatesProtocol` as an interface for candidates generation
 - `NullCandidates`, `TableCandidates` and `ProductCandidates` classes implementing
   `CandidatesProtocol`
@@ -59,8 +59,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SubspaceDiscrete.from_dataframe` now accepts `batch_constraints`
 - `validate_parameter_input` now accepts an `allow_empty` flag to permit zero-row input
 - `Settings.default_dataframe_backend` attribute for convenient dataframe backend choice
-- `DiscreteParameter.transform` narwhalified: now accepts `narwhals`-compatible series,
-  arbitrary iterables, or `None`
 - `Symmetry` concept for expressing symmetries of the optimization problem, including
   `PermutationSymmetry`, `MirrorSymmetry`, `DependencySymmetry` classes, which trigger
   automatic data augmentation when assigned to the `symmetries` attribute of a
@@ -84,7 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `replace_batch`/`drop_batch` methods to `Campaign` for replacing/dropping an entire
   batch of measurements
 - `Campaign.n_batches` property indicating the number of recorded measurement batches
-- `Filter` type (including constraints, Narwhals expressions, and dataframe semi-joins)
+- `Filter` type (including constraints, narwhals expressions, and dataframe semi-joins)
   for specifying filtering criteria in discrete candidate contexts
 - `filter` method to `SubspaceDiscrete` and `CandidatesProtocol`
 - Discrete Cartesian product spaces can now be filtered using arbitrary `Filter`
