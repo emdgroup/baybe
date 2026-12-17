@@ -7,7 +7,6 @@ from functools import reduce
 from operator import add
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 
-import narwhals.stable.v2 as nw
 import torch
 from attrs import astuple, define, field
 from attrs.validators import gt, instance_of, le
@@ -23,6 +22,7 @@ from torch.nn import ModuleList
 from typing_extensions import override
 
 from baybe.exceptions import NoMeasurementsError
+from baybe.utils.dataframe import to_tensor
 
 if TYPE_CHECKING:
     from botorch.acquisition.objective import PosteriorTransform
@@ -490,22 +490,12 @@ def _split_by_task(
     assert len(task_param.active_values) == 1
     (target_value,) = task_param.active_values
 
-    codes = dict(
-        zip(
-            task_param.values,
-            nw.from_native(task_param.transform(), eager_only=True)
-            .get_column(task_param.name)
-            .to_list(),
-            strict=True,
-        )
-    )
-    task_column = train_x[:, searchspace.task_idx]
-    target_mask = task_column == float(codes[target_value])
+    codes = to_tensor(task_param.transform()).squeeze(-1).to(train_x)
+    masks = train_x[:, searchspace.task_idx, None] == codes
+    target_idx = task_param.values.index(target_value)
+    target_mask = masks[:, target_idx]
     source_masks = tuple(
-        mask
-        for value in task_param.values
-        if value != target_value
-        if (mask := task_column == float(codes[value])).any()
+        mask for idx, mask in enumerate(masks.T) if idx != target_idx if mask.any()
     )
     if not source_masks:
         raise NoMeasurementsError(
