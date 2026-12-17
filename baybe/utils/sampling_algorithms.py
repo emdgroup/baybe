@@ -1,16 +1,21 @@
 """A collection of point sampling algorithms."""
 
+from __future__ import annotations
+
 import warnings
 from collections import Counter
 from collections.abc import Collection
 from enum import Enum
-from typing import Literal
+from typing import TYPE_CHECKING, Literal, assert_never
 
+import narwhals.stable.v2 as nw
 import numpy as np
-import pandas as pd
 
 from baybe.utils.basic import is_all_instance
 from baybe.utils.random import _make_random_seed
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
 
 class FPSInitialization(Enum):
@@ -197,11 +202,11 @@ class DiscreteSamplingMethod(Enum):
 
 
 def sample_numerical_df(
-    df: pd.DataFrame,
+    df: IntoDataFrameT,
     n_points: int,
     *,
     method: DiscreteSamplingMethod = DiscreteSamplingMethod.Random,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Sample data points from a numerical dataframe.
 
     If the requested amount of points is larger than the number of available points,
@@ -218,28 +223,29 @@ def sample_numerical_df(
 
     Raises:
         TypeError: If the provided dataframe has non-numerical content.
-        ValueError: When an invalid sampling method was provided.
+        AssertionError: If an invalid sampling method was provided.
     """
-    if any(df[col].dtype.kind not in "iufb" for col in df.columns):
+    df_nw = nw.from_native(df, eager_only=True)
+    if any(
+        not (dtype.is_integer() or dtype.is_float() or dtype == nw.Boolean)
+        for dtype in df_nw.schema.values()
+    ):
         raise TypeError(
             f"'{sample_numerical_df.__name__}' only supports purely numerical "
             f"dataframes."
         )
 
     # Split points in trivial and sampled parts
-    n_trivial, n_sampled = divmod(n_points, len(df))
+    n_trivial, n_sampled = divmod(n_points, len(df_nw))
 
-    ilocs = list(range(len(df))) * n_trivial
+    sampled_parts = [df_nw] * n_trivial
     if n_sampled > 0:
         if method is DiscreteSamplingMethod.FPS:
-            ilocs += farthest_point_sampling(df.values, n_sampled)
+            sampled = df_nw[farthest_point_sampling(df_nw.to_numpy(), n_sampled)]
         elif method is DiscreteSamplingMethod.Random:
-            ilocs += (
-                df.reset_index(drop=True)
-                .sample(n_sampled, random_state=_make_random_seed())
-                .index.tolist()
-            )
+            sampled = df_nw.sample(n=n_sampled, seed=_make_random_seed())
         else:
-            raise ValueError(f"Unrecognized sampling method: '{method}'.")
+            assert_never(method)
+        sampled_parts.append(sampled)
 
-    return df.iloc[ilocs]
+    return nw.concat(sampled_parts or [df_nw.head(0)], how="vertical").to_native()
