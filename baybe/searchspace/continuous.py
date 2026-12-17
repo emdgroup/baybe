@@ -39,7 +39,11 @@ from baybe.serialization.core import _CONSTRUCTOR_FIELD
 from baybe.settings import active_settings
 from baybe.utils.basic import flatten, to_tuple
 from baybe.utils.conversion import to_string
-from baybe.utils.dataframe import get_transform_objects, pretty_print_df
+from baybe.utils.dataframe import (
+    _df_with_backend,
+    get_transform_objects,
+    pretty_print_df,
+)
 from baybe.utils.random import _make_random_seed
 
 if TYPE_CHECKING:
@@ -699,8 +703,10 @@ class SubspaceContinuous(SerialMixin):
 
     def _sample_from_polytope_with_cardinality_constraints(
         self, batch_size: int
-    ) -> pd.DataFrame:
+    ) -> IntoDataFrame:
         """Draw random samples from a polytope with cardinality constraints."""
+        # TODO[narwhalify]: replace pandas shims
+
         if not self.constraints_cardinality:
             raise RuntimeError(
                 f"This method should not be called without any constraints of type "
@@ -753,11 +759,15 @@ class SubspaceContinuous(SerialMixin):
 
         # Combine the samples and fill in inactive parameters
         parameter_names = [p.name for p in self.parameters]
-        return (
+        result = (
             pd.concat(samples, ignore_index=True)
             .reindex(columns=parameter_names)
             .fillna(0.0)
         )
+        return _df_with_backend(
+            nw.from_native(result, eager_only=True),
+            active_settings.default_dataframe_backend,
+        ).to_native()
 
     def _sample_inactive_parameters(self, batch_size: int = 1) -> list[frozenset[str]]:
         """Sample inactive parameter configurations from the cardinality constraints."""
