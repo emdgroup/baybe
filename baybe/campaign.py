@@ -1173,7 +1173,7 @@ class Campaign(SerialMixin):
             configurations_nw = measurements
         else:
             configurations_nw = nw.from_native(configurations, eager_only=True)
-            validate_target_input(configurations_nw.to_pandas(), self.objective.targets)
+            validate_target_input(configurations, self.objective.targets)
 
         n_configs = len(configurations_nw)
 

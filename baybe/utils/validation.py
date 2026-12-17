@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 import narwhals.stable.v2 as nw
 import numpy as np
-import pandas as pd
 from attrs import Attribute
 
 from baybe.exceptions import IncompleteMeasurementsError, InvalidRowsError
@@ -153,7 +152,7 @@ non_inf_float = _make_restricted_float_validator(allow_nan=True, allow_inf=False
 """Validator for non-infinite floats."""
 
 
-def validate_target_input(data: pd.DataFrame, targets: Iterable[Target]) -> None:
+def validate_target_input(data: IntoDataFrame, targets: Iterable[Target]) -> None:
     """Validate input dataframe columns corresponding to targets.
 
     Args:
@@ -169,10 +168,11 @@ def validate_target_input(data: pd.DataFrame, targets: Iterable[Target]) -> None
     """
     from baybe.targets import BinaryTarget, NumericalTarget
 
-    if data.empty:
+    data_nw = nw.from_native(data, eager_only=True)
+    if data_nw.is_empty():
         raise ValueError("The provided input dataframe cannot be empty.")
 
-    if missing := {t.name for t in targets} - set(data.columns):
+    if missing := {t.name for t in targets} - set(data_nw.columns):
         raise ValueError(
             f"The input dataframe is missing columns for the following targets: "
             f"{missing}"
@@ -180,14 +180,15 @@ def validate_target_input(data: pd.DataFrame, targets: Iterable[Target]) -> None
 
     for t in targets:
         if isinstance(t, NumericalTarget):
-            if data[t.name].dtype.kind not in "iufb":
+            dtype = data_nw[t.name].dtype
+            if not (dtype.is_integer() or dtype.is_float() or dtype == nw.Boolean):
                 raise TypeError(
                     f"The numerical target '{t.name}' has non-numeric entries in the "
                     f"provided dataframe."
                 )
         elif isinstance(t, BinaryTarget):
             allowed = {t.failure_value, t.success_value, np.nan}
-            if invalid := set(data[t.name].unique()) - allowed:
+            if invalid := set(data_nw[t.name].unique()) - allowed:
                 raise ValueError(
                     f"The binary target '{t.name}' has invalid entries {invalid} "
                     f"in the provided dataframe. Allowed values are: {allowed}."
@@ -412,15 +413,16 @@ def preprocess_dataframe(
         allow_extra=allow_extra,
         allow_duplicates=True,
     )
-    df_pd = df_nw.to_pandas()
     if objective is not None:
         targets = objective.targets
-        validate_target_input(df_pd, targets)
+        validate_target_input(df, targets)
         validate_objective_input(df, objective)
     else:
         targets = ()
 
-    result_pd = normalize_input_dtypes(df_pd, [*searchspace.parameters, *targets])
+    result_pd = normalize_input_dtypes(
+        df_nw.to_pandas(), [*searchspace.parameters, *targets]
+    )
     return _df_with_backend(
         nw.from_native(result_pd, eager_only=True), df_nw.implementation
     ).to_native()

@@ -347,7 +347,7 @@ class Objective(ABC, SerialMixin):
             )
 
         nw_df = nw.from_native(configurations, eager_only=True)
-        validate_target_input(nw_df.to_pandas(), self.targets)
+        validate_target_input(configurations, self.targets)
 
         values = to_tensor(self.transform(configurations, allow_extra=True))
 
