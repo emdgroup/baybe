@@ -13,7 +13,6 @@ from functools import partial, reduce
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import narwhals.stable.v2 as nw
-import pandas as pd
 from attrs import Converter, define, field
 from attrs.converters import optional as optional_c
 from attrs.converters import pipe
@@ -77,6 +76,7 @@ if TYPE_CHECKING:
     from gpytorch.kernels import Kernel as GPyTorchKernel
     from gpytorch.likelihoods import Likelihood as GPyTorchLikelihood
     from gpytorch.means import Mean as GPyTorchMean
+    from narwhals.stable.v2.typing import IntoDataFrame
     from torch import Tensor
 
     from baybe.parameters.selectors import ParameterSelectorProtocol
@@ -358,7 +358,7 @@ class GaussianProcessSurrogate(Surrogate):
         self,
         searchspace: SearchSpace,
         objective: Objective,
-        measurements: pd.DataFrame,
+        measurements: IntoDataFrame,
     ) -> GPyTorchMean:
         """Create a GPyTorch mean module representing the surrogate's posterior mean.
 
