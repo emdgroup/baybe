@@ -43,7 +43,7 @@ from baybe.targets.binary import BinaryTarget
 from baybe.targets.numerical import NumericalTarget
 from baybe.transformations import IdentityTransformation
 from baybe.utils.basic import match_attributes
-from baybe.utils.dataframe import _df_with_backend, handle_missing_values, to_tensor
+from baybe.utils.dataframe import handle_missing_values, to_tensor
 
 _OPT_FIELD: None = object()  # type: ignore[assignment]
 """Sentinel value indicating optional acquisition function attributes."""
@@ -174,9 +174,10 @@ class BotorchAcquisitionFunctionBuilder(Generic[IntoDataFrameT]):
             ValueError: If no complete measurement exists.
         """
         target_names = [t.name for t in self.objective.targets]
-        measurements_nw = nw.from_native(self.measurements, eager_only=True)
         configurations = handle_missing_values(
-            measurements_nw.select(target_names).to_pandas(),
+            nw.from_native(self.measurements, eager_only=True)
+            .select(target_names)
+            .to_native(),
             target_names,
             drop=True,
         )
@@ -184,7 +185,7 @@ class BotorchAcquisitionFunctionBuilder(Generic[IntoDataFrameT]):
         # TODO: A smarter treatment might be possible in the case that not at least
         #  one complete measurement exists, e.g. by considering target bounds or other
         #  heuristics.
-        if configurations.empty:
+        if nw.from_native(configurations, eager_only=True).is_empty():
             raise IncompleteMeasurementsError(
                 f"For calculating a default reference point, at least one "
                 f"configuration must have a measured value for all targets. You can "
@@ -193,10 +194,7 @@ class BotorchAcquisitionFunctionBuilder(Generic[IntoDataFrameT]):
                 f"argument of '{self.acqf.__class__.__name__}' explicitly."
             )
 
-        return _df_with_backend(
-            nw.from_native(configurations, eager_only=True),
-            measurements_nw.implementation,
-        ).to_native()
+        return configurations
 
     def build(self) -> BoAcquisitionFunction:
         """Build the BoTorch acquisition function object."""
