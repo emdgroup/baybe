@@ -1079,14 +1079,12 @@ def _df_with_backend(obj: _SeriesOrFrameT, backend: IntoBackend, /) -> _SeriesOr
 def _df_equals(
     df1: nw.DataFrame | nw.LazyFrame, df2: nw.DataFrame | nw.LazyFrame, /
 ) -> bool:
-    """Check if two dataframes are exactly equal and use the same backend."""
-    if isinstance(df1, nw.LazyFrame) or isinstance(df2, nw.LazyFrame):
-        # TODO: This is a temporary workaround to avoid runtime errors while working on
-        #   the candidates framework but needs to be adressed in order to re-enable
-        #   recommendation caching (without having to materialize the lazy frames.)
-        return False
-
+    """Compare eager frames by value and lazy frames by native object identity."""
     # https://github.com/narwhals-dev/narwhals/issues/3715
+
+    if any((l1 := isinstance(df1, nw.LazyFrame), l2 := isinstance(df2, nw.LazyFrame))):
+        return l1 and l2 and df1.to_native() is df2.to_native()
+
     try:
         assert_frame_equal(df1, df2, check_exact=True)
         return True

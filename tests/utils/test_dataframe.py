@@ -1,6 +1,8 @@
 """Tests for dataframe utilities."""
 
 from contextlib import nullcontext
+from itertools import product
+from unittest.mock import patch
 
 import narwhals.stable.v2 as nw
 import numpy as np
@@ -15,12 +17,62 @@ from pytest import param
 from baybe.exceptions import InputDataTypeWarning
 from baybe.targets import BinaryTarget, NumericalTarget
 from baybe.utils.dataframe import (
+    _df_equals,
     _df_with_backend,
     _filter_by_dataframe,
     add_noise_to_perturb_degenerate_rows,
     handle_missing_values,
     normalize_input_dtypes,
 )
+
+
+def test_dataframe_equality():
+    """Compare all frame variants without executing lazy plans."""
+    pandas = pd.DataFrame({"x": [1]})
+    polars = pl.DataFrame({"x": [1]})
+    lazy = polars.lazy()
+
+    # Frames with the same label are expected to compare equal.
+    variants = {
+        "pandas": (pandas, "pandas original"),
+        "pandas_same_native": (pandas, "pandas original"),
+        "pandas_same_data": (pandas.copy(), "pandas original"),
+        "pandas_other_index": (pandas.set_axis([42]), "pandas original"),
+        "pandas_other_data": (pd.DataFrame({"x": [2]}), "pandas values"),
+        "pandas_other_dtype": (pd.DataFrame({"x": [1.0]}), "pandas float"),
+        "pandas_other_column": (pd.DataFrame({"y": [1]}), "pandas column"),
+        "pandas_other_rows": (pd.DataFrame({"x": [1, 2]}), "pandas rows"),
+        "polars": (polars, "polars original"),
+        "polars_same_native": (polars, "polars original"),
+        "polars_same_data": (pl.DataFrame({"x": [1]}), "polars original"),
+        "polars_other_data": (pl.DataFrame({"x": [2]}), "polars values"),
+        "polars_other_dtype": (pl.DataFrame({"x": [1.0]}), "polars float"),
+        "polars_other_column": (pl.DataFrame({"y": [1]}), "polars column"),
+        "polars_other_rows": (pl.DataFrame({"x": [1, 2]}), "polars rows"),
+        "lazy": (lazy, "lazy shared"),
+        "lazy_same_native": (lazy, "lazy shared"),
+        "lazy_same_data": (pl.DataFrame({"x": [1]}).lazy(), "lazy copy"),
+        "lazy_other_data": (pl.DataFrame({"x": [2]}).lazy(), "lazy values"),
+        "lazy_other_dtype": (pl.DataFrame({"x": [1.0]}).lazy(), "lazy float"),
+        "lazy_other_column": (pl.DataFrame({"y": [1]}).lazy(), "lazy column"),
+        "lazy_other_rows": (pl.DataFrame({"x": [1, 2]}).lazy(), "lazy rows"),
+    }
+    variants = {
+        name: (nw.from_native(frame), label)
+        for name, (frame, label) in variants.items()
+    }
+
+    with (
+        patch.object(nw.LazyFrame, "collect", side_effect=AssertionError),
+        patch.object(pl.LazyFrame, "collect", side_effect=AssertionError),
+    ):
+        for left_name, right_name in product(variants, repeat=2):
+            left, left_label = variants[left_name]
+            right, right_label = variants[right_name]
+            assert _df_equals(left, right) is (left_label == right_label), (
+                left_name,
+                right_name,
+            )
 
 
 @pytest.mark.parametrize(
