@@ -679,7 +679,7 @@ def _filter_by_dataframe(
 
 
 def pretty_print_df(
-    df: pd.DataFrame,
+    df: IntoDataFrame,
     max_rows: int | None = 6,
     max_columns: int | None = 4,
     max_colwidth: int | None = 16,
@@ -700,6 +700,12 @@ def pretty_print_df(
     Returns:
         The values to be printed as a str table.
     """
+    # TODO[narwhalify]: Decide how to print non-pandas dataframes / unify the printing
+    #    approach via narwhals / drop the function.
+
+    if not isinstance(df, pd.DataFrame):
+        return str(nw.from_native(df, eager_only=True).to_native())
+
     # Get custom str representation via pandas option_context
     with pd.option_context(
         "display.max_rows",
