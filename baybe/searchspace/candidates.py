@@ -5,12 +5,11 @@ from __future__ import annotations
 import gc
 import warnings
 from collections.abc import Collection
-from typing import Annotated, Protocol, assert_never, get_args, runtime_checkable
+from typing import Protocol, assert_never, get_args, runtime_checkable
 
 import narwhals.stable.v2 as nw
 from attr.validators import deep_iterable, instance_of, min_len
 from attrs import Attribute, cmp_using, define, evolve, field
-from cattrs import override as serialization_override
 from narwhals.stable.v2.dependencies import is_into_dataframe
 from narwhals.typing import LazyAllowed
 from typing_extensions import override
@@ -36,58 +35,6 @@ from baybe.utils.dataframe import (
     _validate_filter_types,
 )
 from baybe.utils.validation import validate_parameter_input
-
-
-@define
-class _CandidateCache:
-    """Cache the most recently generated candidate frame."""
-
-    @define(frozen=True)
-    class _Context:
-        """Context used for determining cache invalidation."""
-
-        backend: nw.Implementation
-        use_single_precision_numpy: bool
-        use_single_precision_dataframes: bool
-
-    _item: tuple[_Context, nw.LazyFrame] | None = field(
-        init=False, default=None, repr=False
-    )
-    """The cached frame and the settings under which it was generated."""
-
-    @property
-    def _context(self) -> _Context:
-        """The current settings affecting candidate generation."""
-        return self._Context(
-            backend=nw.Implementation.from_backend(
-                active_settings.default_dataframe_backend
-            ),
-            use_single_precision_numpy=active_settings.use_single_precision_numpy,
-            use_single_precision_dataframes=active_settings.use_single_precision_dataframes,
-        )
-
-    def get(self) -> nw.LazyFrame | None:
-        """Get the cached frame if it matches the current context."""
-        item = self._item
-        if item is None:
-            return None
-        context = self._context
-        if context != item[0] or context.backend in get_args(LazyAllowed):
-            self._item = None
-            return None
-        return item[1].collect().clone().lazy()
-
-    def set(self, frame: nw.LazyFrame) -> nw.LazyFrame:
-        """Cache and copy matching eager-backend frames; otherwise pass through."""
-        context = self._context
-        if (
-            context.backend in get_args(LazyAllowed)
-            or frame.implementation != context.backend
-        ):
-            self._item = None
-            return frame
-        self._item = (context, frame)
-        return frame.collect().clone().lazy()
 
 
 @runtime_checkable
@@ -224,11 +171,6 @@ class ProductCandidates(CandidatesProtocol):
     filters: tuple[Filter, ...] = field(default=(), converter=to_tuple)
     """Filters to apply to the Cartesian product."""
 
-    _cache: Annotated[_CandidateCache, serialization_override(omit=True)] = field(
-        factory=_CandidateCache, init=False, eq=False, repr=False
-    )
-    """Candidates cache for eager dataframe backends."""
-
     @filters.validator
     def _validate_filters(self, _: Attribute, value: tuple[Filter, ...]) -> None:  # noqa: DOC101, DOC103
         """Validate filters."""
@@ -289,12 +231,8 @@ class ProductCandidates(CandidatesProtocol):
             raise InfiniteSpaceError(
                 "Cannot generate all candidates from an infinite space."
             )
-        if (cached := self._cache.get()) is not None:
-            return cached
-        return self._cache.set(
-            _make_filtered_cartesian_product(
-                self.parameters, self.filters, backend=nw.Implementation.POLARS
-            )
+        return _make_filtered_cartesian_product(
+            self.parameters, self.filters, backend=nw.Implementation.POLARS
         )
 
 
