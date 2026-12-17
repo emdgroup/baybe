@@ -1,9 +1,12 @@
 """Validation functionality for search spaces."""
 
+from __future__ import annotations
+
 import warnings
 from collections.abc import Collection, Sequence
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 from exceptiongroup import ExceptionGroup
 
@@ -11,6 +14,9 @@ from baybe.exceptions import EmptySearchSpaceError, IncompatibilityError
 from baybe.parameters.base import Parameter, _EncodedDiscreteParameter
 from baybe.parameters.categorical import TaskParameter
 from baybe.utils.dataframe import get_transform_objects
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 _T = TypeVar("_T", bound=Parameter)
 
@@ -45,7 +51,7 @@ def validate_parameters(
 
 
 def validate_dataframe_active_values(
-    df: pd.DataFrame, /, parameters: Sequence[Parameter]
+    df: IntoDataFrame, /, parameters: Sequence[Parameter]
 ) -> None:
     """Validate a dataframe content against the active values of certain parameters.
 
@@ -58,11 +64,12 @@ def validate_dataframe_active_values(
             for each dataframe column with values outside the active values set of
             the corresponding parameter.
     """
+    df_nw = nw.from_native(df, eager_only=True)
     exceptions: list[IncompatibilityError] = []
 
     for param in parameters:
         if isinstance(param, _EncodedDiscreteParameter):
-            df_values = set(df[param.name])
+            df_values = set(df_nw[param.name])
             active_values = set(param.active_values)
             if invalid_values := df_values - active_values:
                 exceptions.append(
