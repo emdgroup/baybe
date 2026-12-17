@@ -789,28 +789,35 @@ def get_transform_objects(
 
 
 def transform_target_columns(
-    df: pd.DataFrame,
+    df: IntoDataFrameT,
     targets: Sequence[Target],
     /,
     *,
     allow_missing: bool = False,
     allow_extra: bool = False,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Transform the columns of a dataframe that correspond to objects of type :class:`~baybe.targets.base.Target`.
 
     For more details, see :func:`baybe.utils.dataframe.get_transform_objects`.
     """  # noqa: E501
-    # Extract the relevant part of the dataframe
     targets = get_transform_objects(
         df, targets, allow_missing=allow_missing, allow_extra=allow_extra
     )
-    transformed = df[[t.name for t in targets]].copy()
+    df_nw = nw.from_native(df, eager_only=True)
 
-    # Transform all targets individually
-    for target in targets:
-        transformed[target.name] = target.transform(df[target.name])
+    if not targets:
+        # select([]) would lose the pandas index, so we use drop instead
+        return df_nw.drop(df_nw.columns).clone().to_native()
 
-    return transformed
+    return (
+        df_nw.select([t.name for t in targets])
+        .with_columns(
+            nw.from_native(target.transform(df[target.name]), series_only=True)
+            for target in targets
+        )
+        .clone()
+        .to_native()
+    )
 
 
 def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
