@@ -98,7 +98,7 @@ class MemorySize:
         return bytes_to_human_readable(self.comp_rep_bytes)
 
 
-@define
+@define(frozen=True)
 class SubspaceDiscrete(SerialMixin):
     """Class for managing discrete subspaces.
 

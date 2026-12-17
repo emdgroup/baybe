@@ -60,7 +60,7 @@ class SearchSpaceType(Enum):
     """Flag for hybrid search spaces resp. compatibility with hybrid search spaces."""
 
 
-@define
+@define(frozen=True)
 class SearchSpace(SerialMixin):
     """Class for managing the overall search space.
 
@@ -615,7 +615,7 @@ class SearchSpace(SerialMixin):
         return _ReducedSearchSpace(discrete=discrete, continuous=continuous)
 
 
-@define(slots=False)
+@define(frozen=True, slots=False)
 class _ReducedSearchSpace(SearchSpace):
     """A lightweight search space exposing only parameter information.
 

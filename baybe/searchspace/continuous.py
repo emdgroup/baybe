@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 _MAX_CARDINALITY_SAMPLING_ATTEMPTS = 10_000
 
 
-@define(init=False)
+@define(init=False, frozen=True)
 class SubspaceContinuous(SerialMixin):
     """Class for managing continuous subspaces.
 
