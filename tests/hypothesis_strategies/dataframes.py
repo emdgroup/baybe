@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 from hypothesis.extra.pandas import column, data_frames, indexes
 
 from baybe.utils.dataframe import _df_with_backend
-from baybe.utils.validation import _INVALID_NAME_CHARACTER_CATEGORIES
+from baybe.utils.validation import INVALID_NAME_CHARACTER_CATEGORIES
 from tests.hypothesis_strategies.basic import finite_floats
 
 if TYPE_CHECKING:
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 # Text strategy excluding characters that cannot be used in dataframe column labels
 _safe_text = st.text(
-    alphabet=st.characters(exclude_categories=_INVALID_NAME_CHARACTER_CATEGORIES)
+    alphabet=st.characters(exclude_categories=INVALID_NAME_CHARACTER_CATEGORIES)
 )
 
 

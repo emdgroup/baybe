@@ -20,7 +20,7 @@ from baybe.parameters.numerical import (
 from baybe.parameters.substance import SubstanceEncoding, SubstanceParameter
 from baybe.settings import active_settings
 from baybe.utils.validation import (
-    _INVALID_NAME_CHARACTER_CATEGORIES,
+    INVALID_NAME_CHARACTER_CATEGORIES,
     _is_column_pattern,
 )
 from tests.hypothesis_strategies.basic import finite_floats
@@ -34,7 +34,7 @@ decorrelations = st.one_of(
 """A strategy that generates decorrelation settings."""
 
 parameter_names = st.text(
-    alphabet=st.characters(exclude_categories=_INVALID_NAME_CHARACTER_CATEGORIES),
+    alphabet=st.characters(exclude_categories=INVALID_NAME_CHARACTER_CATEGORIES),
     min_size=1,
 ).filter(lambda name: not _is_column_pattern(name))
 """A strategy that generates parameter names."""

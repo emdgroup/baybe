@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from baybe.targets.base import Target
 
 
-_INVALID_NAME_CHARACTER_CATEGORIES: tuple[str, ...] = ("Cc", "Cs")
+INVALID_NAME_CHARACTER_CATEGORIES: tuple[str, ...] = ("Cc", "Cs")
 """Unicode categories of characters that are not allowed in names.
 
 ``Cc`` covers control characters (including the NUL character) and ``Cs`` covers
@@ -65,7 +65,7 @@ def validate_name(  # noqa: DOC101, DOC103
 
     * Empty names.
     * Names containing characters from the Unicode categories listed in
-      ``_INVALID_NAME_CHARACTER_CATEGORIES``, such as the NUL character, which
+      :data:`INVALID_NAME_CHARACTER_CATEGORIES`, such as the NUL character, which
       cannot be exchanged between backends.
     * The name ``*`` and names starting with ``^`` and ending with ``$``, which
       `polars <https://pola.rs/>`_ interprets as column patterns instead of literal
@@ -84,14 +84,14 @@ def validate_name(  # noqa: DOC101, DOC103
         {
             c
             for c in value
-            if unicodedata.category(c) in _INVALID_NAME_CHARACTER_CATEGORIES
+            if unicodedata.category(c) in INVALID_NAME_CHARACTER_CATEGORIES
         }
     ):
         raise ValueError(
             f"{prefix} because it contains characters that cannot be used in "
             f"dataframe column labels: {invalid}. Characters from the following "
             f"Unicode categories are not allowed: "
-            f"{_INVALID_NAME_CHARACTER_CATEGORIES}."
+            f"{INVALID_NAME_CHARACTER_CATEGORIES}."
         )
     if _is_column_pattern(value):
         raise ValueError(
