@@ -4,38 +4,239 @@ from __future__ import annotations
 
 import functools
 import warnings
-from collections.abc import Callable, Collection, Iterable, Sequence
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    TypeAlias,
+    TypeVar,
+    overload,
+)
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
-from typing_extensions import assert_never
+from narwhals.stable.v2.dependencies import is_into_dataframe, is_into_lazyframe
+from narwhals.stable.v2.typing import IntoDataFrame, IntoSeries
+from narwhals.testing import assert_frame_equal
 
-from baybe.exceptions import InputDataTypeWarning, SearchSpaceMatchWarning
-from baybe.parameters.base import DiscreteParameter, Parameter
+from baybe.constraints.base import DiscreteFilteringConstraint
+from baybe.exceptions import DataFrameBackendError, InputDataTypeWarning
+from baybe.serialization import converter
 from baybe.settings import active_settings
+from baybe.utils._types import _NarwhalsFrame
 
 if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import (
+        FrameT,
+        IntoFrame,
+        IntoFrameT,
+    )
+    from narwhals.typing import IntoBackend
     from torch import Tensor
 
+    from baybe.parameters.base import Parameter
     from baybe.targets.base import Target
 
     _T = TypeVar("_T", bound=Parameter | Target)
     _ArrayLike = TypeVar("_ArrayLike", np.ndarray, Tensor)
 
-_ConvertibleToTensor = int | float | np.ndarray | pd.Series | pd.DataFrame
+    _IntoTensor: TypeAlias = (
+        int | float | np.ndarray | nw.Series | nw.DataFrame | IntoSeries | IntoDataFrame
+    )
+
+Filter: TypeAlias = nw.Expr | DiscreteFilteringConstraint | IntoDataFrame
+"""A criterion for filtering a dataframe.
+
+* :class:`narwhals.stable.v2.Expr`: A Boolean expression.
+* :class:`~baybe.constraints.base.DiscreteFilteringConstraint`: Applies the
+  constraint's validity criterion.
+* A dataframe (:class:`~narwhals.stable.v2.typing.IntoDataFrame`): Selects
+  rows whose values match a row of the given dataframe in all of its
+  columns (semi-join semantics). Must use the same dataframe backend as
+  the filtered frame.
+"""
+
+_SeriesOrFrameT = TypeVar("_SeriesOrFrameT", nw.Series, nw.DataFrame)
+
+
+def _to_narwhals_frame(dataframe: IntoFrame | _NarwhalsFrame, /) -> _NarwhalsFrame:
+    """Convert a native frame to a Narwhals frame, resetting any pandas index."""
+    if isinstance(dataframe, (nw.DataFrame, nw.LazyFrame)):
+        frame = dataframe
+    else:
+        frame = nw.from_native(dataframe)
+    return nw.maybe_reset_index(frame)
+
+
+# TODO: https://github.com/emdgroup/baybe/issues/974
+#  Replace this temporary join-key workaround when proper dtype compatibility and
+#  coercion semantics have been defined
+def _join_with_aligned_dtypes(
+    left: nw.LazyFrame,
+    right: nw.LazyFrame,
+    columns: Sequence[str],
+    /,
+    *,
+    how: Literal["semi", "anti", "inner"],
+) -> nw.LazyFrame:
+    """Join frames with compatible key dtypes, preserving categorical columns.
+
+    Args:
+        left: The left side of the join.
+        right: The right side of the join.
+        columns: The join key columns.
+        how: The join strategy.
+
+    Returns:
+        The joined lazyframe.
+
+    Raises:
+        ValueError: If a join key has incompatible dtypes.
+    """
+    left_schema = left.collect_schema()
+    right_schema = right.collect_schema()
+    float_casts: dict[str, type[nw.dtypes.NumericType]] = {}
+    right_casts: dict[str, nw.dtypes.DType] = {}
+    used_names = set(left_schema.names()) | set(right_schema.names())
+    keys = list(columns)
+    temporary_keys = []
+
+    for i, column in enumerate(columns):
+        if column not in left_schema or column not in right_schema:
+            continue
+
+        left_dtype = left_schema[column]
+        right_dtype = right_schema[column]
+        if left_dtype == right_dtype:
+            continue
+
+        if (left_dtype.is_integer() and right_dtype.is_float()) or (
+            left_dtype.is_float() and right_dtype.is_integer()
+        ):
+            float_casts[column] = active_settings.DTypeFloatDataFrame
+        elif left_dtype.is_numeric() and right_dtype.is_numeric():
+            right_casts[column] = left_dtype
+        elif isinstance(
+            left_dtype, (nw.String, nw.Categorical, nw.Enum)
+        ) and isinstance(right_dtype, (nw.String, nw.Categorical, nw.Enum)):
+            key = f"__baybe_join_key_{i}"
+            while key in used_names:
+                key += "_"
+            used_names.add(key)
+            keys[i] = key
+            temporary_keys.append(key)
+            left = left.with_columns(nw.col(column).cast(nw.Categorical).alias(key))
+            right = right.with_columns(
+                nw.col(column).cast(nw.Categorical).alias(key)
+            ).drop(column)
+        else:
+            raise ValueError(
+                f"Join key {column!r} has incompatible dtypes: "
+                f"{left_dtype} and {right_dtype}."
+            )
+
+    if float_casts:
+        left = left.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in float_casts.items()
+        )
+        right = right.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in float_casts.items()
+        )
+    if right_casts:
+        right = right.with_columns(
+            nw.col(column).cast(dtype).alias(column)
+            for column, dtype in right_casts.items()
+        )
+
+    return left.join(right, on=keys, how=how).drop(*temporary_keys)
+
+
+def _unstructure_filter(filter_: Filter, /) -> dict[str, Any]:
+    """Unstructure a serializable filter.
+
+    Args:
+        filter_: The filter to unstructure.
+
+    Raises:
+        ValueError: If the given filter is not serializable.
+
+    Returns:
+        The unstructured filter.
+    """
+    # IMPROVE: Generalize to other union members such as nw.Expr:
+    #     https://github.com/narwhals-dev/narwhals/issues/2704
+    if not isinstance(filter_, DiscreteFilteringConstraint):
+        raise ValueError(
+            f"Only '{DiscreteFilteringConstraint.__name__}' filters can be serialized, "
+            f"but received: {filter_!r}."
+        )
+    return converter.unstructure(filter_, unstructure_as=DiscreteFilteringConstraint)
+
+
+def _structure_filter(data: dict[str, Any], _) -> DiscreteFilteringConstraint:
+    """Structure a serialized filter.
+
+    Args:
+        data: The serialized filter.
+
+    Returns:
+        The structured filter.
+    """
+    return converter.structure(data, DiscreteFilteringConstraint)
+
+
+converter.register_unstructure_hook(Filter, _unstructure_filter)
+converter.register_structure_hook(Filter, _structure_filter)
+
+
+def _is_filter(x: Any, /) -> bool:
+    """Determine whether an object can be used as a dataframe filter."""
+    return isinstance(x, nw.Expr | DiscreteFilteringConstraint) or is_into_dataframe(x)
+
+
+def _partition_filters(
+    filters: Sequence[Filter], /
+) -> tuple[list[Filter], list[Filter]]:
+    """Partition filters for row-wise-first application, preserving group order."""
+    rowwise: list[Filter] = []
+    other: list[Filter] = []
+    for filter_ in filters:
+        if (
+            isinstance(filter_, DiscreteFilteringConstraint) and filter_._is_rowwise
+        ) or is_into_dataframe(filter_):
+            rowwise.append(filter_)
+        else:
+            other.append(filter_)
+    return rowwise, other
+
+
+def _validate_filter_types(*filters: Filter) -> None:
+    """Raise if any of the given objects cannot be used as a filter criterion.
+
+    Args:
+        *filters: The filter criteria to validate.
+
+    Raises:
+        TypeError: If at least one of the objects is not a valid filter criterion.
+    """
+    if invalid := [filter_ for filter_ in filters if not _is_filter(filter_)]:
+        raise TypeError(f"Invalid arguments provided as 'filters': {invalid!r}.")
 
 
 @overload
-def to_tensor(x: _ConvertibleToTensor, /) -> Tensor: ...
+def to_tensor(x: _IntoTensor, /) -> Tensor: ...
 
 
 @overload
-def to_tensor(*x: _ConvertibleToTensor) -> tuple[Tensor, ...]: ...
+def to_tensor(*x: _IntoTensor) -> tuple[Tensor, ...]: ...
 
 
-def to_tensor(*x: _ConvertibleToTensor) -> Tensor | tuple[Tensor, ...]:
-    """Convert ints, floats, numpy arrays and pandas series/dataframes to tensors.
+def to_tensor(*x: _IntoTensor) -> Tensor | tuple[Tensor, ...]:
+    """Convert ints, floats, numpy arrays and series/dataframes to tensors.
 
     Args:
         *x: The int(s)/float(s)/array(s)/series/dataframe(s) to be converted.
@@ -51,9 +252,11 @@ def to_tensor(*x: _ConvertibleToTensor) -> Tensor | tuple[Tensor, ...]:
 
     from baybe.utils.torch import torch_to_numpy_dtype_mapping
 
-    numpy_dtype = torch_to_numpy_dtype_mapping[active_settings.DTypeFloatTorch]
+    torch_dtype = active_settings.DTypeFloatTorch
+    nw_dtype = nw.Float32 if torch_dtype == torch.float32 else nw.Float64
+    numpy_dtype = torch_to_numpy_dtype_mapping[torch_dtype]
 
-    def _convert(x: _ConvertibleToTensor, /) -> Tensor:
+    def _convert(x: _IntoTensor, /) -> Tensor:
         match x:
             case int() | float():
                 return torch.tensor(x, dtype=active_settings.DTypeFloatTorch)
@@ -65,22 +268,14 @@ def to_tensor(*x: _ConvertibleToTensor) -> Tensor | tuple[Tensor, ...]:
                 if not x.flags.writeable:
                     x = x.copy()
                 tensor = torch.from_numpy(x)
-            case pd.Series() | pd.DataFrame():
-                # We already coerce to the target dtype during the dataframe-to-numpy
-                # conversion since this step might otherwise return an array of type
-                # `object` in case of mixed column types, which would cause the
-                # subsequent numpy-to-torch conversion to fail. This happens, for
-                # example, when the dataframe contains Boolean and integer columns.
-
-                # tensors with negative strides are not supported by PyTorch
-                fix_strides = any(s < 0 for s in x.to_numpy().strides)
-                array = x.to_numpy(numpy_dtype, copy=fix_strides)
-                # Copy if read-only (possible under pandas 3 Copy-on-Write)
-                if not array.flags.writeable:
-                    array = array.copy()
-                tensor = torch.from_numpy(array)
+            case nw.DataFrame():
+                return _convert(x.select(nw.all().cast(nw_dtype)).to_numpy())
+            case nw.Series():
+                return _convert(x.cast(nw_dtype).to_numpy())
+            case _ if is_into_lazyframe(x):
+                raise TypeError("Lazy frames are not supported. Collect them first.")
             case _:
-                assert_never(x)
+                return _convert(nw.from_native(x, allow_series=True, eager_only=True))
 
         # The `contiguous` call brings us closest to getting reproducible
         # results downstream in the torch ecosystem
@@ -201,6 +396,7 @@ def create_fake_input(
     Raises:
         ValueError: If less than one row was requested.
     """
+    from baybe.parameters.base import DiscreteParameter
     from baybe.parameters.numerical import NumericalContinuousParameter
 
     # Assert at least one fake entry is being generated
@@ -364,122 +560,122 @@ def add_noise_to_perturb_degenerate_rows(
     return df
 
 
-def fuzzy_row_match(
-    left_df: pd.DataFrame,
-    right_df: pd.DataFrame,
-    parameters: Sequence[Parameter],
+def _filter_by_dataframe(
+    left: FrameT,
+    right: nw.DataFrame,
+    /,
+    tolerances: dict[str, float] | None = None,
     *,
-    keep_unmatched: bool = False,
-) -> pd.Index:
-    """Match rows of the right dataframe to rows of the left dataframe.
+    exclude: bool = False,
+) -> FrameT:
+    """Filter a frame by matching dataframe rows.
 
-    This is useful for matching measurements to entries in the search space, e.g. to
-    detect which ones have been measured. For categorical parameters, there needs to be
-    an exact match with any of the allowed values. For numerical parameters, the points
-    with the smallest deviation are considered.
-
-    Note:
-        This function assumes that the dataframes contain only allowed values as
-        specified in the parameter objects. No further validation to assert this is
-        done.
+    Columns with a tolerance match when their absolute deviation is within that
+    tolerance. All other columns require an exact match.
 
     Args:
-        left_df: The data that serves as lookup reference.
-        right_df: The data that is checked for matching rows in the left dataframe.
-        parameters: Parameter objects that identify the relevant column names and how
-            matching is performed.
-        keep_unmatched: If ``True``, return one index per row of ``right_df``, with
-            missing indices for unmatched rows. Otherwise, omit unmatched rows.
+        left: The frame to filter.
+        right: The dataframe containing values to match.
+        tolerances: Optional absolute matching tolerances by column.
+        exclude: Whether to exclude matches instead of keeping them.
 
     Returns:
-        The indices of the matching rows in ``left_df``, in the order of the rows in
-        ``right_df``. If ``keep_unmatched`` is ``True``, unmatched rows have missing
-        indices, including when ``left_df`` is empty.
+        The filtered frame.
 
     Raises:
-        ValueError: If either ``left_df`` or ``right_df`` does not contain columns for
-            each entry in parameters.
+        DataFrameBackendError: If the dataframes use different backends.
+        ValueError: If the right dataframe has no columns.
+        ValueError: If a right dataframe column is missing from the left frame.
+        ValueError: If a column with a specified tolerance is missing from either frame.
+        ValueError: If a column with a specified tolerance in either frame has a
+            non-numeric dtype.
     """
-    # Separate columns types
-    cat_cols = {p.name for p in parameters if (not p.is_numerical and p.is_discrete)}
-    num_cols = {p.name for p in parameters if (p.is_numerical and p.is_discrete)}
-    non_discrete_cols = {p.name for p in parameters if not p.is_discrete}
+    left_backend = nw.get_native_namespace(left)
+    right_backend = nw.get_native_namespace(right)
+    if left_backend != right_backend:
+        raise DataFrameBackendError(
+            f"The dataframe passed as a filter uses the '{right_backend.__name__}' "
+            f"backend, but the filtered frame uses '{left_backend.__name__}'. Convert "
+            "the filter dataframe to the matching backend before passing it."
+        )
+    columns = set(right.columns)
+    if not columns:
+        raise ValueError("The right dataframe must have at least one column.")
 
-    # Assert that all parameters appear in the given dataframes
-    if diff := (cat_cols | num_cols).difference(left_df.columns):
+    left_schema = left.collect_schema()
+    if missing := columns - set(left_schema.names()):
         raise ValueError(
-            f"For fuzzy row matching, all discrete parameters need to have a "
-            f"corresponding column in the left dataframe. Parameters not found: {diff})"
+            f"The right dataframe contains columns missing from the left: {missing}"
         )
-    if diff := (cat_cols | num_cols).difference(right_df.columns):
+
+    tolerances = {} if tolerances is None else tolerances
+    if missing := set(tolerances) - columns:
         raise ValueError(
-            f"For fuzzy row matching, all discrete parameters need to have a "
-            f"corresponding column in the right dataframe. Parameters not found: "
-            f"{diff})"
+            "Columns with specified tolerances must be present in both the filtered "
+            f"frame and the matching dataframe. Missing columns: {missing}"
         )
 
-    provided_cols = {p.name for p in parameters}
-    allowed_cols = cat_cols | num_cols | non_discrete_cols
-    assert allowed_cols == provided_cols, (
-        f"There are parameter types that would be silently ignored: "
-        f"{provided_cols.difference(allowed_cols)}"
-    )
+    how = "anti" if exclude else "semi"
+    if not tolerances:
+        result = _join_with_aligned_dtypes(
+            left.lazy(), right.lazy(), right.columns, how=how
+        )
+        return result if isinstance(left, nw.LazyFrame) else result.collect()
 
-    if keep_unmatched and left_df.empty:
-        return pd.Index([np.nan] * len(right_df), dtype=object)
-
-    # Ensure the dtype consistency in the dataframes
-    left_df = normalize_input_dtypes(left_df, parameters)
-    right_df = normalize_input_dtypes(right_df, parameters)
-
-    # Initialize the match matrix. We will later filter it down using other
-    # matrices (representing the matches for individual parameters) via logical 'and'.
-    match_matrix = pd.DataFrame(
-        True, index=right_df.index, columns=left_df.index, dtype=bool
-    )
-
-    # Match categorical parameters
-    for col in cat_cols:
-        # Per categorical parameter, this identifies matches between all elements of
-        # left and right and stores them in a matrix.
-        match_matrix &= (
-            np.asarray(right_df[col])[:, None] == np.asarray(left_df[col])[None, :]
+    if non_numeric := sorted(
+        column for column in tolerances if not left_schema[column].is_numeric()
+    ):
+        raise ValueError(
+            f"Columns with matching tolerances must be numerical in the filtered "
+            f"frame: {non_numeric}."
         )
 
-    # Match numerical parameters
-    for col in num_cols:
-        # Compute absolute differences and find the minimum difference
-        abs_diff = np.abs(
-            np.asarray(right_df[col])[:, None] - np.asarray(left_df[col])[None, :]
-        )
-        min_diff = abs_diff.min(axis=1, keepdims=True)
-        match_matrix &= abs_diff == min_diff
+    if right.is_empty():
+        return left if exclude else left.head(0)
 
-    # Find the matching indices. If a right row is not matched to any of the rows in
-    # left, idxmax would return the first index of left_df. Hence, unmatched rows must
-    # be identified separately, either to mark their indices as missing or omit them.
-    matched_indices = pd.Index(match_matrix.idxmax(axis=1).values)
-    mask_no_match = ~match_matrix.any(axis=1)
-    if keep_unmatched:
-        if mask_no_match.any():
-            # Preserve stored labels rather than coercing integer indices to floats.
-            matched_indices = matched_indices.astype(object).where(
-                ~mask_no_match, np.nan
-            )
+    right_schema = right.schema
+    if non_numeric := sorted(
+        column for column in tolerances if not right_schema[column].is_numeric()
+    ):
+        raise ValueError(
+            f"Columns with matching tolerances must be numerical in the matching "
+            f"dataframe: {non_numeric}."
+        )
+
+    fuzzy_cols = set(tolerances)
+    exact_cols = columns - fuzzy_cols
+
+    def tolerance_match(other: Mapping[str, Any], /) -> nw.Expr:
+        """Make an expression checking whether all fuzzy columns match ``other``."""
+        return nw.all_horizontal(
+            *(
+                (nw.col(col) - other[col]).abs() <= tolerances[col]
+                for col in fuzzy_cols
+            ),
+            ignore_nulls=True,
+        )
+
+    left_lazy = left.lazy()
+    if exact_cols:
+        joined = _join_with_aligned_dtypes(
+            left_lazy, right.lazy(), list(exact_cols), how="inner"
+        )
+        joined = joined.filter(
+            tolerance_match({col: nw.col(f"{col}_right") for col in fuzzy_cols})
+        )
+        matched = joined.select(list(columns)).unique()
+        result = _join_with_aligned_dtypes(left_lazy, matched, list(columns), how=how)
     else:
-        matched_indices = matched_indices[~mask_no_match]
+        # IMPROVE: This creates one expression per matching row. When candidates use
+        #   discrete parameter values, measurements could be matched to those values
+        #   within tolerance before filtering, allowing an exact join instead.
+        row_exprs = [tolerance_match(row) for row in right.iter_rows(named=True)]
+        matching = nw.any_horizontal(*row_exprs, ignore_nulls=True)
+        result = left_lazy.filter(~matching if exclude else matching)
 
-    mask_multiple_matches = match_matrix.sum(axis=1) > 1
-    if multiple_match_indices := right_df.index[mask_multiple_matches].tolist():
-        w = SearchSpaceMatchWarning(
-            f"Some input rows have multiple matches with the search space. "
-            f"Matching only first occurrence for these rows. Indices with multiple "
-            f"matches: {multiple_match_indices}",
-            right_df.loc[multiple_match_indices],
-        )
-        warnings.warn(w)
-
-    return matched_indices
+    if isinstance(left, nw.LazyFrame):
+        return result
+    return result.collect()
 
 
 def pretty_print_df(
@@ -529,7 +725,7 @@ def pretty_print_df(
 
 
 def get_transform_objects(
-    df: pd.DataFrame,
+    df: IntoDataFrame,
     objects: Sequence[_T],
     /,
     *,
@@ -559,23 +755,24 @@ def get_transform_objects(
     Returns:
         The (subset of) objects that need to be considered for the transformation.
     """
+    columns = set(df.columns)
     names = [p.name for p in objects]
 
-    if (not allow_missing) and (missing := set(names) - set(df)):  # type: ignore[arg-type]
+    if (not allow_missing) and (missing := set(names) - columns):
         raise ValueError(
             f"The object(s) named {missing} cannot be matched against "
             f"the provided dataframe. If you want to transform a subset of "
-            f"columns, explicitly set `allow_missing=True`."
+            f"columns, explicitly set 'allow_missing=True'."
         )
 
-    if (not allow_extra) and (extra := set(df) - set(names)):
+    if (not allow_extra) and (extra := columns - set(names)):
         raise ValueError(
             f"The provided dataframe column(s) {extra} cannot be matched against "
             f"the given objects. If you want to transform a dataframe "
-            f"with additional columns, explicitly set `allow_extra=True'."
+            f"with additional columns, explicitly set 'allow_extra=True'."
         )
 
-    return [p for p in objects if p.name in df]
+    return [p for p in objects if p.name in columns]
 
 
 def transform_target_columns(
@@ -603,83 +800,69 @@ def transform_target_columns(
     return transformed
 
 
-def filter_df(
-    df: pd.DataFrame, /, to_keep: pd.DataFrame, complement: bool = False
-) -> pd.DataFrame:
-    """Filter a dataframe based on a second dataframe defining filtering conditions.
-
-    Filtering is done via a join (see ``complement`` argument for details) between the
-    input dataframe and the filter dataframe.
+def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
+    """Narrow a lazyframe down to the rows matching a filter criterion.
 
     Args:
-        df: The dataframe to be filtered.
-        to_keep: The dataframe defining the filtering conditions. By default
-            (see ``complement`` argument), it defines the rows to be kept in the sense
-            of an inner join.
-        complement: If ``False``, the filter dataframe determines the rows to be kept
-            (i.e. selection via inner join). If ``True``, the filtering mechanism is
-            inverted so that the complement set of rows is kept (i.e. selection
-            via anti-join).
+        lf: The lazyframe to be filtered.
+        filter_: The filter criterion.
 
     Returns:
-        A new dataframe containing the result of the filtering process.
+        The filtered lazyframe.
 
-    Examples:
-        >>> df = pd.DataFrame(
-        ...         [[0, "a"], [0, "b"], [1, "a"], [1, "b"]],
-        ...         columns=["num", "cat"]
-        ... )
-        >>> df
-           num cat
-        0    0   a
-        1    0   b
-        2    1   a
-        3    1   b
-
-        >>> filter_df(df, pd.DataFrame([0], columns=["num"]), complement=False)
-           num cat
-        0    0   a
-        1    0   b
-
-        >>> filter_df(df, pd.DataFrame([0], columns=["num"]), complement=True)
-           num cat
-        2    1   a
-        3    1   b
-
-        >>> filter_df(df, pd.DataFrame(), complement=True)
-           num cat
-        0    0   a
-        1    0   b
-        2    1   a
-        3    1   b
-
-        >>> filter_df(df, pd.DataFrame(), complement=False)
-        Empty DataFrame
-        Columns: [num, cat]
-        Index: []
-
+    Raises:
+        TypeError: If the filter criterion cannot be interpreted as a filter or if a
+            filter expression does not evaluate to a single Boolean column.
     """
-    # Handle special case of empty filter
-    if to_keep.empty:
-        return df if complement else pd.DataFrame(columns=df.columns)
+    match filter_:
+        case nw.Expr():
+            # Narwhals does not enforce that the expression evaluates to a single
+            # Boolean column, and the backends disagree on what happens otherwise:
+            # Polars silently casts to truthiness, whereas pandas raises a `KeyError`.
+            dtypes = lf.select(filter_).collect_schema().dtypes()
+            if dtypes != [nw.Boolean]:
+                raise TypeError(
+                    f"The filter expression must evaluate to a single Boolean column, "
+                    f"but it evaluates to {len(dtypes)} column(s) of type {dtypes}."
+                )
+            return lf.filter(filter_)
 
-    # Remember original index name
-    index_name = df.index.name
+        case DiscreteFilteringConstraint():
+            return filter_._filter(lf)
 
-    # Identify rows to be dropped
-    out = pd.merge(
-        df.reset_index(names="_df_index"), to_keep, how="left", indicator=True
-    ).set_index("_df_index")
-    to_drop = out["_merge"] == ("both" if complement else "left_only")
+        case _ if is_into_dataframe(filter_):
+            return _filter_by_dataframe(lf, nw.from_native(filter_, eager_only=True))
 
-    # Drop the points
-    out.drop(index=out[to_drop].index, inplace=True)
-    out.drop("_merge", axis=1, inplace=True)
+        case _:
+            raise TypeError(
+                f"'{filter_!r}' of type '{type(filter_).__name__}' cannot be used as "
+                f"a filter. See '{Filter}' for the supported types."
+            )
 
-    # Restore original index name
-    out.index.name = index_name
 
-    return out
+def _filter_dataframe(
+    lf: nw.LazyFrame, /, *filters: Filter, exclude: bool = False
+) -> nw.LazyFrame:
+    """Filter a lazyframe based on one or more filter criteria.
+
+    Multiple filters are combined conjunctively (logical AND), mirroring
+    :meth:`narwhals.stable.v2.LazyFrame.filter`. Row-wise filters are applied first,
+    followed by the other filters. The provided order is preserved within each group.
+
+    Args:
+        lf: The lazyframe to be filtered.
+        *filters: One or more filter criteria.
+        exclude: If ``True``, exclude rows matching all given filters. Otherwise,
+            keep only the matching rows.
+
+    Returns:
+        The filtered lazyframe.
+    """
+    rowwise, other = _partition_filters(filters)
+    matched = functools.reduce(_apply_filter, [*rowwise, *other], lf)
+    if not exclude:
+        return matched
+    return _join_with_aligned_dtypes(lf, matched, lf.columns, how="anti")
 
 
 def arrays_to_dataframes(
@@ -765,8 +948,8 @@ def handle_missing_values(
 
 
 def normalize_input_dtypes(
-    df: pd.DataFrame, objects: Iterable[Parameter | Target], /
-) -> pd.DataFrame:
+    df: IntoFrameT, objects: Iterable[Parameter | Target], /
+) -> IntoFrameT:
     """Ensure that the input dataframe has the expected dtypes for all columns.
 
     Args:
@@ -780,28 +963,28 @@ def normalize_input_dtypes(
 
     def needs_float_dtype(obj) -> bool:
         """Check if the object requires float dtype column representation."""
+        from baybe.parameters.base import Parameter
         from baybe.targets.numerical import NumericalTarget
 
         return (isinstance(obj, Parameter) and obj.is_numerical) or isinstance(
             obj, NumericalTarget
         )
 
+    df_nw = nw.from_native(df)
+    schema = df_nw.collect_schema()
+
     # Find columns that need conversion to float
     cols_to_convert = [
         o.name
         for o in objects
-        if needs_float_dtype(o)
-        and o.name in df.columns
-        and not pd.api.types.is_float_dtype(df[o.name])
+        if needs_float_dtype(o) and o.name in schema and not schema[o.name].is_float()
     ]
 
     if not cols_to_convert:
         return df
 
     # Warn only about truly problematic types (not integers)
-    warn_cols = [
-        col for col in cols_to_convert if not pd.api.types.is_integer_dtype(df[col])
-    ]
+    warn_cols = [col for col in cols_to_convert if not schema[col].is_integer()]
     if warn_cols:
         warnings.warn(
             f"The following columns have unexpected data types: {warn_cols}. "
@@ -809,7 +992,101 @@ def normalize_input_dtypes(
             InputDataTypeWarning,
         )
 
-    df = df.copy()
-    for col in cols_to_convert:
-        df[col] = df[col].astype(active_settings.DTypeFloatNumpy)
-    return df
+    float_dtype = active_settings.DTypeFloatDataFrame
+    return df_nw.cast({col: float_dtype for col in cols_to_convert}).to_native()
+
+
+def _infer_backend(*frames: IntoFrame | None) -> IntoBackend:
+    """Infer the dataframe backend from the first non-``None`` frame.
+
+    Falls back to :attr:`~baybe.settings.Settings.default_dataframe_backend` if all
+    provided frames are ``None``.
+
+    Args:
+        *frames: The frames to inspect. Accepts both eager and lazy frames.
+            Any of them may be ``None``.
+
+    Returns:
+        The inferred backend.
+    """
+    for frame in frames:
+        if frame is not None:
+            return nw.get_native_namespace(frame)
+    return active_settings.default_dataframe_backend
+
+
+def _copy_index(
+    output: _SeriesOrFrameT, source: nw.DataFrame | nw.Series, /
+) -> _SeriesOrFrameT:
+    """Copy the pandas index from one series/dataframe to another.
+
+    For non-pandas backends this is a no-op, since they have no index concept.
+
+    Args:
+        output: The narwhals Series or DataFrame to copy the index onto.
+        source: The narwhals Series or DataFrame whose index is to be copied.
+
+    Returns:
+        The output with the index copied from the source.
+    """
+    # TODO: Replace once built-in solution is available
+    # https://github.com/narwhals-dev/narwhals/issues/3693
+    # https://github.com/narwhals-dev/narwhals/issues/3864
+    if (index := nw.maybe_get_index(source)) is not None:
+        return nw.maybe_set_index(
+            output, index=nw.from_native(pd.Series(index), series_only=True)
+        )
+    return output
+
+
+def _df_with_backend(obj: _SeriesOrFrameT, backend: IntoBackend, /) -> _SeriesOrFrameT:
+    """Convert a narwhals Series/DataFrame to a different native backend.
+
+    Args:
+        obj: The narwhals Series/DataFrame to convert.
+        backend: The target backend to convert to.
+
+    Returns:
+        The input object converted to the specified backend.
+    """
+    # TODO: Replace once built-in solution is available
+    # https://github.com/narwhals-dev/narwhals/issues/3812
+
+    incoming = nw.Implementation.from_backend(nw.get_native_namespace(obj))
+    target = nw.Implementation.from_backend(backend)
+    if incoming == target:
+        return obj
+
+    if {incoming, target} == {nw.Implementation.PANDAS, nw.Implementation.POLARS}:
+        import polars as pl
+
+        native_obj = obj.to_native()
+        if incoming == nw.Implementation.POLARS:
+            converted = native_obj.to_pandas()
+        else:
+            converted = pl.from_pandas(native_obj, rechunk=False)
+
+        if isinstance(obj, nw.Series):
+            return nw.from_native(converted, series_only=True)
+        return nw.from_native(converted)
+
+    if isinstance(obj, nw.Series):
+        name = obj.name
+        return nw.from_dict(obj.to_frame().to_dict(), backend=backend)[name]
+    return nw.from_dict(obj.to_dict(), backend=backend)
+
+
+def _df_equals(
+    df1: nw.DataFrame | nw.LazyFrame, df2: nw.DataFrame | nw.LazyFrame, /
+) -> bool:
+    """Compare eager frames by value and lazy frames by native object identity."""
+    # https://github.com/narwhals-dev/narwhals/issues/3715
+
+    if any((l1 := isinstance(df1, nw.LazyFrame), l2 := isinstance(df2, nw.LazyFrame))):
+        return l1 and l2 and df1.to_native() is df2.to_native()
+
+    try:
+        assert_frame_equal(df1, df2, check_exact=True)
+        return True
+    except AssertionError:
+        return False

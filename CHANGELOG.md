@@ -5,15 +5,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Removed
-- `eval_during_creation` / `eval_during_modeling` constraint class variables
-
 ### Breaking Changes
+- Discrete constraints now enforce stricter dtype validation, rejecting non-numeric
+  dtypes in numerical constraints and mismatched dtypes in repetition and permutation
+  constraints instead of silently coercing or inconsistently comparing values
+- `SubspaceDiscrete.from_product` no longer accepts `constraints=None`; omit the
+  argument or pass an empty sequence instead
+- `SubspaceDiscrete.from_simplex` no longer accepts `None` for `product_parameters` or
+  `constraints`; omit the argument or pass an empty sequence instead
+- For pandas users: series/dataframe indices are no longer used as information carriers
+  anywhere. In particular, recommendation dataframes no longer reflect discrete subspace
+  locations via their index. Similarly, `_recommend_discrete` and kin now return a
+  dataframe-based subselection instead of a `pd.Index`.
+- `Objective.handle_missing_values` is now private (`_handle_missing_values`)
 - All optional arguments of `SubspaceDiscrete.from_simplex` after `simplex_parameters` 
   are now keyword-only
+- `Campaign.measurements` no longer contains `FitNr` or `BatchNr` metadata columns
+- `validate_parameter_names`, `validate_cardinality_constraints_are_nonoverlapping`
+  and `validate_cardinality_constraint_parameter_bounds` are no longer available
+  as public utilities
+- `is_constrained` property removed from `SubspaceDiscrete`, `SubspaceContinuous`,
+  and `SearchSpace`
+- `SubspaceDiscrete.get_candidates` now returns only the experimental representation
+  instead of a tuple of experimental and computational representations
+- `SearchSpace`/`SubspaceDiscrete` generation methods no longer accept `empty_encoding`
+- Optional/secondary fields of discrete parameter classes are now keyword-only
 - `df_apply_permutation_augmentation` has a different interface and now expects
   permutation groups instead of column groups
 - `ParameterSelectorProtocol.__call__` now declares its input as positional-only
+- `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`
+- `Condition` objects are now immutable
+- `SubSelectionCondition` rejects selection entries of different types
+- Discrete subset counts and iteration now include only non-empty subsets
 - `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
   the attribute immutable. Serialization is unaffected
 - The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
@@ -46,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names by substring
 
 ### Added
+- Support for multiple dataframe backends through narwhals
+- `Settings.use_single_precision_dataframes` to control float precision of dataframes
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
 - `symmetries` attribute to `GaussianProcessSurrogate` (also accepted by
   `GaussianProcessSurrogate.from_preset`) for enforcing symmetries via invariant
@@ -55,6 +80,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TransferLearningMode.NAIVE`, which pools all tasks into a single-task model
 - `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
   weighted simplex sum constraints
+- `CandidatesProtocol` as an interface for candidates generation
+- `NullCandidates`, `TableCandidates` and `ProductCandidates` classes implementing
+  `CandidatesProtocol`
+- `DiscreteParameter.is_finite` property
+- `SubspaceDiscrete.batch_constraints` field for storing batch-level constraints
+- `SubspaceDiscrete.iter_subsets` for lazy iteration over filtered candidate subspaces
+  in ordered, shuffled, or with-replacement mode
+- `SubspaceDiscrete.count_candidates` method
+- `iter_indices` utility for ordered, shuffled, and with-replacement index iteration
+- `SubspaceDiscrete.from_dataframe` now accepts `batch_constraints`
+- `validate_parameter_input` now accepts an `allow_empty` flag to permit zero-row input
+- `Settings.default_dataframe_backend` attribute for convenient dataframe backend choice
 - `Symmetry` concept for expressing symmetries of the optimization problem, including
   `PermutationSymmetry`, `MirrorSymmetry`, `DependencySymmetry` classes, which trigger
   automatic data augmentation when assigned to the `symmetries` attribute of a
@@ -75,6 +112,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DiscreteLinearConstraint` for (optionally weighted) sum constraints on discrete
   parameters, supporting `coefficients` and mirroring `ContinuousLinearConstraint`'s
   `operator`/`rhs`/`coefficients` interface (replaces `DiscreteSumConstraint`)
+- `replace_batch`/`drop_batch` methods to `Campaign` for replacing/dropping an entire
+  batch of measurements
+- `Campaign.n_batches` property indicating the number of recorded measurement batches
+- `Filter` type (including constraints, narwhals expressions, and dataframe semi-joins)
+  for specifying filtering criteria in discrete candidate contexts
+- `filter` method to `SubspaceDiscrete` and `CandidatesProtocol`
+- Discrete Cartesian product spaces can now be filtered using arbitrary `Filter`
+  objects in addition to constraint-based filtering
+- `Campaign.toggle_discrete_candidates` now supports the new `Filter` mechanism,
+  provided via positional filter arguments
 - Parameter-specific kernel overrides for conveniently composing Gaussian process
   kernels on individual parameter dimensions
 - `LLMRecommender` for LLM-based experimental design via LiteLLM,
@@ -83,8 +130,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SequentialMetaRecommender.with_alternating_llm_recommender` convenience constructors
   built on top of `LLMRecommender`: the former warm-starts a campaign with the LLM and
   then switches to another recommender, the latter alternates between the two
+- Public `baybe.llm` utilities for direct LLM interaction via LiteLLM:
+  `query_model`, `query_model_with_recovery`, `extract_payload`, and a consolidated
+  LLM exception and warning hierarchy
+- `DataFrameBackendError` exception class
+- `InvalidRowsError` exception class for reporting invalid dataframe rows
 
 ### Changed
+- Polars 2 is now a required dependency
+- Product candidate spaces and simplex expansions are constructed with Polars while
+  returning dataframes in the backend configured by the user
+- Row-wise constraints are now applied before other constraints. Order is preserved
+  within each group, except during incremental Cartesian-product construction, which may
+  commute row-wise constraints.
+- Dependency and permutation constraints now select the lexicographically smallest
+  available row in each group of equivalent configurations, rather than the first row
+- `SubspaceDiscrete` has been refactored from the ground up: it now holds a `candidates`
+  attribute of type `CandidatesProtocol` instead of raw `parameters` and `exp_rep`
+  attributes, and `parameters` is now a read-only property delegating to it. The
+  associated constructor calls and all related legacy attributes have been deprecated. 
+- Internal `Campaign` state model simplified: recommended experiments and excluded
+  discrete candidates are now stored as dataframes instead of metadata flags
+- `SubspaceContinuous` now offers a simpler interface for passing constraints,
+  no longer requiring users to manually group constraints according to their type
+- Parameter and constraint validation has been streamlined, using `validate_parameters`
+  and `validate_constraints` as the only remaining public entry points
+- `SubspaceDiscrete.from_product` and `SubspaceDiscrete.from_simplex` now split
+  their `constraints` argument into filtering constraints (applied during construction)
+  and batch constraints (stored in `batch_constraints`)
+- Internal search space and recommender logic simplified by reducing indirection and
+  argument passing between methods
+- The `encoding` attribute has been removed from `DiscreteParameter` base class and
+  now only exists on concrete subclasses that actually use it
+- Passing a series to `DiscreteParameter.transform` whose name does not match the
+  parameter name now raises a `ValueError`
 - `BOTORCH` GP preset now includes `BetaPrior(2.5, 1.5)` for the task covariance
   kernel in multi-task scenarios, matching BoTorch's `MultiTaskGP` defaults introduced
   in version `0.18.0`
@@ -93,7 +172,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ContinuousLinearConstraint` and `SubspaceDiscrete.from_simplex`
    now forbid 0 as coefficients
 - `SubspaceDiscrete.from_simplex` no longer requires non-negative parameter values
-- Bumped polars to `>=0.20.8`
 - Bumped cattrs to `>=26.1.0`
 - The factory fields of `GaussianProcessSurrogate` (`kernel_factory`,
   `mean_factory`, `likelihood_factory`, `fit_criterion_factory`) now default to
@@ -104,10 +182,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed `exclusion_constraints` example to `selection_constraints`
 - `DiscreteProductConstraint` now uses `operator`/`rhs`/`tolerance` instead of
   `condition`
+- `deserialize_dataframe` now routes dictionary-based input via
+  `narwhals.DataFrame` constructors (e.g. `from_dict`, `from_dicts`) and dispatches
+  to the active dataframe backend instead of always returning pandas dataframes
+- Discrete numerical recommendations are now matched against all search space candidates
+  within the specified tolerance instead of just the nearest candidate
+- Discrete subsets are now represented as filtered `SubspaceDiscrete` objects instead of
+  Boolean masks over a materialized candidate dataframe, enabling more efficient and
+  flexible subset handling
+- Parameter validation now provides a dataframe of all invalid rows via the raised
+  exception instead of reporting only the first invalid row
 - `get_parameters_by_name` of search spaces and subspaces now returns the parameters
   in the order of the given names instead of the order of the search space
 
+### Fixed
+- Campaign measurements no longer share dataframe storage with caller-provided data when
+  adding or replacing measurements, preventing subsequent edits from changing stored
+  measurements
+- `SubspaceContinuous` rejects unsupported continuous constraint types instead of
+  silently ignoring them
+- `CategoricalParameter` now rejects domains mixing strings and Booleans during
+  construction instead of failing later during candidate generation
+- Serialization of nested pure recommenders no longer silently drops
+  subclass-specific settings when the enclosing field is annotated with an abstract
+  recommender base. This also affected campaign serialization for configurations
+  containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
+- `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
+  which previously produced order-dependent filtering results: each affected parameter
+  may appear in only one group and must differ from the causing `parameters`
+- `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
+  values of invariant points are degenerate
+- Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
+  number of required models instead of the number of transform outputs
+- `SigmoidTransformation` no longer produces NaN gradients for inputs far from its
+  center, which caused `OptimizationGradientError` during recommendation
+- `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
+  constraint filtering
+- `ThresholdCondition` now rejects Boolean data instead of treating it as numerical
+- `SubSelectionCondition` now supports Boolean selection entries for both pandas and
+  Polars backends; previously, they were coerced to floats, which broke Polars filtering
+- `SubSelectionCondition` now raises a descriptive error when applied to data of an
+  incompatible dtype, instead of behaving differently depending on the dataframe backend
+- Pending experiments containing extra columns or duplicate column names are now
+  rejected before recommendation
+- Subset sampling without replacement no longer relies on a duplicate-rejection mechanism
+  that could raise `InfeasibilityError` for larger numbers of requested configurations
+- Deserialization with constructor selection now correctly respects converter settings
+- Missing validators and converters were added to several parameter fields
+- `validate_parameter_input` no longer uses row-by-row iteration, fixing a significant
+  performance problem for large candidate sets
+
+### Removed
+- Support for Python 3.10
+- Optional `polars` dependency group
+- `eval_during_creation` / `eval_during_modeling` constraint class variables
+- `filter_df` utility (replaced with new `Filter` concept)
+- `fuzzy_row_match` utility
+- `SearchSpaceMatchWarning` exception class
+- `SubspaceDiscrete.subset_masks` and `SubspaceDiscrete.sample_subset_masks`
+  (use `SubspaceDiscrete.iter_subsets` instead)
+- `DiscreteBatchConstraint.subset_masks`
+- `SearchSpace.subsets` and `SearchSpace.sample_subsets` (combined subset iteration
+  is temporarily private pending a public API that yields search spaces)
+- `parameter_cartesian_prod_pandas` and `parameter_cartesian_prod_polars`
+  (product construction is now narwhals-based)
+- `DiscreteFilteringConstraint.get_valid`, `get_invalid`, and `get_invalid_polars`
+  (use the constraint as a dataframe filter instead)
+- `DiscreteFilteringConstraint.has_polars_implementation`
+- `Condition.to_polars` (conditions now evaluate through the backend-agnostic interface)
+- `build_constrained_product` and `parameter_cartesian_prod_pandas_constrained`
+- `DiscreteDependenciesConstraint.permutation_invariant` attribute, which was only
+  intended for internal use
+
 ### Deprecations
+- `Settings.use_polars_for_constraints` and its corresponding
+  `BAYBE_USE_POLARS_FOR_CONSTRAINTS` environment variable. Discrete constraints now use
+  the active dataframe backend. Use `Settings.default_dataframe_backend` to choose the
+  default backend.
+- `Campaign.toggle_discrete_candidates` calls passing filter criteria via the
+  `constraints` argument (use positional `Filter` arguments instead)
+- `DiscreteParameter.comp_df` property (use `transform()` instead)
+- `CustomEncoding` enum class
+- `Campaign.n_fits_done` and `Campaign.n_batches_done` attributes
+- `Campaign.update_measurements` (use `Campaign.replace_batch` instead)
+- `SubspaceDiscrete(parameters, exp_rep)` constructor call style
+  (use `SubspaceDiscrete.from_dataframe(parameters, exp_rep)` or
+  `SubspaceDiscrete(candidates=TableCandidates(parameters, exp_rep))` instead)
+- `SubspaceDiscrete` no longer accepts a `comp_rep` argument
+- `SearchSpace.constraints` and `SubspaceDiscrete.constraints`.
+  For discrete spaces, the concept of space-filtering constraints is only meaningful
+  when working with filtered candidate set representations. In this specific case, they
+  can still be accessed via `ProductCandidates.filters`. Discrete batch constraints can
+  be retrieved via `SubspaceDiscrete.batch_constraints`. For continuous constraints,
+  use `SubspaceContinuous.constraints`.
+- `SubspaceDiscrete.constraints_batch` property (use `batch_constraints` instead)
+- `SubspaceDiscrete.exp_rep` attribute (use `get_candidates()` instead)
+- `SubspaceDiscrete.comp_rep` attribute (use `transform(get_candidates())` instead)
 - `DiscreteExcludeConstraint` in favor of
   `DiscreteSelectionConstraint(..., exclude=True)`
 - `DiscreteNoLabelDuplicatesConstraint` in favor of
@@ -118,6 +288,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DiscreteSumConstraint` in favor of `DiscreteLinearConstraint`
 - `DiscreteProductConstraint(condition=ThresholdCondition(...))` in favor of
   `DiscreteProductConstraint(operator=..., rhs=...)`
+- (De)serialization of dataframes hardcoded against the pandas backend. New
+  serialization calls internally route via narwhals/parquet and produce
+  different serialization strings.
+- `deserialize_dataframe` dictionary input specifying a pandas-only constructor
+  (e.g. `from_records`) in favor of `narwhals.DataFrame`'s constructors
+  (e.g. `from_dict`, `from_dicts`)
 - `SigmoidTransformation.steepness` in favor of `SigmoidTransformation.slope`
 - Passing a second positional argument to `SigmoidTransformation` (interpreted as
   the legacy `steepness`) in favor of the keyword argument `slope`
@@ -233,7 +409,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   corresponding `use_single_precision_numpy`/`use_single_precision_torch` attributes of
   the new `Settings` class
 - The environment variable `BAYBE_DEACTIVATE_POLARS` has been replaced with
-  `BAYBE_USE_POLARS` linked to the `use_polars` attribute of the new `Settings` class
+  `BAYBE_USE_POLARS_FOR_CONSTRAINTS` linked to the `use_polars_for_constraints`
+  attribute of the new `Settings` class
 - The environment variable `BAYBE_PARALLEL_SIMULATION_RUNS` has been replaced with
   `BAYBE_PARALLELIZE_SIMULATION_RUNS` linked to the `parallelize_simulation_runs`
   attribute of the new `Settings` class

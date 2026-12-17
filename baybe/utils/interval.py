@@ -7,11 +7,10 @@ import gc
 from collections.abc import Iterable
 from copy import deepcopy
 from functools import singledispatchmethod
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any, Self, Union
 
 import numpy as np
 from attrs import cmp_using, define, evolve, field
-from typing_extensions import Self
 
 from baybe.serialization import SerialMixin, converter
 from baybe.settings import active_settings

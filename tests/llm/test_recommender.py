@@ -1,26 +1,27 @@
 """Tests for the LLM recommender integration."""
 
 import warnings
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-import numpy as np
+import narwhals.stable.v2 as nw
 import pandas as pd
 import pytest
-from pandas.testing import assert_frame_equal
 from pytest import param
 
 from baybe import Campaign
-from baybe._llm.exceptions import LLMBatchSizeError, LLMMalformedResponseError
 from baybe._optional.info import LLM_INSTALLED
-from baybe.campaign import _MEASURED, _RECOMMENDED
 from baybe.constraints import (
     DiscreteCustomConstraint,
-    DiscretePermutationInvarianceConstraint,
 )
-from baybe.exceptions import IncompatibilityError, LLMRecoveryFailedError
+from baybe.exceptions import IncompatibilityError
+from baybe.llm.exceptions import (
+    LLMBatchSizeError,
+    LLMMalformedResponseError,
+    LLMRecoveryFailedError,
+    LLMSensitiveArgumentWarning,
+)
 from baybe.objectives import SingleTargetObjective
-from baybe.parameters import CategoricalParameter, NumericalContinuousParameter
-from baybe.recommenders import RandomRecommender, SequentialMetaRecommender
+from baybe.parameters import CategoricalParameter
 from baybe.recommenders.pure.llm._prompts import make_prompt
 from baybe.recommenders.pure.llm.llm import LLMRecommender
 from baybe.searchspace import SearchSpace
@@ -31,13 +32,14 @@ from baybe.transformations import (
     ChainedTransformation,
     CustomTransformation,
 )
-from baybe.utils.dataframe import add_fake_measurements
 from tests.llm._mock import (
+    MEASUREMENT_EXCLUSION_MESSAGE,
     PATCH_TARGET,
     make_continuous_searchspace,
     make_discrete_searchspace,
     make_hybrid_searchspace,
     make_objective,
+    make_response_json,
     make_valid_json,
     mock_response,
     to_response_json,
@@ -51,6 +53,18 @@ _RECOMMENDER = LLMRecommender(
     model="test/model", experiment_description="Test experiment."
 )
 _OBJECTIVE = make_objective()
+
+
+def _get_ith_response(mock: MagicMock, i: int = 0) -> str:
+    """Return the prompt content passed to the ``i``-th model call."""
+    return mock.call_args_list[i].kwargs["messages"][0]["content"]
+
+
+def _get_filter_rows(prompt: str) -> list[str]:
+    """Extract the row values from the row-based candidate filter section."""
+    start = prompt.index("ROW-BASED CANDIDATE FILTERS:")
+    end = prompt.index("EXAMPLE CONFIGURATIONS:")
+    return prompt[start:end].split("Rows:\n", 1)[1].split()
 
 
 @pytest.mark.parametrize(
@@ -78,7 +92,7 @@ def test_recommend_happy_path(searchspace_factory, batch_size):
 
 @pytest.fixture(name="fixed_examples")
 def fixture_fixed_examples():
-    """Fix the randomly sampled example configurations to make prompts comparable."""
+    """Fix the example configurations to make prompts comparable."""
     with patch(
         "baybe.recommenders.pure.llm._prompts._sample_example_configurations",
         return_value=pd.DataFrame({"Example": [1]}),
@@ -112,11 +126,12 @@ def test_completion_arguments_forwarded():
 
 def test_litellm_arg_values_hidden():
     """String representations show the names of LiteLLM args but not their values."""
-    recommender = LLMRecommender(
-        model="test/model",
-        experiment_description="Test.",
-        litellm_args={"api_key": "secret"},
-    )
+    with pytest.warns(LLMSensitiveArgumentWarning):
+        recommender = LLMRecommender(
+            model="test/model",
+            experiment_description="Test.",
+            litellm_args={"api_key": "secret"},
+        )
     assert "api_key" in str(recommender)
     assert "secret" not in str(recommender)
     assert "secret" not in repr(recommender)
@@ -210,7 +225,7 @@ def test_batch_size_recovery(n_first, n_recovery):
             assert cause.requested == batch_size
             assert cause.received == n_recovery
     assert mock.call_count == 2
-    recovery_prompt = mock.call_args_list[1].kwargs["messages"][0]["content"]
+    recovery_prompt = _get_ith_response(mock, 1)
     assert f"provided {n_first} recommendation(s)" in recovery_prompt
     assert f"but exactly {batch_size} are required" in recovery_prompt
     assert first_content in recovery_prompt
@@ -244,8 +259,8 @@ def test_recovery_prompt_content(bad_content):
         recovery=(LLMMalformedResponseError("Unused message."), bad_content),
     )
 
-    actual_first = mock.call_args_list[0].kwargs["messages"][0]["content"]
-    actual_recovery = mock.call_args_list[1].kwargs["messages"][0]["content"]
+    actual_first = _get_ith_response(mock, 0)
+    actual_recovery = _get_ith_response(mock, 1)
     assert actual_first == expected_first
     assert actual_recovery == expected_recovery
 
@@ -299,8 +314,8 @@ def test_context_stash_replacement():
             1, searchspace, _OBJECTIVE, measurements=second_measurements
         )
 
-    first_prompt = mock.call_args_list[0].kwargs["messages"][0]["content"]
-    second_prompt = mock.call_args_list[1].kwargs["messages"][0]["content"]
+    first_prompt = _get_ith_response(mock, 0)
+    second_prompt = _get_ith_response(mock, 1)
 
     expected_first = make_prompt(
         1,
@@ -342,84 +357,154 @@ def test_recommend_with_campaign():
         campaign.recommend(batch_size=1)
 
 
-def test_llm_recommendations_preserved_and_tracked():
-    """LLM recommendations retain their values and are tracked across meta turns."""
-    recommender = SequentialMetaRecommender(
-        (LLMRecommender("test/model", "Test."), RandomRecommender()), mode="cyclic"
+def test_recommend_with_campaign_default_flags():
+    """A default discrete Campaign supports repeated LLM recommendations."""
+    searchspace = SearchSpace.from_product(
+        [CategoricalParameter("Cat", ("A", "B", "C"))]
     )
     campaign = Campaign(
-        SearchSpace.from_product([CategoricalParameter("c", ("A", "B", "C", "D"))]),
-        recommender=recommender,
-        # Lets the LLM propose "D" again, even if the random turn recommended it
-        allow_recommending_already_recommended=True,
+        searchspace=searchspace,
+        objective=_OBJECTIVE,
+        recommender=LLMRecommender(model="test/model", experiment_description="Test."),
     )
-    # "D" is not the first candidate, so looking up stored rows via the response
-    # index would return "A" instead
-    response = to_response_json([{"explanation": "x", "parameters": {"c": "D"}}])
-    exp_rep = campaign.searchspace.discrete.exp_rep
-    expected_llm_index = exp_rep.index[exp_rep["c"] == "D"]
+    responses = [
+        mock_response(
+            to_response_json([{"explanation": "Mock.", "parameters": {"Cat": value}}])
+        )
+        for value in "ABC"
+    ]
+    with patch(PATCH_TARGET, side_effect=responses) as mock:
+        recs = [campaign.recommend(1) for _ in range(3)]
 
-    with patch(PATCH_TARGET, return_value=mock_response(response)):
-        for is_llm in (True, False, True):
-            expected = campaign._searchspace_metadata.copy()
-            rec = campaign.recommend(1)
-            if is_llm:
-                assert rec["c"].tolist() == ["D"]
-                assert rec.index.tolist() == expected_llm_index.tolist()
-            expected.loc[rec.index, _RECOMMENDED] = True
-            assert_frame_equal(campaign._searchspace_metadata, expected)
-            campaign.add_measurements(rec)
+    assert [rec["Cat"].iloc[0] for rec in recs] == ["A", "B", "C"]
+    assert mock.call_count == 3
+
+    first_prompt = _get_ith_response(mock, 0)
+    assert "ROW-BASED CANDIDATE FILTERS" not in first_prompt
+
+    second_prompt = _get_ith_response(mock, 1)
+    assert "Mode: exclude" in second_prompt
+    assert _get_filter_rows(second_prompt) == ["Cat", "A"]
+
+    third_prompt = _get_ith_response(mock, 2)
+    assert _get_filter_rows(third_prompt) == ["Cat", "A", "B"]
 
 
 @pytest.mark.parametrize(
-    ("second_discrete", "matched"),
+    ("flags", "expected_rows"),
     [
-        param(("B", "A"), False, id="unmatched_equivalent"),
-        param(("A", "B"), True, id="shared_discrete_index"),
+        param({}, ["Cat", "B"], id="recommended_partially_measured"),
+        param(
+            {
+                "allow_recommending_already_measured": False,
+                "allow_recommending_already_recommended": True,
+            },
+            None,
+            id="disallow_measured",
+        ),
     ],
 )
-def test_llm_recommendation_tracking(second_discrete, matched):
-    """Preserve hybrid experiments and track only their matched discrete rows."""
-    searchspace = SearchSpace.from_product(
-        [
-            CategoricalParameter("p1", ("A", "B")),
-            CategoricalParameter("p2", ("A", "B")),
-            NumericalContinuousParameter("x", (0.0, 1.0)),
-        ],
-        [DiscretePermutationInvarianceConstraint(["p1", "p2"])],
-    )
+def test_recommend_with_campaign_drops_measured_filter_rows(flags, expected_rows):
+    """Measured configurations are excluded via the prompt instead of filter rows."""
     campaign = Campaign(
-        searchspace,
+        searchspace=SearchSpace.from_product(
+            [CategoricalParameter("Cat", ("A", "B", "C"))]
+        ),
         objective=_OBJECTIVE,
-        recommender=LLMRecommender("test/model", "Test."),
+        recommender=LLMRecommender(model="test/model", experiment_description="Test."),
+        **flags,
     )
-    expected = pd.DataFrame(
-        [("A", "B", 0.2), (*second_discrete, 0.8)], columns=["p1", "p2", "x"]
+    responses = [
+        mock_response(
+            to_response_json(
+                [
+                    {"explanation": "Mock.", "parameters": {"Cat": "A"}},
+                    {"explanation": "Mock.", "parameters": {"Cat": "B"}},
+                ]
+            )
+        ),
+        mock_response(
+            to_response_json([{"explanation": "Mock.", "parameters": {"Cat": "C"}}])
+        ),
+    ]
+    with patch(PATCH_TARGET, side_effect=responses) as mock:
+        measured = campaign.recommend(2).iloc[[0]].copy()
+        measured["yield"] = 42.0
+        campaign.add_measurements(measured)
+        campaign.recommend(1)
+
+    prompt = _get_ith_response(mock, 1)
+    if expected_rows is None:
+        assert "ROW-BASED CANDIDATE FILTERS" not in prompt
+    else:
+        assert _get_filter_rows(prompt) == expected_rows
+    table = measured[["Cat", "yield"]].to_string(index=False)
+    assert f"{MEASUREMENT_EXCLUSION_MESSAGE}\n{table}\n" in prompt
+
+
+@pytest.mark.parametrize(
+    ("filter_", "exclude", "expected_present", "expected_absent", "expected_rows"),
+    [
+        param(
+            pd.DataFrame({"Cat": ["B"]}),
+            True,
+            ["Mode: exclude", "Columns: Cat"],
+            [],
+            ["Cat", "B"],
+            id="dataframe",
+        ),
+        param(
+            nw.col("Cat") == "B",
+            False,
+            ['"Expression"'],
+            ["ROW-BASED CANDIDATE FILTERS"],
+            None,
+            id="expression",
+        ),
+    ],
+)
+def test_recommend_with_candidate_filter(
+    filter_, exclude, expected_present, expected_absent, expected_rows
+):
+    """The recommender supports dataframe and expression candidate filters."""
+    filtered = (
+        make_discrete_searchspace()
+        .discrete.filter(filter_, exclude=exclude)
+        .to_searchspace()
     )
-    exp_rep = searchspace.discrete.exp_rep
-    matches = (exp_rep["p1"] == "A") & (exp_rep["p2"] == "B")
-    stored_index = exp_rep.index[matches][0]
-    expected.index = (
-        pd.Index([stored_index, stored_index])
-        if matched
-        else pd.Index([stored_index, np.nan], dtype=object)
-    )
-    expected_metadata = campaign._searchspace_metadata.copy()
-    expected_metadata.loc[stored_index, _RECOMMENDED] = True
-    response = to_response_json(
-        [{"explanation": "x", "parameters": row} for row in expected.to_dict("records")]
-    )
+    with patch(PATCH_TARGET) as mock:
+        mock.return_value = mock_response(make_valid_json(filtered, 1))
+        result = _RECOMMENDER.recommend(1, filtered, _OBJECTIVE)
 
-    with patch(PATCH_TARGET, return_value=mock_response(response)):
-        rec = campaign.recommend(2)
+    assert len(result) == 1
+    prompt = _get_ith_response(mock)
+    for text in expected_present:
+        assert text in prompt
+    for text in expected_absent:
+        assert text not in prompt
+    if expected_rows is not None:
+        assert _get_filter_rows(prompt) == expected_rows
+    mock.assert_called_once()
 
-    assert_frame_equal(rec, expected)
-    assert_frame_equal(campaign._searchspace_metadata, expected_metadata)
 
-    add_fake_measurements(rec, campaign.targets)
-    expected_measurements = rec.reset_index(drop=True)
-    campaign.add_measurements(rec)
+def test_recommend_with_dataframe_filter_rejects_excluded_candidate():
+    """An excluded candidate proposed by the model triggers a recovery query."""
+    searchspace = make_discrete_searchspace()
+    filtered = searchspace.discrete.filter(
+        pd.DataFrame({"Cat": ["B"]}), exclude=True
+    ).to_searchspace()
+    blocked = make_response_json(searchspace, Cat="B")
+    with patch(PATCH_TARGET) as mock:
+        mock.side_effect = [
+            mock_response(blocked),
+            mock_response(make_valid_json(filtered, 1)),
+        ]
+        result = _RECOMMENDER.recommend(1, filtered, _OBJECTIVE)
 
-    assert_frame_equal(campaign.measurements[rec.columns], expected_measurements)
-    expected_metadata.loc[stored_index, _MEASURED] = True
-    assert_frame_equal(campaign._searchspace_metadata, expected_metadata)
+    assert len(result) == 1
+    assert result["Cat"].iloc[0] != "B"
+    assert mock.call_count == 2
+    recovery_prompt = _get_ith_response(mock, 1)
+    assert "WHAT WENT WRONG" in recovery_prompt
+    assert "ORIGINAL RESPONSE" in recovery_prompt
+    assert blocked in recovery_prompt

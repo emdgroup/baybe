@@ -1,6 +1,7 @@
 """Tests for symmetry-invariant Gaussian process kernels."""
 
 import gpytorch
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
 import pytest
@@ -97,7 +98,7 @@ _CASES = [
 def _make_kernels(searchspace, symmetries):
     """Make the symmetric kernel, its unsymmetrized counterpart and the transform."""
     context = _ModelContext(
-        searchspace, NumericalTarget("t").to_objective(), pd.DataFrame()
+        searchspace, NumericalTarget("t").to_objective(), nw.from_native(pd.DataFrame())
     )
     gp = GaussianProcessSurrogate()
     transform = gp._make_input_transform(context)
@@ -209,7 +210,7 @@ def test_symmetric_kernel_structure():
     ]
     searchspace = SearchSpace.from_product(parameters)
     context = _ModelContext(
-        searchspace, NumericalTarget("t").to_objective(), pd.DataFrame()
+        searchspace, NumericalTarget("t").to_objective(), nw.from_native(pd.DataFrame())
     )
     kernel = GaussianProcessSurrogate(symmetries=symmetries)._resolve_kernel(context)
 
@@ -321,7 +322,7 @@ def test_threshold_gate_matches_condition(condition):
     )
     symmetry = DependencySymmetry("f", condition, ["y"])
     context = _ModelContext(
-        searchspace, NumericalTarget("t").to_objective(), pd.DataFrame()
+        searchspace, NumericalTarget("t").to_objective(), nw.from_native(pd.DataFrame())
     )
     transform = GaussianProcessSurrogate()._make_input_transform(context)
     _, gate = _make_dependency_gate(symmetry, searchspace, transform)

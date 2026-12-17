@@ -4,21 +4,33 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
 from attrs import Attribute
 
-from baybe.exceptions import IncompleteMeasurementsError
+from baybe.exceptions import IncompleteMeasurementsError, InvalidRowsError
 from baybe.settings import active_settings
 
 if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT
+
     from baybe.objectives.base import Objective
     from baybe.parameters.base import Parameter
     from baybe.searchspace.core import SearchSpace
     from baybe.targets.base import Target
+
+
+def _validate_same_dtypes(
+    schema: Mapping[str, Any], parameters: Iterable[str], /
+) -> None:
+    """Validate that the available parameter columns have the same dtype."""
+    dtypes = {p: schema[p] for p in parameters if p in schema}
+    if len(set(dtypes.values())) > 1:
+        raise ValueError(f"Columns must have the same dtype, but got: {dtypes}.")
 
 
 def validate_not_nan(self: Any, attribute: Attribute, value: Any) -> None:
@@ -101,7 +113,7 @@ def validate_target_input(data: pd.DataFrame, targets: Iterable[Target]) -> None
     if data.empty:
         raise ValueError("The provided input dataframe cannot be empty.")
 
-    if missing := {t.name for t in targets}.difference(data.columns):
+    if missing := {t.name for t in targets} - set(data.columns):
         raise ValueError(
             f"The input dataframe is missing columns for the following targets: "
             f"{missing}"
@@ -146,9 +158,13 @@ def validate_objective_input(data: pd.DataFrame, objective: Objective) -> None:
 
 
 def validate_parameter_input(
-    data: pd.DataFrame,
-    parameters: Iterable[Parameter],
+    data: IntoDataFrame,
+    parameters: Sequence[Parameter],
     numerical_measurements_must_be_within_tolerance: bool = False,
+    *,
+    allow_extra: bool = True,
+    allow_empty: bool = False,
+    allow_duplicates: bool = False,
 ) -> None:
     """Validate input dataframe columns corresponding to parameters.
 
@@ -158,53 +174,119 @@ def validate_parameter_input(
         numerical_measurements_must_be_within_tolerance: If ``True``, numerical
             parameter values must match to parameter values within the
             parameter-specific tolerance.
+        allow_extra: If ``False``, the dataframe is not allowed to contain columns that
+            do not correspond to any parameter.
+        allow_empty: If ``True``, an empty dataframe with the correct columns is
+            accepted. If ``False``, an empty dataframe always raises.
+        allow_duplicates: If ``False``, the dataframe is not allowed to contain
+            duplicate parameter configurations (i.e., rows where the corresponding
+            parameter values coincide).
 
     Raises:
-        ValueError: If the data is empty.
+        ValueError: If the data is empty and ``allow_empty`` is ``False``.
         ValueError: If the data misses columns for a parameter.
+        ValueError: If the data contains columns that do not correspond to any parameter
+            and the corresponding check is enabled.
+        ValueError: If the dataframe contains duplicate column names.
+        ValueError: If the data contains duplicate parameter configurations and the
+            corresponding check is enabled.
         ValueError: If a parameter contains NaN.
+        InvalidRowsError: If a parameter contains values outside its allowed values.
         TypeError: If a parameter contains non-numeric values.
     """
-    if data.empty:
+    try:
+        data_nw = nw.from_native(data, eager_only=True)
+    except nw.exceptions.DuplicateError as ex:
+        raise ValueError("The input dataframe contains duplicate column names.") from ex
+
+    is_empty = data_nw.is_empty() or not data_nw.columns
+    if is_empty and not allow_empty:
         raise ValueError("The provided input dataframe cannot be empty.")
 
-    if missing := {p.name for p in parameters}.difference(data.columns):
+    if missing := {p.name for p in parameters} - set(data_nw.columns):
         raise ValueError(
             f"The input dataframe is missing columns for the following parameters: "
             f"{missing}"
         )
 
+    if not allow_extra and (
+        extra := set(data_nw.columns) - {p.name for p in parameters}
+    ):
+        raise ValueError(
+            f"The input dataframe contains columns that do not correspond to any "
+            f"parameter: {extra}"
+        )
+
+    if is_empty:
+        return
+
+    invalid_positions: set[int] = set()
     for p in parameters:
-        if data[p.name].isna().any():
+        column = data_nw[p.name]
+        if column.is_null().any() or (
+            column.dtype.is_float() and column.is_nan().any()
+        ):
             raise ValueError(
                 f"The parameter '{p.name}' has missing values in the provided "
                 f"dataframe."
             )
-        if p.is_numerical and (data[p.name].dtype.kind not in "iufb"):
+        if p.is_numerical and not (
+            column.dtype.is_integer()
+            or column.dtype.is_float()
+            or column.dtype == nw.Boolean
+        ):
             raise TypeError(
                 f"The numerical parameter '{p.name}' has non-numeric entries in the "
                 f"provided dataframe."
             )
 
         # Check if all rows have valid inputs matching allowed parameter values
-        for ind, row in data.iterrows():
-            valid = True
-            if p.is_numerical:
-                if numerical_measurements_must_be_within_tolerance:
-                    valid &= p.is_in_range(row[p.name])
+        is_valid: Callable[[Any], bool]
+        if p.is_numerical:
+            if not numerical_measurements_must_be_within_tolerance:
+                continue
+            is_valid = p.is_in_range
+            valid = all(map(is_valid, column.to_list()))
+        else:
+            from baybe.parameters.base import _EncodedDiscreteParameter
+
+            assert isinstance(p, _EncodedDiscreteParameter)
+            values = p.values
+            is_valid = values.__contains__
+            if (
+                isinstance(column.dtype, (nw.String, nw.Categorical, nw.Enum))
+                and isinstance(values[0], str)
+            ) or (column.dtype == nw.Boolean and isinstance(values[0], bool)):
+                valid = column.is_in(values).all()
             else:
-                valid &= p.is_in_range(row[p.name])
-            if not valid:
-                raise ValueError(
-                    f"Input data on row with the index {row.name} has invalid "
-                    f"values in parameter '{p.name}'. "
-                    f"For categorical parameters, values need to exactly match a "
-                    f"valid choice defined in your config. "
-                    f"For numerical parameters, a match is accepted only if "
-                    f"the input value is within the specified tolerance/range. Set "
-                    f"the flag 'numerical_measurements_must_be_within_tolerance' "
-                    f"to 'False' to disable this behavior."
-                )
+                valid = all(map(is_valid, column.to_list()))
+        if not valid:
+            invalid_positions.update(
+                i for i, value in enumerate(column.to_list()) if not is_valid(value)
+            )
+
+    if invalid_positions:
+        raise InvalidRowsError(
+            f"The provided dataframe has {len(invalid_positions)} row(s) containing "
+            "invalid parameter values. "
+            "The invalid rows are available via the exception's 'invalid_rows' "
+            "attribute. "
+            "For categorical parameters, values need to exactly match a "
+            "valid choice defined in your config. "
+            "For numerical parameters, a match is accepted only if "
+            "the input value is within the specified tolerance/range. Set "
+            "the flag 'numerical_measurements_must_be_within_tolerance' "
+            "to 'False' to disable this behavior.",
+            data_nw[sorted(invalid_positions)].to_native(),
+        )
+
+    if (
+        not allow_duplicates
+        and data_nw.select([p.name for p in parameters]).is_duplicated().any()
+    ):
+        raise ValueError(
+            "The input dataframe must not contain duplicate parameter configurations."
+        )
 
 
 def validate_object_names(objects: Iterable[Parameter | Target], /) -> None:
@@ -226,12 +308,14 @@ def validate_object_names(objects: Iterable[Parameter | Target], /) -> None:
 
 
 def preprocess_dataframe(
-    df: pd.DataFrame,
+    df: IntoDataFrameT,
     /,
     searchspace: SearchSpace,
     objective: Objective | None = None,
     numerical_measurements_must_be_within_tolerance: bool = True,
-) -> pd.DataFrame:
+    *,
+    allow_extra: bool = True,
+) -> IntoDataFrameT:
     """Preprocess an experimental dataframe by validating and normalizing its contents.
 
     Checks that the dataframe contains all required columns for the given
@@ -244,6 +328,7 @@ def preprocess_dataframe(
         objective: The objective to validate the dataframe columns against.
         numerical_measurements_must_be_within_tolerance:
             See :meth:`validate_parameter_input`.
+        allow_extra: Whether to allow columns that do not correspond to parameters.
 
     Returns:
         The preprocessed dataframe.
@@ -251,18 +336,28 @@ def preprocess_dataframe(
     if not active_settings.preprocess_dataframes:
         return df
 
+    from baybe.utils.dataframe import _df_with_backend, normalize_input_dtypes
+
+    df_nw = nw.from_native(df, eager_only=True)
     validate_parameter_input(
-        df, searchspace.parameters, numerical_measurements_must_be_within_tolerance
+        df,
+        searchspace.parameters,
+        numerical_measurements_must_be_within_tolerance,
+        allow_extra=allow_extra,
+        allow_duplicates=True,
     )
+    df_pd = df_nw.to_pandas()
     if objective is not None:
         targets = objective.targets
-        validate_target_input(df, targets)
-        validate_objective_input(df, objective)
+        validate_target_input(df_pd, targets)
+        validate_objective_input(df_pd, objective)
     else:
         targets = ()
-    from baybe.utils.dataframe import normalize_input_dtypes
 
-    return normalize_input_dtypes(df, [*searchspace.parameters, *targets])
+    result_pd = normalize_input_dtypes(df_pd, [*searchspace.parameters, *targets])
+    return _df_with_backend(
+        nw.from_native(result_pd, eager_only=True), df_nw.implementation
+    ).to_native()
 
 
 def validate_is_finite(  # noqa: DOC101, DOC103

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import gc
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
@@ -93,7 +93,9 @@ class DependencySymmetry(Symmetry):
         # degenerate. Evaluating the condition on the measured values (instead of the
         # parameter values) also covers measurements off the parameter's value grid.
         measured = pd.Series(measurements[self._parameter_name].unique())
-        inactive = measured[~self.condition.evaluate(measured)].tolist()
+        inactive = measured[
+            ~cast(pd.Series, self.condition.evaluate(measured))
+        ].tolist()
         causing = (self._parameter_name, inactive)
 
         # The 'affected' entry describes the affected parameters and the

@@ -7,13 +7,52 @@ import re
 from typing import Any, TypeVar
 
 import cattrs
+from cattrs.strategies import configure_union_passthrough
 
-from baybe._llm.exceptions import LLMMalformedResponseError
+from baybe.llm.exceptions import LLMMalformedResponseError
 
 _T = TypeVar("_T")
 
 _CONVERTER = cattrs.Converter()
-"""Convert with required fields enforced but additional keys ignored."""
+"""Convert with required fields enforced, additional keys ignored, and primitive types
+validated strictly, except that integers are accepted for floats."""
+
+configure_union_passthrough(int | float | str | None, _CONVERTER)
+
+
+# TODO: Could be shared with `baybe.surrogates.validation`
+@_CONVERTER.register_structure_hook
+def _strict_int_structure_hook(obj: Any, _: type[int]) -> int:
+    if isinstance(obj, int) and not isinstance(obj, bool):  # Exclude bools
+        return obj
+    raise ValueError(
+        f"Value '{obj}' (type: {type(obj).__name__}) is not a valid integer. "
+        "Only actual 'int' instances are accepted."
+    )
+
+
+@_CONVERTER.register_structure_hook
+def _float_structure_hook(obj: Any, _: type[float]) -> float:
+    # LLMs often omit the decimal point for integral values. Accept ints to avoid
+    # unnecessary recovery queries; bool is excluded because it subclasses int.
+    if isinstance(obj, float):
+        return obj
+    if isinstance(obj, int) and not isinstance(obj, bool):
+        return float(obj)
+    raise ValueError(
+        f"Value '{obj}' (type: {type(obj).__name__}) is not a valid float. "
+        "Only actual 'float' or 'int' instances are accepted."
+    )
+
+
+@_CONVERTER.register_structure_hook
+def _strict_bool_structure_hook(obj: Any, _: type[bool]) -> bool:
+    if isinstance(obj, bool):
+        return obj
+    raise ValueError(
+        f"Value '{obj}' (type: {type(obj).__name__}) is not a valid boolean. "
+        "Only actual 'bool' instances (True, False) are accepted."
+    )
 
 
 def extract_payload(response: str, schema: type[_T], /) -> _T:

@@ -7,13 +7,12 @@ import math
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from itertools import combinations
 from math import comb
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, get_args
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeAlias, get_args
 
 import cattrs
 import numpy as np
 from attrs import define, evolve, field
 from attrs.validators import deep_iterable, gt, in_, instance_of, lt
-from typing_extensions import Self
 
 from baybe.constraints.base import (
     CardinalityConstraint,

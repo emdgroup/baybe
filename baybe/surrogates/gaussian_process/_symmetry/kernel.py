@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable, Sequence
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
-import pandas as pd
+import narwhals.stable.v2 as nw
 
 from baybe.constraints.conditions import SubSelectionCondition, ThresholdCondition
 from baybe.exceptions import IncompatibleSearchSpaceError
@@ -163,7 +163,7 @@ def _get_permutation_slots(
         for group in symmetry.permutation_groups
     ]
     # Equivalent parameters have identical representations and normalization bounds
-    bounds = searchspace.scaling_bounds.to_numpy()
+    bounds = nw.from_native(searchspace.scaling_bounds, eager_only=True).to_numpy()
     if not all(
         len(columns) == len(group[0])
         and (bounds[:, list(columns)] == bounds[:, list(group[0])]).all()
@@ -421,7 +421,7 @@ def _validate_permutation_invariance(
 
 
 def _normalize(
-    values: float | pd.DataFrame,
+    values: float | nw.DataFrame,
     columns: Sequence[int],
     n_columns: int,
     input_transform: InputTransform,
@@ -505,8 +505,6 @@ def _make_dependency_gate(
     Returns:
         The columns of the affected parameters and the activity gate.
     """
-    import torch
-
     from baybe.surrogates.gaussian_process.components._gpytorch import (
         SelectionGate,
         ThresholdGate,
@@ -551,14 +549,18 @@ def _make_dependency_gate(
             return affected_columns, gate
 
         case SubSelectionCondition():
-            representation = parameter.comp_df.loc[
-                list(parameter.values),
+            representation = nw.from_native(
+                parameter.transform(), eager_only=True
+            ).select(
                 [searchspace.comp_rep_columns[i] for i in columns],
-            ]
-            encodings = _normalize(representation, columns, n_columns, input_transform)
-            activities = torch.tensor(
-                condition.evaluate(pd.Series(parameter.values)).to_numpy(dtype=bool)
             )
+            encodings = _normalize(representation, columns, n_columns, input_transform)
+            values = nw.new_series(
+                name,
+                parameter.values,
+                backend=active_settings.default_dataframe_backend,
+            )
+            activities = to_tensor(condition.evaluate(values.to_native())).bool()
             identical = (encodings[:, None] == encodings[None]).all(-1)
             if (identical & (activities[:, None] != activities[None])).any():
                 raise IncompatibleSearchSpaceError(

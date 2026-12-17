@@ -1,22 +1,17 @@
 """Custom exceptions and warnings."""
 
-import gc
-from typing import Any
+from __future__ import annotations
 
-import pandas as pd
-from attr.validators import instance_of
-from attrs import define, field
-from typing_extensions import override
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 ##### Warnings #####
 
 
 class InputDataTypeWarning(UserWarning):
     """An input has unexpected data type."""
-
-
-class LLMResponseWarning(UserWarning):
-    """A language model response did not fully meet the request."""
 
 
 class UnusedObjectWarning(UserWarning):
@@ -26,24 +21,6 @@ class UnusedObjectWarning(UserWarning):
     """
 
 
-@define
-class SearchSpaceMatchWarning(UserWarning):
-    """
-    When trying to match data to entries in the search space, something unexpected
-    happened.
-    """
-
-    message: str = field(validator=instance_of(str))
-    data: pd.DataFrame = field(validator=instance_of(pd.DataFrame))
-
-    def __attrs_pre_init(self):
-        super().__init__(self.message)
-
-    @override
-    def __str__(self):
-        return self.message
-
-
 class MinimumCardinalityViolatedWarning(UserWarning):
     """Minimum cardinality constraints are violated."""
 
@@ -51,28 +28,20 @@ class MinimumCardinalityViolatedWarning(UserWarning):
 ##### Exceptions #####
 
 
-class LLMError(Exception):
-    """A language model interaction failed."""
-
-
-class LLMCallError(LLMError):
-    """The call to the language model failed before producing a response.
-
-    Raised for failures such as network errors, rate limiting, timeouts, or an
-    unknown model identifier, where no response is returned to process.
-    """
-
-
-class LLMAuthenticationError(LLMCallError):
-    """Authentication with the language model provider failed."""
-
-
-class LLMRecoveryFailedError(LLMError):
-    """No usable response was produced, even after the recovery attempt."""
-
-
 class IncompatibilityError(Exception):
     """Incompatible components are used together."""
+
+
+class DataFrameBackendError(TypeError):
+    """A dataframe uses a backend different from the expected one."""
+
+
+class InvalidRowsError(ValueError):
+    """An input dataframe contains invalid rows."""
+
+    def __init__(self, message: str, invalid_rows: IntoDataFrame) -> None:
+        super().__init__(message)
+        self.invalid_rows = invalid_rows
 
 
 class IncompatibleSearchSpaceError(IncompatibilityError):
@@ -211,5 +180,5 @@ class UnsupportedEarlyFilteringError(Exception):
     """A constraint does not support early filtering with the given parameters."""
 
 
-# Collect leftover original slotted classes processed by `attrs.define`
-gc.collect()
+class InfiniteSpaceError(Exception):
+    """An operation requires a finite search space but the space is infinite."""

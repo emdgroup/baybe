@@ -11,6 +11,7 @@ from baybe.parameters import (
     NumericalDiscreteParameter,
 )
 from baybe.searchspace import SearchSpace
+from baybe.settings import Settings
 from baybe.targets import NumericalTarget
 
 if CHEM_INSTALLED:
@@ -18,6 +19,11 @@ if CHEM_INSTALLED:
 
 PATCH_TARGET = "baybe._optional.llm.completion"
 """Patch target for mocking the LiteLLM ``completion`` function."""
+
+MEASUREMENT_EXCLUSION_MESSAGE = (
+    "Do not recommend the previously measured configurations again."
+)
+"""Instruction added when measured rows are dropped from exclusion filters."""
 
 
 def mock_response(content, finish_reason="stop"):
@@ -41,6 +47,7 @@ def to_response_json(recommendations):
     return json.dumps({"recommendations": list(recommendations)})
 
 
+@Settings(default_dataframe_backend="pandas")
 def make_valid_json(searchspace, batch_size):
     """Sample eligible candidates and return them as the expected JSON string."""
     params = searchspace.parameters
@@ -57,7 +64,7 @@ def make_valid_json(searchspace, batch_size):
 
     recommendations = []
     if discrete_params:
-        candidates = searchspace.discrete.get_candidates()[0]
+        candidates = searchspace.discrete.get_candidates()
         for i, (_, row) in enumerate(candidates.head(batch_size).iterrows()):
             entry = {p.name: row[p.name] for p in discrete_params}
             entry.update(continuous_entry(i))
@@ -76,6 +83,7 @@ def make_valid_json(searchspace, batch_size):
     return to_response_json(recommendations)
 
 
+@Settings(default_dataframe_backend="pandas")
 def make_recommendation(searchspace, **overrides):
     """Build a valid recommendation dict with optional parameter overrides.
 
@@ -86,7 +94,7 @@ def make_recommendation(searchspace, **overrides):
     discrete_params = [p for p in searchspace.parameters if p.is_discrete]
     continuous_params = [p for p in searchspace.parameters if not p.is_discrete]
     if discrete_params:
-        row = searchspace.discrete.get_candidates()[0].iloc[0]
+        row = searchspace.discrete.get_candidates().iloc[0]
         params.update({p.name: row[p.name] for p in discrete_params})
     for cp in continuous_params:
         params[cp.name] = sum(cp.bounds.to_tuple()) / 2

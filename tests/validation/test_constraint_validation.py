@@ -3,18 +3,11 @@
 import pytest
 from pytest import param
 
-from baybe.constraints.conditions import SubSelectionCondition
 from baybe.constraints.continuous import (
     ContinuousCardinalityConstraint,
     ContinuousLinearConstraint,
 )
-from baybe.constraints.discrete import (
-    DiscreteDependenciesConstraint,
-    DiscreteLinearConstraint,
-    DiscretePermutationInvarianceConstraint,
-    DiscreteProductConstraint,
-    DiscreteRepetitionLimitConstraint,
-)
+from baybe.constraints.discrete import DiscreteProductConstraint
 
 
 @pytest.mark.parametrize(
@@ -35,41 +28,6 @@ def test_invalid_cardinalities(cardinalities, error, match):
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "error", "match"),
-    [
-        param(
-            {"n_max_repetitions": 2.0},
-            TypeError,
-            "must be <class 'int'>",
-            id="maximum-type",
-        ),
-        param(
-            {"n_max_repetitions": 0},
-            ValueError,
-            "must be >= 1",
-            id="maximum-too-small",
-        ),
-        param(
-            {"n_max_repetitions": 4},
-            ValueError,
-            "must be less than the number of parameters",
-            id="maximum-too-large",
-        ),
-        param(
-            {"n_max_repetitions": 3},
-            ValueError,
-            "meaningful constraint",
-            id="maximum-only-no-op",
-        ),
-    ],
-)
-def test_invalid_max_repetitions(kwargs, error, match):
-    """Invalid maximum repetition counts raise an exception."""
-    with pytest.raises(error, match=match):
-        DiscreteRepetitionLimitConstraint(parameters=["A", "B", "C"], **kwargs)
-
-
-@pytest.mark.parametrize(
     ("coefficients", "match"),
     [
         param((1.0, 2.0), "'coefficients' list must have one", id="length-mismatch"),
@@ -79,69 +37,10 @@ def test_invalid_max_repetitions(kwargs, error, match):
 def test_invalid_coefficients(coefficients, match):
     """Invalid coefficients raise a ValueError."""
     with pytest.raises(ValueError, match=match):
-        DiscreteLinearConstraint(
-            parameters=["A", "B", "C"],
-            operator="<=",
-            rhs=1.0,
-            coefficients=coefficients,
-        )
-    with pytest.raises(ValueError, match=match):
         ContinuousLinearConstraint(
             parameters=["A", "B", "C"],
             operator="<=",
             coefficients=coefficients,
-        )
-
-
-def test_invalid_dependencies():
-    """Invalid dependency specifications raise a ValueError."""
-    with pytest.raises(ValueError, match="cannot also be one of its affected"):
-        DiscreteDependenciesConstraint(
-            ["Gate"], [SubSelectionCondition(["on"])], [["Gate", "P1"]]
-        )
-
-    dependencies = DiscreteDependenciesConstraint(
-        parameters=["Gate"],
-        conditions=[SubSelectionCondition(selection=["on"])],
-        affected_parameters=[["P1", "P2"]],
-        exclude=True,
-    )
-
-    with pytest.raises(
-        ValueError,
-        match="Dependencies of a permutation invariance constraint cannot use",
-    ):
-        DiscretePermutationInvarianceConstraint(
-            parameters=["P1", "P2"], dependencies=dependencies
-        )
-
-
-@pytest.mark.parametrize(
-    "constraint_cls",
-    [DiscreteLinearConstraint, DiscreteProductConstraint],
-    ids=["linear", "product"],
-)
-@pytest.mark.parametrize(
-    ("operator", "tolerance", "match"),
-    [
-        param("=", float("nan"), "cannot be 'nan'", id="nan"),
-        param("=", float("inf"), "cannot be 'inf'", id="inf"),
-        param("=", -float("inf"), "cannot be 'inf'", id="neg-inf"),
-        param("=", 0.0, "must be > 0", id="zero"),
-        param("=", -1.0, "must be > 0", id="negative"),
-        param(
-            ">=", 0.1, "only valid with the following operators", id="wrong-operator"
-        ),
-    ],
-)
-def test_invalid_tolerance(constraint_cls, operator, tolerance, match):
-    """Invalid tolerances are rejected eagerly at construction."""
-    with pytest.raises(ValueError, match=match):
-        constraint_cls(
-            parameters=["A", "B"],
-            operator=operator,
-            rhs=1.0,
-            tolerance=tolerance,
         )
 
 

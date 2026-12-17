@@ -30,7 +30,6 @@ with exclude_sys_path(os.getcwd()):
     LITELLM_INSTALLED = find_spec("litellm") is not None
     ONNX_INSTALLED = find_spec("onnxruntime") is not None
     NGBOOST_INSTALLED = find_spec("ngboost") is not None
-    POLARS_INSTALLED = find_spec("polars") is not None
     PRE_COMMIT_INSTALLED = find_spec("pre_commit") is not None
     PYDOCLINT_INSTALLED = find_spec("pydoclint") is not None
     RUFF_INSTALLED = find_spec("ruff") is not None
