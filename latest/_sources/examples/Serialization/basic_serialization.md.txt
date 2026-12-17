@@ -148,8 +148,6 @@ print(campaign_recreate, end="\n" * 3)
 ```
 
     Deserialized object
-
-
     Campaign
        SearchSpace
           Search Space Type: DISCRETE
@@ -231,8 +229,8 @@ print(recommendation_orig)
 
     Recommendation from original object:
       Granularity  Pressure[bar]  Temperature[degree_C]
-    0        fine            1.0             111.111111
-    1      medium           10.0             200.000000
+    0      medium            1.0                  100.0
+    1        fine           10.0                  200.0
 
 
 
@@ -243,6 +241,6 @@ print(recommendation_recreate)
 
     Recommendation from recreated object:
       Granularity  Pressure[bar]  Temperature[degree_C]
-    0      coarse            1.0             133.333333
-    1      medium           10.0             200.000000
+    0      medium            1.0             133.333333
+    1        fine           10.0             200.000000
 

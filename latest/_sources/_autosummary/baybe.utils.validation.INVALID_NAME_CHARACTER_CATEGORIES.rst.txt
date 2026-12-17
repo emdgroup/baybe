@@ -1,0 +1,7 @@
+baybe.utils.validation.INVALID\_NAME\_CHARACTER\_CATEGORIES
+===========================================================
+
+.. currentmodule:: baybe.utils.validation
+
+
+.. autodata:: INVALID_NAME_CHARACTER_CATEGORIES
