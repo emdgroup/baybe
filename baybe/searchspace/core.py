@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, ClassVar, Self, assert_never
 import narwhals.stable.v2 as nw
 import pandas as pd
 from attrs import define, field, fields
+from narwhals.stable.v2.typing import IntoDataFrame
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
@@ -32,7 +33,7 @@ from baybe.utils.basic import IterationMode, iter_indices
 from baybe.utils.conversion import to_string
 
 if TYPE_CHECKING:
-    from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
     from baybe.parameters.selectors import ParameterSelectorProtocol
 
@@ -154,7 +155,7 @@ class SearchSpace(SerialMixin):
     @classmethod
     def from_dataframe(
         cls,
-        df: pd.DataFrame,
+        df: IntoDataFrame,
         parameters: Sequence[Parameter],
     ) -> Self:
         """Create a search space from a specified set of parameter configurations.
@@ -176,25 +177,24 @@ class SearchSpace(SerialMixin):
         Raises:
             ValueError: If the dataframe columns do not match with the parameters.
         """
-        if {p.name for p in parameters} != set(df.columns.values):
+        df_nw = nw.from_native(df, eager_only=True)
+        if {p.name for p in parameters} != set(df_nw.columns):
             raise ValueError(
                 "The provided dataframe columns must match exactly with the specified "
                 "parameter names."
             )
 
-        disc_params = [p for p in parameters if p.is_discrete]
-        cont_params = [p for p in parameters if p.is_continuous]
+        disc_params = [p for p in parameters if isinstance(p, DiscreteParameter)]
+        cont_params = [p for p in parameters if isinstance(p, ContinuousParameter)]
 
         validate_dataframe_active_values(df, disc_params)
 
         return cls(
             discrete=SubspaceDiscrete.from_dataframe(
-                df[[p.name for p in disc_params]],
-                disc_params,  # type:ignore[arg-type]
+                df_nw.select([p.name for p in disc_params]).to_native(), disc_params
             ),
             continuous=SubspaceContinuous.from_dataframe(
-                df[[p.name for p in cont_params]],
-                cont_params,  # type:ignore[arg-type]
+                df_nw.select([p.name for p in cont_params]).to_native(), cont_params
             ),
         )
 
