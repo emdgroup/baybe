@@ -343,7 +343,9 @@ def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
     #   filtering the full candidate space instead of early-stopping `.head(n)`.
     n = _N_EXAMPLE_CONFIGURATIONS
     if searchspace.discrete.is_empty:
-        return searchspace.continuous.sample_uniform(n)
+        return nw.from_native(
+            searchspace.continuous.sample_uniform(n), eager_only=True
+        ).to_pandas()
 
     discrete = (
         searchspace.discrete._get_candidates_nw()
@@ -352,7 +354,9 @@ def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
         .to_pandas()
         .reset_index(drop=True)
     )
-    continuous = searchspace.continuous.sample_uniform(len(discrete))
+    continuous = nw.from_native(
+        searchspace.continuous.sample_uniform(len(discrete)), eager_only=True
+    ).to_pandas()
     return pd.concat([discrete, continuous], axis=1)
 
 

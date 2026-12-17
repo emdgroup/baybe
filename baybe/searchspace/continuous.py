@@ -570,7 +570,7 @@ class SubspaceContinuous(SerialMixin):
         # Transformation is no-op: simply extract the relevant columns
         return nw_df.select([p.name for p in parameters]).to_native()
 
-    def sample_uniform(self, batch_size: int = 1) -> pd.DataFrame:
+    def sample_uniform(self, batch_size: int = 1) -> IntoDataFrame:
         """Draw uniform random parameter configurations from the continuous space.
 
         Args:
@@ -609,17 +609,21 @@ class SubspaceContinuous(SerialMixin):
 
         return self._sample_from_polytope_with_cardinality_constraints(batch_size)
 
-    def _sample_from_bounds(self, batch_size: int, bounds: np.ndarray) -> pd.DataFrame:
+    def _sample_from_bounds(self, batch_size: int, bounds: np.ndarray) -> IntoDataFrame:
         """Draw uniform random samples over a hyperrectangle-shaped space."""
         points = np.random.uniform(
             low=bounds[0, :], high=bounds[1, :], size=(batch_size, len(self.parameters))
         )
 
-        return pd.DataFrame(points, columns=self.parameter_names)
+        return nw.from_numpy(
+            points,
+            schema=self.parameter_names,
+            backend=active_settings.default_dataframe_backend,
+        ).to_native()
 
     def _sample_from_polytope(
         self, batch_size: int, bounds: np.ndarray
-    ) -> pd.DataFrame:
+    ) -> IntoDataFrame:
         """Draw uniform random samples from a polytope."""
         import torch
         from botorch.utils.sampling import get_polytope_samples
@@ -644,7 +648,11 @@ class SubspaceContinuous(SerialMixin):
                 batch_size, bounds_tensor
             )
 
-        return pd.DataFrame(points.numpy(), columns=self.parameter_names)
+        return nw.from_numpy(
+            points.numpy(),
+            schema=self.parameter_names,
+            backend=active_settings.default_dataframe_backend,
+        ).to_native()
 
     def _sample_from_polytope_with_interpoint_constraints(
         self, batch_size: int, bounds: Tensor
@@ -726,7 +734,10 @@ class SubspaceContinuous(SerialMixin):
 
             # Sample from the reduced space
             try:
-                sample = subspace_without_cardinality_constraint.sample_uniform(1)
+                sample = nw.from_native(
+                    subspace_without_cardinality_constraint.sample_uniform(1),
+                    eager_only=True,
+                ).to_pandas()
                 samples.append(sample)
             except InfeasibilityError:
                 n_fails += 1
