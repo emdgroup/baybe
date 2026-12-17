@@ -455,24 +455,26 @@ def df_drop_single_value_columns(
 
 
 def df_drop_string_columns(
-    df: pd.DataFrame, ignore_list: list[str] | None = None
-) -> pd.DataFrame:
-    """Drop dataframe columns with string values.
+    df: IntoDataFrameT, ignore_list: list[str] | None = None
+) -> IntoDataFrameT:
+    """Drop dataframe columns with string dtype.
 
     Args:
         df: The dataframe to be cleaned.
-        ignore_list: List of columns that should not be dropped, even if they include
-            string values.
+        ignore_list: List of columns that should not be dropped, even if they have
+            string dtype.
 
     Returns:
         The cleaned dataframe.
     """
     ignore_list = ignore_list or []
-    no_string = ~df.map(lambda x: isinstance(x, str)).any()
-    no_string = no_string[no_string].index
-    to_keep = set(no_string).union(set(ignore_list))
-    ordered_cols = [col for col in df if col in to_keep]
-    return df[ordered_cols]
+    df_nw = nw.from_native(df, eager_only=True)
+    to_drop = [
+        col
+        for col, dtype in df_nw.schema.items()
+        if dtype == nw.String and col not in ignore_list
+    ]
+    return df_nw.drop(to_drop).to_native()
 
 
 def df_uncorrelated_features(
