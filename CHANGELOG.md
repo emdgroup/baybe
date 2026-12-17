@@ -153,6 +153,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   domination, whereas `"pessimistic"` always considers them dominated
 
 ### Changed
+- Errors for incomplete measurements now report zero-based row positions instead of
+  pandas index labels
 - Polars 2 is now a required dependency
 - Product candidate spaces and simplex expansions are constructed with Polars while
   returning dataframes in the backend configured by the user

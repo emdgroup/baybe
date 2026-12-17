@@ -343,9 +343,7 @@ def test_measurement_singletons():
     ]
 
     # Test NaN block
-    with pytest.raises(
-        ValueError, match=r"Bad input in the rows with these indices: \[123, 5\]"
-    ):
+    with pytest.raises(ValueError, match=r"row positions \(zero-based\): \[0, 4\]"):
         handle_missing_values(df, [t.name for t in targets])
 
     # Test NaN removal

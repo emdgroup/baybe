@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import operator
 import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import (
@@ -941,8 +942,8 @@ def arrays_to_dataframes(
 
 
 def handle_missing_values(
-    data: pd.DataFrame, columns: Collection[str], drop: bool = False
-) -> pd.DataFrame:
+    data: IntoDataFrameT, columns: Collection[str], drop: bool = False
+) -> IntoDataFrameT:
     """Handle missing inputs by dropping corresponding rows or raising an error.
 
     Args:
@@ -951,22 +952,33 @@ def handle_missing_values(
         drop: Whether to drop the corresponding rows instead of raising an error.
 
     Raises:
-        ValueError: If any row contains NaN in the target columns. Only relevant
-            if ``drop=False``.
+        ValueError: If any row contains missing values in the target columns.
+            Only relevant if ``drop=False``.
 
     Returns:
         A new dataframe with the rows containing NaN dropped.
     """
-    mask = data[columns].isna().any(axis=1)
+    data_nw = nw.from_native(data, eager_only=True)
+    if not columns:
+        return data_nw.clone().to_native()
+
+    missing = []
+    for col in columns:
+        column = data_nw[col]
+        is_missing = column.is_null()
+        if column.dtype.is_float():
+            is_missing = is_missing | column.is_nan()
+        missing.append(is_missing)
+    mask = functools.reduce(operator.or_, missing)
 
     if (not drop) and mask.any():
+        positions = [i for i, is_missing in enumerate(mask.to_list()) if is_missing]
         raise ValueError(
-            f"Incomplete measurements identified by NaN were found in the input, "
-            f"but are not supported. Bad input in the rows with these "
-            f"indices: {data.index[mask].tolist()}"
+            "Incomplete measurements with missing values were found in the input, "
+            f"but are not supported. Invalid row positions (zero-based): {positions}."
         )
 
-    return data.loc[~mask]
+    return data_nw.filter(~mask).to_native()
 
 
 def normalize_input_dtypes(
