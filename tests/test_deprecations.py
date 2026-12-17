@@ -1,6 +1,7 @@
 """Deprecation tests."""
 
 import base64
+import json
 import os
 import pickle
 import subprocess
@@ -1314,6 +1315,43 @@ def test_deprecated_exp_rep_deserialization():
     with pytest.warns(DeprecationWarning, match="exp_rep"):
         actual = SubspaceDiscrete.from_dict(legacy_dict)
     assert actual == expected
+
+
+@pytest.mark.parametrize(
+    ("cls", "keys"),
+    [
+        pytest.param(SubspaceDiscrete, ("searchspace", "discrete"), id="subspace"),
+        pytest.param(SearchSpace, ("searchspace",), id="searchspace"),
+        pytest.param(Campaign, (), id="campaign"),
+    ],
+)
+@Settings(default_dataframe_backend="pandas")
+def test_legacy_comp_rep_deserialization(cls, keys):
+    """Legacy subspaces deserialize consistently at every nesting level."""
+    fixture = Path(__file__).parent / "serialization" / "campaign_v0.15.0.json"
+    campaign_data = json.loads(fixture.read_text())
+    legacy_discrete = campaign_data["searchspace"]["discrete"]
+    expected = converter.structure(legacy_discrete["exp_rep"], pd.DataFrame)
+    data = campaign_data
+    for key in keys:
+        data = data[key]
+    original_discrete = deepcopy(legacy_discrete)
+
+    with pytest.warns(DeprecationWarning) as recorded:
+        result = cls.from_dict(data)
+    assert any("exp_rep" in str(warning.message) for warning in recorded)
+
+    if isinstance(result, Campaign):
+        result = result.searchspace
+    if isinstance(result, SearchSpace):
+        result = result.discrete
+    assert_frame_equal(
+        result.get_candidates(),
+        expected.reset_index(drop=True),
+        check_dtype=False,
+        check_column_type=False,
+    )
+    assert legacy_discrete == original_discrete
 
 
 def test_batch_constraints_deserialization():
