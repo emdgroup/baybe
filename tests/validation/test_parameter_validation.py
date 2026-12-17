@@ -21,44 +21,24 @@ from baybe.parameters.numerical import (
 )
 from baybe.parameters.substance import SubstanceParameter
 from baybe.parameters.validation import validate_decorrelation
-from baybe.targets.numerical import NumericalTarget
 from baybe.utils.interval import InfiniteIntervalError
 
 
 @pytest.mark.parametrize(
-    ("name", "error"),
+    ("name", "error", "match"),
     [
-        param("", ValueError, id="empty_string"),
-        param(1, TypeError, id="not_a_string"),
+        param(1, TypeError, "must be <class 'str'>", id="not_a_string"),
+        param("", ValueError, "names cannot be empty", id="empty_string"),
+        param("a\x00b", ValueError, "contains characters", id="nul_character"),
+        param("a\ud800b", ValueError, "contains characters", id="surrogate_character"),
+        param("*", ValueError, "column pattern", id="wildcard"),
+        param("^a$", ValueError, "column pattern", id="regex"),
     ],
 )
-def test_invalid_parameter_name(name, error):
+def test_invalid_parameter_name(name, error, match):
     """Providing an invalid parameter name raises an exception."""
-    with pytest.raises(error):
+    with pytest.raises(error, match=match):
         NumericalDiscreteParameter(name=name, values=[1, 2, 3])
-
-
-@pytest.mark.parametrize(
-    "make_object",
-    [
-        param(lambda name: NumericalDiscreteParameter(name, [1, 2]), id="parameter"),
-        param(NumericalTarget, id="target"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("name", "match"),
-    [
-        param("", "names cannot be empty", id="empty_string"),
-        param("a\x00b", "contains characters", id="nul_character"),
-        param("a\ud800b", "contains characters", id="surrogate_character"),
-        param("*", "column pattern", id="wildcard"),
-        param("^a$", "column pattern", id="regex"),
-    ],
-)
-def test_unsupported_names(make_object, name, match):
-    """Names unsupported by dataframe backends are rejected."""
-    with pytest.raises(ValueError, match=match):
-        make_object(name)
 
 
 @pytest.mark.parametrize(

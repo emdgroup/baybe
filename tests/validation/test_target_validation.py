@@ -35,6 +35,22 @@ def test_numerical_target_invalid_arguments(name, transformation, minimize, matc
 
 
 @pytest.mark.parametrize(
+    ("name", "match"),
+    [
+        param("", "names cannot be empty", id="empty_string"),
+        param("a\x00b", "contains characters", id="nul_character"),
+        param("a\ud800b", "contains characters", id="surrogate_character"),
+        param("*", "column pattern", id="wildcard"),
+        param("^a$", "column pattern", id="regex"),
+    ],
+)
+def test_invalid_target_name(name, match):
+    """Providing an invalid target name raises an exception."""
+    with pytest.raises(ValueError, match=match):
+        NumericalTarget(name)
+
+
+@pytest.mark.parametrize(
     "other",
     [
         param({"name": "t2"}, id="name"),
