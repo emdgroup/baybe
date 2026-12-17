@@ -63,7 +63,7 @@ pytestmark = requires_fulltest
             [SubSelectionCondition(["on"])],
             [["s"]],
             ValueError,
-            "affected",
+            "cannot also be a causing parameter",
             id="self-dependency",
         ),
         param(

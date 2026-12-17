@@ -819,20 +819,13 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
             ValueError: If one set of affected parameters does not have exactly one
                 condition.
             ValueError: If an affected parameter appears in multiple groups.
-            ValueError: If a causing parameter is also one of its affected
-                parameters.
+            ValueError: If an affected parameter is also a causing parameter.
         """
         if len(self.conditions) != len(value):
             raise ValueError(
                 f"Each group of affected parameters needs exactly one condition, "
                 f"but got {len(value)} groups and {len(self.conditions)} conditions."
             )
-        for causing, affected in zip(self.parameters, value):
-            if causing in affected:
-                raise ValueError(
-                    f"For the {self.__class__.__name__}, the causing parameter "
-                    f"'{causing}' cannot also be one of its affected parameters."
-                )
 
         affected = [name for group in value for name in group]
         if duplicates := {name for name in affected if affected.count(name) > 1}:

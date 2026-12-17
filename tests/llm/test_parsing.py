@@ -95,13 +95,13 @@ _CAT_NUM_PARAMETERS = [
         pytest.param(
             [CategoricalParameter("Cat", ("A", "B"))],
             [{"Cat": "A"}, {"Cat": "Z"}],
-            "do not belong to the search space",
+            "search space does not contain the following",
             id="valid_then_invalid",
         ),
         pytest.param(
             _CAT_NUM_PARAMETERS,
             [{"Cat": "A", "Num": 1.0}, {"Num": 2.0}],
-            "do not belong to the search space",
+            "search space does not contain the following",
             id="partially_missing",
         ),
         pytest.param(
@@ -127,7 +127,7 @@ def test_parse_llm_response_ineligible_recovery_instruction():
     searchspace = SearchSpace.from_product([CategoricalParameter("Cat", ("A", "B"))])
     response = to_response_json([{"explanation": "x", "parameters": {"Cat": "Z"}}])
     with pytest.raises(
-        LLMIneligiblePointsError, match="do not belong to the search space"
+        LLMIneligiblePointsError, match="search space does not contain the following"
     ) as exc_info:
         parse_llm_response(response, searchspace, batch_size=1)
     instruction = exc_info.value.recovery_instruction
@@ -237,7 +237,7 @@ def test_parse_llm_response_rejects_out_of_tolerance():
     )
     response = make_response_json(searchspace, Num=1.2)
     with pytest.raises(
-        LLMIneligiblePointsError, match="do not belong to the search space"
+        LLMIneligiblePointsError, match="search space does not contain the following"
     ):
         parse_llm_response(response, searchspace, batch_size=1)
 
