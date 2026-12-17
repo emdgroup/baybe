@@ -428,8 +428,8 @@ def create_fake_input(
 
 
 def df_drop_single_value_columns(
-    df: pd.DataFrame, lst_exclude: list | None = None
-) -> pd.DataFrame:
+    df: IntoDataFrameT, lst_exclude: list | None = None
+) -> IntoDataFrameT:
     """Drop dataframe columns with zero variance.
 
     Args:
@@ -439,15 +439,18 @@ def df_drop_single_value_columns(
     Returns:
         The cleaned dataframe.
     """
-    if lst_exclude is None:
-        lst_exclude = []
+    df_nw = nw.from_native(df, eager_only=True)
+    to_drop = []
+    for col in df_nw.columns:
+        if col in (lst_exclude or []):
+            continue
+        series = df_nw[col]
+        if series.dtype.is_float():
+            series = series.fill_nan(None)
+        if series.drop_nulls().n_unique() <= 1:
+            to_drop.append(col)
 
-    to_keep = []
-    for col in df.columns:
-        if (col in lst_exclude) or (df[col].nunique() > 1):
-            to_keep.append(col)
-
-    return df[to_keep]
+    return df_nw.drop(to_drop).to_native()
 
 
 def df_drop_string_columns(
