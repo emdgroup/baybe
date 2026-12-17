@@ -1025,6 +1025,7 @@ def _structure_subspace_discrete(specs: dict, cls: type) -> SubspaceDiscrete:
 
     # Migrate legacy ``parameters`` + ``exp_rep`` format to ``candidates``
     if "exp_rep" in specs:
+        specs.pop("comp_rep", None)
         name = fields(SubspaceDiscrete).candidates.alias
         warnings.warn(
             f"Deserializing a '{SubspaceDiscrete.__name__}' from the legacy "
