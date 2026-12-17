@@ -198,6 +198,32 @@ def test_candidate_toggling_dry_run_preserves_cache():
     assert next_recommendation.iloc[0, 0] != recommendation.iloc[0, 0]
 
 
+@pytest.mark.parametrize("backend", [pd, pl], ids=["pandas", "polars"])
+@pytest.mark.parametrize(
+    "preprocess", [True, False], ids=["preprocess", "no_preprocess"]
+)
+@pytest.mark.parametrize("replace", [False, True], ids=["add", "replace"])
+def test_input_measurements_do_not_alias_campaign_state(backend, preprocess, replace):
+    """Mutating an input frame leaves stored measurements unchanged."""
+    with Settings(preprocess_dataframes=preprocess):
+        campaign = Campaign(
+            NumericalDiscreteParameter("x", [1, 2]), NumericalTarget("y")
+        )
+        data = backend.DataFrame({"x": [1.0], "y": [1.0]})
+        if replace:
+            campaign.add_measurements(backend.DataFrame({"x": [2.0], "y": [2.0]}))
+            campaign.replace_batch(data)
+        else:
+            campaign.add_measurements(data)
+
+        if backend is pd:
+            data.loc[0, "y"] = 999.0
+        else:
+            data[0, "y"] = 999.0
+
+        assert campaign.measurements["y"][0] == 1.0
+
+
 @pytest.mark.parametrize("n_batches", [1, 2], ids=["single_batch", "multi_batch"])
 @pytest.mark.parametrize(
     ("export", "get_state"),

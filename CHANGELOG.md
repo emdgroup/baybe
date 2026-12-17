@@ -163,6 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception instead of reporting only the first invalid row
 
 ### Fixed
+- Campaign measurements no longer share dataframe storage with caller-provided data when
+  adding or replacing measurements, preventing subsequent edits from changing stored
+  measurements
 - `SubspaceContinuous` rejects unsupported continuous constraint types instead of
   silently ignoring them
 - `CategoricalParameter` now rejects domains mixing strings and Booleans during

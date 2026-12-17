@@ -374,8 +374,8 @@ class Campaign(SerialMixin):
             eager_only=True,
         )
 
-        # Drop potential non-default pandas index
-        data_nw = nw.maybe_reset_index(data_nw)
+        # Drop potential non-default pandas index and clone to prevent aliasing
+        data_nw = nw.maybe_reset_index(data_nw).clone()
 
         # With new measurements, the recommendations must always be recomputed
         self.clear_cache()
@@ -438,6 +438,8 @@ class Campaign(SerialMixin):
             # Clone to prevent aliasing with the stored batch
             old_batch = old_batch.clone()
         else:
+            # Clone to prevent aliasing with caller data
+            data_nw = data_nw.clone()
             self.clear_cache()
             self._measurements[batch_index] = data_nw
         return old_batch.to_native()
