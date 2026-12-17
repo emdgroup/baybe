@@ -123,7 +123,7 @@ def test_interpoint_linear_constraints(
     for _ in range(n_iterations):
         rec = campaign_non_sequential.recommend(batch_size=batch_size)
         batches.append(rec)
-        add_fake_measurements(rec, campaign_non_sequential.targets)
+        rec = add_fake_measurements(rec, campaign_non_sequential.targets)
         campaign_non_sequential.add_measurements(rec)
 
     for batch in batches:
@@ -152,7 +152,7 @@ def test_interpoint_intrapoint_mix(
     for _ in range(n_iterations):
         rec = campaign_non_sequential.recommend(batch_size=batch_size)
         batches.append(rec)
-        add_fake_measurements(rec, campaign_non_sequential.targets)
+        rec = add_fake_measurements(rec, campaign_non_sequential.targets)
         campaign_non_sequential.add_measurements(rec)
 
     # Interpoint constraint: sum across each batch

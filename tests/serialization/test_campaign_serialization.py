@@ -27,6 +27,6 @@ def test_roundtrip(campaign: Campaign):
 
     # Let's also confirm consistency after completing one DOE iteration
     recommendation = campaign.recommend(batch_size=1)
-    add_fake_measurements(recommendation, campaign.targets)
+    recommendation = add_fake_measurements(recommendation, campaign.targets)
     campaign.add_measurements(recommendation)
     assert_roundtrip_consistency(campaign)

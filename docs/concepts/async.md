@@ -75,7 +75,7 @@ rec_finished = rec.iloc[:5].copy()
 rec_pending = rec.iloc[5:].copy()
 
 # Add target measurements to the finished part. Here we add fake results
-add_fake_measurements(rec_finished, campaign.targets)
+rec_finished = add_fake_measurements(rec_finished, campaign.targets)
 campaign.add_measurements(rec_finished)
 
 # Get the next set of recommendations, incorporating the still unfinished experiments.

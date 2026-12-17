@@ -171,7 +171,7 @@ def test_degenerate_rows():
     df.iloc[:, -1] = 50.0  # Make last column constant to test the edge case
 
     # Add noise
-    add_noise_to_perturb_degenerate_rows(df)
+    df = add_noise_to_perturb_degenerate_rows(df)
 
     # Assert that the utility fixed the degenerate rows
     assert not df.duplicated().any(), "Degenerate rows were not fixed by the utility."

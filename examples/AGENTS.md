@@ -21,7 +21,7 @@ Every example follows this pattern:
 7. Inline docs: Explanatory comments between code blocks
 8. Print results: `print(recommendation)`
 9. Fake measurements: Non-simulation examples use
-   `add_fake_measurements(recommendation, campaign.targets)`
+   `recommendation = add_fake_measurements(recommendation, campaign.targets)`
 10. File outputs: Guard `plt.savefig(...)` with `if not SMOKE_TEST`.
 ## Purpose
 The purpose of the examples are to demonstrate how to use BayBE and its component.

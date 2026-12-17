@@ -1050,9 +1050,9 @@ def run_iterations(
         for k in range(n_iterations):
             rec = campaign.recommend(batch_size=batch_size)
 
-            add_fake_measurements(rec, campaign.targets)
+            rec = add_fake_measurements(rec, campaign.targets)
             if add_noise and (k % 2):
-                add_parameter_noise(rec, campaign.parameters, noise_level=0.02)
+                rec = add_parameter_noise(rec, campaign.parameters, noise_level=0.02)
 
             campaign.add_measurements(rec)
 

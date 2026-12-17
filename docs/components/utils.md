@@ -105,10 +105,8 @@ from baybe.utils.dataframe import add_fake_measurements, add_parameter_noise
 recommendations = campaign.recommend(5)
 
 # Add fake target measurements and artificial parameter noise to the recommendations.
-# The utilities modify the dataframes inplace.
-measurements = recommendations.copy()
-add_fake_measurements(measurements, campaign.targets)
-add_parameter_noise(measurements, campaign.parameters)
+measurements = add_fake_measurements(recommendations, campaign.targets)
+measurements = add_parameter_noise(measurements, campaign.parameters)
 
 # Now continue the loop, e.g. by adding the measurements...
 ```

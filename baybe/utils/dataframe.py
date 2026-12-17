@@ -12,6 +12,7 @@ from typing import (
     Literal,
     TypeAlias,
     TypeVar,
+    assert_never,
     cast,
     overload,
 )
@@ -293,44 +294,50 @@ def to_tensor(*x: _IntoTensor) -> Tensor | tuple[Tensor, ...]:
     return converted
 
 
-def add_fake_measurements(
-    data: pd.DataFrame, targets: Iterable[Target]
-) -> pd.DataFrame:
-    """Add in-place fake target values to a given dataframe.
+def add_fake_measurements(  # noqa: DOC501
+    data: IntoDataFrameT, targets: Iterable[Target]
+) -> IntoDataFrameT:
+    """Add fake target values to a given dataframe.
 
     Args:
         data: The dataframe which to augment with fake target values.
         targets: The targets for which fake results should be added.
 
     Returns:
-        The modified dataframe.
+        A new dataframe with the fake target values.
+
     """
     from baybe.targets.binary import BinaryTarget
     from baybe.targets.numerical import NumericalTarget
 
+    data_nw = nw.from_native(data, eager_only=True)
     for target in targets:
         if isinstance(target, BinaryTarget):
-            data[target.name] = np.random.choice(
-                [target.failure_value, target.success_value], size=len(data)
+            values = np.random.choice(
+                [target.failure_value, target.success_value], size=len(data_nw)
             )
         elif isinstance(target, NumericalTarget):
-            data[target.name] = np.random.uniform(-100, 100, size=len(data))
+            values = np.random.uniform(-100, 100, size=len(data_nw))
+        else:
+            raise TypeError(f"Unsupported target type: {type(target).__name__}.")
+        data_nw = data_nw.with_columns(
+            nw.new_series(target.name, values, backend=nw.get_native_namespace(data_nw))
+        )
 
-    return data
+    return data_nw.clone().to_native()
 
 
 def add_parameter_noise(
-    data: pd.DataFrame,
+    data: IntoDataFrameT,
     parameters: Iterable[Parameter],
     noise_type: Literal["absolute", "relative_percent"] = "absolute",
     noise_level: float = 1.0,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Apply uniform noise to the parameter values of a recommendation frame.
 
     The noise can be additive or multiplicative.
     This can be used to simulate experimental noise or imperfect user input containing
-    numerical parameter values that differ from the recommendations. Note that the
-    dataframe is changed in-place and also returned.
+    numerical parameter values that differ from the recommendations.
 
     Args:
         data: Output of the ``recommend`` function of a ``Campaign`` object, see
@@ -342,7 +349,7 @@ def add_parameter_noise(
             ``relative_percent``.
 
     Returns:
-        The modified dataframe.
+        A new dataframe with the noisy parameter values.
 
     Raises:
         ValueError: If ``noise_type`` is neither ``absolute`` nor
@@ -357,22 +364,31 @@ def add_parameter_noise(
             "'absolute' or 'relative_percent'."
         )
 
+    data_nw = nw.from_native(data, eager_only=True)
     for param in (p for p in parameters if p.is_numerical):
+        column = data_nw.get_column(param.name)
         # Add selected noise type
         if noise_type == "relative_percent":
-            data[param.name] *= np.random.uniform(
-                1.0 - noise_level / 100.0, 1.0 + noise_level / 100.0, len(data)
+            noise = np.random.uniform(
+                1.0 - noise_level / 100.0, 1.0 + noise_level / 100.0, len(data_nw)
+            )
+            column *= nw.new_series(
+                param.name, noise, backend=nw.get_native_namespace(data_nw)
             )
         elif noise_type == "absolute":
-            data[param.name] += np.random.uniform(-noise_level, noise_level, len(data))
+            noise = np.random.uniform(-noise_level, noise_level, len(data_nw))
+            column += nw.new_series(
+                param.name, noise, backend=nw.get_native_namespace(data_nw)
+            )
+        else:
+            assert_never(noise_type)
 
         # Respect continuous intervals
         if isinstance(param, NumericalContinuousParameter):
-            data[param.name] = data[param.name].clip(
-                param.bounds.lower, param.bounds.upper
-            )
+            column = column.clip(param.bounds.lower, param.bounds.upper)
+        data_nw = data_nw.with_columns(column)
 
-    return data
+    return data_nw.clone().to_native()
 
 
 def create_fake_input(
@@ -380,7 +396,7 @@ def create_fake_input(
     targets: Iterable[Target],
     n_rows: int = 1,
     **kwargs: Any,
-) -> pd.DataFrame:
+) -> IntoDataFrame:
     """Create fake valid input for :meth:`baybe.campaign.Campaign.add_measurements`.
 
     If noisy parameter values are desired, it is recommended to apply
@@ -421,12 +437,10 @@ def create_fake_input(
 
         content[p.name] = vals
 
-    data = pd.DataFrame.from_dict(content)
+    data = nw.from_dict(content, backend=active_settings.default_dataframe_backend)
 
     # Add fake target values
-    add_fake_measurements(data, targets, **kwargs)
-
-    return data
+    return add_fake_measurements(data, targets, **kwargs)
 
 
 def df_drop_single_value_columns(
@@ -528,28 +542,31 @@ def df_uncorrelated_features(
 
 
 def add_noise_to_perturb_degenerate_rows(
-    df: pd.DataFrame, noise_ratio: float = 0.001
-) -> pd.DataFrame:
+    df: IntoDataFrameT, noise_ratio: float = 0.001
+) -> IntoDataFrameT:
     """Add noise to degenerate rows to make them numerically distinguishable.
 
-    Note that the dataframe is changed in-place and also returned. The dataframe is
-    left untouched if no rows are degenerate.
+    If no rows are degenerate, the returned dataframe is unchanged.
 
     Args:
-        df: The dataframe to be modified.
+        df: The input dataframe.
         noise_ratio: The magnitude of generated uniform noise relative to the
             min-max range of values for each column.
 
     Returns:
-        The modified dataframe.
+        A new dataframe with noise added to degenerate rows.
 
     Raises:
         TypeError: If the provided dataframe has non-numerical content.
     """
+    # TODO[narwhalify]: Replace the pandas shim
+    df_nw = nw.from_native(df, eager_only=True).clone()
+    df = df_nw.to_pandas()
+
     # Find degenerate rows, exit if there are none
     degen_rows = df.duplicated(keep=False)
     if not degen_rows.any():
-        return df
+        return df_nw.to_native()
 
     # Assert that the input is purely numerical
     if any(df[col].dtype.kind not in "iufb" for col in df.columns):
@@ -573,7 +590,12 @@ def add_noise_to_perturb_degenerate_rows(
     noise_df = noise_df * column_ranges
     df.loc[degen_rows] += noise_df
 
-    return df
+    return cast(
+        "IntoDataFrameT",
+        _df_with_backend(
+            nw.from_native(df), nw.get_native_namespace(df_nw)
+        ).to_native(),
+    )
 
 
 def _filter_by_dataframe(

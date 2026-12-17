@@ -166,7 +166,7 @@ def simulate_experiment(
                 break
 
             n_experiments += len(measured)
-            look_up_targets(measured, campaign.targets, lookup, impute_mode)
+            measured = look_up_targets(measured, campaign.targets, lookup, impute_mode)
 
             # Create the summary for the current iteration and store it
             result = pd.DataFrame(
@@ -187,7 +187,7 @@ def simulate_experiment(
 
             # Apply optional noise to the parameter measurements
             if noise_percent:
-                add_parameter_noise(
+                measured = add_parameter_noise(
                     measured,
                     campaign.parameters,
                     noise_type="relative_percent",

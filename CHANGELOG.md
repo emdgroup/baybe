@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Breaking Changes
+- `look_up_targets`, `add_fake_measurements`, `add_parameter_noise` and
+  `add_noise_to_perturb_degenerate_rows` now return new dataframes instead of modifying
+  their inputs in place
 - Discrete constraints now enforce stricter dtype validation, rejecting non-numeric
   dtypes in numerical constraints and mismatched dtypes in repetition and permutation
   constraints instead of silently coercing or inconsistently comparing values

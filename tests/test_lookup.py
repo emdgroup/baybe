@@ -50,7 +50,7 @@ def targets():
 )
 def test_target_imputation(query, targets, lookup, mode, expected):
     """Test the target imputation function."""
-    look_up_targets(query, targets, lookup, mode)
+    query = look_up_targets(query, targets, lookup, mode)
     assert_frame_equal(
         query[[t.name for t in targets]],
         pd.DataFrame(expected, index=[0]),
@@ -68,12 +68,12 @@ def test_target_imputation(query, targets, lookup, mode, expected):
 def test_target_imputation_exact(query, targets, lookup, match_iloc):
     """Test the target imputation function for exact matches."""
     with pytest.raises(IndexError) if match_iloc is None else nullcontext():
-        look_up_targets(query, targets, lookup, impute_mode="error")
+        result = look_up_targets(query, targets, lookup, impute_mode="error")
 
     if match_iloc is not None:
         cols = [t.name for t in targets]
         expected = lookup[cols].iloc[match_iloc]
-        assert_series_equal(query[cols].iloc[0], expected, check_names=False)
+        assert_series_equal(result[cols].iloc[0], expected, check_names=False)
 
 
 def test_target_imputation_random(targets, lookup):
@@ -81,7 +81,7 @@ def test_target_imputation_random(targets, lookup):
     query = pd.DataFrame({"p": range(-5, 0)})
     assert pd.merge(query, lookup).empty
 
-    look_up_targets(query, targets, lookup, impute_mode="random")
+    query = look_up_targets(query, targets, lookup, impute_mode="random")
 
     cols = [t.name for t in targets]
     merged = pd.merge(lookup, query, on=cols)

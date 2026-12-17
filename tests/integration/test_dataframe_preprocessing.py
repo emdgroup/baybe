@@ -19,7 +19,7 @@ def test_dataframes_are_preprocessed_only_once(mock, campaign):
 
     # Get some fake data to be preprocessed
     df = campaign.recommend(1)
-    add_fake_measurements(df, campaign.targets)
+    df = add_fake_measurements(df, campaign.targets)
 
     # Preprocessing happens while adding the data, but not again during recommendation
     campaign.add_measurements(df)

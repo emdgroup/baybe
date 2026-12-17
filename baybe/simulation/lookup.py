@@ -23,14 +23,11 @@ def look_up_targets(
     impute_mode: Literal[
         "error", "worst", "best", "mean", "random", "ignore"
     ] = "error",
-) -> None:
+) -> pd.DataFrame:
     """Add/fill target values in a dataframe using a lookup mechanism.
 
-    Note:
-        This does not create a new dataframe but modifies ``queries`` in-place.
-
     Args:
-        queries: The dataframe to be modified. Its content must be compatible with the
+        queries: The query dataframe. Its content must be compatible with the
             chosen lookup mechanism.
         targets: The targets whose values are to be looked up.
         lookup: The lookup mechanism. Can be one of the following choices:
@@ -49,6 +46,9 @@ def look_up_targets(
             - ``"mean"``: Imputes the mean value for each target.
             - ``"random"``: A random row will be used for the lookup.
 
+    Returns:
+        A new dataframe containing the query and target values.
+
     Raises:
         ValueError: If an unsupported lookup mechanism is provided.
 
@@ -60,7 +60,7 @@ def look_up_targets(
         >>> targets = [NumericalTarget("target")]
         >>> df = pd.DataFrame({"x": [1, 2, 3]})
         >>> lookup_df = pd.DataFrame({"x": [1, 2], "target": [10, 20]})
-        >>> look_up_targets(df, targets, lookup_df, impute_mode="mean")
+        >>> df = look_up_targets(df, targets, lookup_df, impute_mode="mean")
         >>> print(df)
            x  target
         0  1    10.0
@@ -68,13 +68,15 @@ def look_up_targets(
         2  3    15.0
     """
     if lookup is None:
-        add_fake_measurements(queries, targets)
-    elif isinstance(lookup, Callable):
+        return add_fake_measurements(queries, targets)
+    queries = queries.copy()
+    if isinstance(lookup, Callable):
         _look_up_targets_from_callable(queries, lookup)
     elif isinstance(lookup, pd.DataFrame):
         _look_up_targets_from_dataframe(queries, targets, lookup, impute_mode)
     else:
         raise ValueError("Unsupported lookup mechanism.")
+    return queries
 
 
 def _look_up_targets_from_callable(

@@ -155,7 +155,7 @@ class SubstanceParameter(_EncodedDiscreteParameter):
                 comp_df = df_uncorrelated_features(comp_df, threshold=self.decorrelate)
 
         # Add noise to degenerate rows if present
-        add_noise_to_perturb_degenerate_rows(comp_df)
+        comp_df = add_noise_to_perturb_degenerate_rows(comp_df)
 
         return comp_df
 
