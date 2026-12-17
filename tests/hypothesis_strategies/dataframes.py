@@ -10,15 +10,15 @@ from hypothesis import strategies as st
 from hypothesis.extra.pandas import column, data_frames, indexes
 
 from baybe.utils.dataframe import _df_with_backend
+from baybe.utils.validation import INVALID_NAME_CHARACTER_CATEGORIES
 from tests.hypothesis_strategies.basic import finite_floats
 
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import IntoDataFrame
 
-# Text strategy excluding surrogate characters (Cs category, cannot be encoded as
-# UTF-8) and null bytes (rejected by Parquet and Arrow column name schemas)
+# Text strategy excluding characters that cannot be used in dataframe column labels
 _safe_text = st.text(
-    alphabet=st.characters(exclude_categories=("Cs",), exclude_characters=("\x00",))
+    alphabet=st.characters(exclude_categories=INVALID_NAME_CHARACTER_CATEGORIES)
 )
 
 

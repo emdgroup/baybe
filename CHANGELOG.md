@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the default must now explicitly set `slope=-0.25` to preserve the old behavior
 - `get_parameters_by_name` of search spaces and subspaces now raises an error for
   names that do not belong to them instead of silently skipping them
+- Parameter and target names can no longer be empty, contain control or surrogate
+  characters (such as the NUL character, tabs or newlines), be `*`, or both start with
+  `^` and end with `$`, because dataframe backends cannot handle such column labels
+  consistently
 
 ### Fixed
 - `DiscreteDependenciesConstraint` now rejects causing parameters that are among their

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -24,6 +25,18 @@ if TYPE_CHECKING:
     from baybe.targets.base import Target
 
 
+INVALID_NAME_CHARACTER_CATEGORIES: tuple[str, ...] = ("Cc", "Cs")
+"""Unicode categories of characters that are not allowed in names.
+
+``Cc`` covers control characters (including the NUL character) and ``Cs`` covers
+surrogates, which cannot be encoded as UTF-8."""
+
+
+def _is_column_pattern(name: str, /) -> bool:
+    """Determine if a name would be interpreted as a dataframe column pattern."""
+    return name == "*" or (name.startswith("^") and name.endswith("$"))
+
+
 def _validate_same_dtypes(
     schema: Mapping[str, Any], parameters: Iterable[str], /
 ) -> None:
@@ -39,6 +52,52 @@ def validate_not_nan(self: Any, attribute: Attribute, value: Any) -> None:
         raise ValueError(
             f"The value passed to attribute '{attribute.name}' of class "
             f"'{self.__class__.__name__}' cannot be 'nan'."
+        )
+
+
+def validate_name(  # noqa: DOC101, DOC103
+    self: Any, attribute: Attribute, value: str
+) -> None:
+    """Attrs-compatible validator to forbid names unsupported by dataframe backends.
+
+    Names are used as dataframe column labels and must therefore be handled
+    consistently by all backends. The following names are rejected:
+
+    * Empty names.
+    * Names containing characters from the Unicode categories listed in
+      :data:`INVALID_NAME_CHARACTER_CATEGORIES`, such as the NUL character, which
+      cannot be exchanged between backends.
+    * The name ``*`` and names starting with ``^`` and ending with ``$``, which
+      `polars <https://pola.rs/>`_ interprets as column patterns instead of literal
+      labels.
+
+    Raises:
+        ValueError: If the name is not supported.
+    """
+    prefix = (
+        f"The name {value!r} passed to attribute '{attribute.alias}' of class "
+        f"'{self.__class__.__name__}' is not supported"
+    )
+    if not value:
+        raise ValueError(f"{prefix} because names cannot be empty.")
+    if invalid := sorted(
+        {
+            c
+            for c in value
+            if unicodedata.category(c) in INVALID_NAME_CHARACTER_CATEGORIES
+        }
+    ):
+        raise ValueError(
+            f"{prefix} because it contains characters that cannot be used in "
+            f"dataframe column labels: {invalid}. Characters from the following "
+            f"Unicode categories are not allowed: "
+            f"{INVALID_NAME_CHARACTER_CATEGORIES}."
+        )
+    if _is_column_pattern(value):
+        raise ValueError(
+            f"{prefix} because it would be interpreted as a column pattern "
+            f"instead of a literal dataframe column label. Names cannot be '*' and "
+            f"cannot both start with '^' and end with '$'."
         )
 
 

@@ -10,13 +10,14 @@ from tests.hypothesis_strategies.conditions import (
     sub_selection_conditions,
     threshold_conditions,
 )
+from tests.hypothesis_strategies.parameters import parameter_names
 
 
 @st.composite
 def mirror_symmetries(draw: st.DrawFn, parameter_pool: list[Parameter] | None = None):
     """Generate :class:`baybe.symmetries.MirrorSymmetry`."""
     if parameter_pool is None:
-        parameter_name = draw(st.text(min_size=1))
+        parameter_name = draw(parameter_names)
     else:
         parameter = draw(st.sampled_from(parameter_pool))
         assume(parameter.is_numerical)
@@ -34,9 +35,7 @@ def permutation_symmetries(
 ):
     """Generate :class:`baybe.symmetries.PermutationSymmetry`."""
     if parameter_pool is None:
-        parameter_names_pool = draw(
-            st.lists(st.text(min_size=1), unique=True, min_size=2)
-        )
+        parameter_names_pool = draw(st.lists(parameter_names, unique=True, min_size=2))
     else:
         parameter_names_pool = [p.name for p in parameter_pool]
 
@@ -79,9 +78,9 @@ def dependency_symmetries(
 ):
     """Generate :class:`baybe.symmetries.DependencySymmetry`."""
     if parameter_pool is None:
-        parameter_name = draw(st.text(min_size=1))
+        parameter_name = draw(parameter_names)
         affected_strat = st.lists(
-            st.text(min_size=1).filter(lambda x: x != parameter_name),
+            parameter_names.filter(lambda x: x != parameter_name),
             min_size=1,
             unique=True,
         ).map(tuple)

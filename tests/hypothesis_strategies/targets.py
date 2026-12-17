@@ -6,12 +6,13 @@ from baybe.targets import NumericalTarget
 from baybe.targets.binary import BinaryTarget
 from baybe.transformations.basic import ClampingTransformation
 from tests.hypothesis_strategies.metadata import measurable_metadata
+from tests.hypothesis_strategies.parameters import parameter_names
 from tests.hypothesis_strategies.transformations import (
     chained_transformations,
     single_transformations,
 )
 
-target_names = st.text(min_size=1)
+target_names = parameter_names
 """A strategy that generates target names."""
 
 

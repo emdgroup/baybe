@@ -15,7 +15,7 @@ import narwhals.stable.v2 as nw
 import pandas as pd
 from attrs import Converter, define, field
 from attrs.converters import optional as optional_c
-from attrs.validators import instance_of, min_len
+from attrs.validators import instance_of
 from narwhals.stable.v2.dependencies import is_into_series
 from typing_extensions import override
 
@@ -26,6 +26,7 @@ from baybe.serialization import (
 from baybe.settings import active_settings
 from baybe.utils.conversion import nonstring_to_tuple
 from baybe.utils.metadata import MeasurableMetadata, to_metadata
+from baybe.utils.validation import validate_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -198,7 +199,7 @@ class Parameter(ABC, SerialMixin):
     """Class variable encoding whether this parameter is numeric."""
 
     # object variables
-    name: str = field(validator=(instance_of(str), min_len(1)))
+    name: str = field(validator=(instance_of(str), validate_name))
     """The name of the parameter"""
 
     _override_kernel: KernelOverride | None = field(
