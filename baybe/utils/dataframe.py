@@ -12,6 +12,7 @@ from typing import (
     Literal,
     TypeAlias,
     TypeVar,
+    cast,
     overload,
 )
 
@@ -478,8 +479,8 @@ def df_drop_string_columns(
 
 
 def df_uncorrelated_features(
-    df: pd.DataFrame, exclude_list: list[str] | None = None, threshold: float = 0.7
-):
+    df: IntoDataFrameT, exclude_list: list[str] | None = None, threshold: float = 0.7
+) -> IntoDataFrameT:
     """Return an uncorrelated set of features.
 
     Adapted from edbo (https://github.com/b-shields/edbo ,
@@ -494,7 +495,10 @@ def df_uncorrelated_features(
     Returns:
         A new dataframe
     """
-    # TODO: revise or replace with VRE method
+    # TODO[narwhalify]: replace pandas shims
+
+    df_nw = nw.from_native(df, eager_only=True)
+    df = df_nw.to_pandas()
 
     if exclude_list is None:
         data = df.copy()
@@ -515,7 +519,12 @@ def df_uncorrelated_features(
     if exclude_list is not None:
         data[exclude_list] = df.loc[:, exclude_list]
 
-    return data
+    return cast(
+        "IntoDataFrameT",
+        _df_with_backend(
+            nw.from_native(data), nw.get_native_namespace(df_nw)
+        ).to_native(),
+    )
 
 
 def add_noise_to_perturb_degenerate_rows(
