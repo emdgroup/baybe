@@ -7,6 +7,7 @@ from baybe.constraints.continuous import (
     ContinuousCardinalityConstraint,
     ContinuousLinearConstraint,
 )
+from baybe.constraints.discrete import DiscreteProductConstraint
 
 
 @pytest.mark.parametrize(
@@ -41,3 +42,43 @@ def test_invalid_coefficients(coefficients, match):
             operator="<=",
             coefficients=coefficients,
         )
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "error", "match"),
+    [
+        param((["A", "B"],), {}, TypeError, "missing.*operator", id="missing"),
+        param(
+            (["A", "B"], "=", 1, 0.01, True),
+            {},
+            TypeError,
+            "too many positional",
+            id="positional-exclude",
+        ),
+        param(
+            (["A", "B"], "="),
+            {"operator": "="},
+            TypeError,
+            "multiple values",
+            id="duplicate",
+        ),
+        param(
+            (["A", "B"],),
+            {"operator": "bad"},
+            ValueError,
+            "must be in",
+            id="invalid-operator",
+        ),
+        param(
+            (["A", "B"],),
+            {"operator": "=", "unknown": 1},
+            TypeError,
+            "unexpected keyword",
+            id="unknown",
+        ),
+    ],
+)
+def test_invalid_product_arguments(args, kwargs, error, match):
+    """Product argument binding rejects invalid modern call shapes."""
+    with pytest.raises(error, match=match):
+        DiscreteProductConstraint(*args, **kwargs)

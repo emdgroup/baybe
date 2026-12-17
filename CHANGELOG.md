@@ -37,11 +37,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Condition` objects are now immutable
 - `SubSelectionCondition` rejects selection entries of different types
 - Discrete subset counts and iteration now include only non-empty subsets
+- `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
+  the attribute immutable. Serialization is unaffected
+- The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
+  former default (`steepness=1`) was decreasing. Code or configurations relying on
+  the default must now explicitly set `slope=-0.25` to preserve the old behavior
+- `get_parameters_by_name` of search spaces and subspaces now raises an error for
+  names that do not belong to them instead of silently skipping them
+
+### Fixed
+- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
+  own affected parameters
+- Serialization of nested pure recommenders no longer silently drops
+  subclass-specific settings when the enclosing field is annotated with an abstract
+  recommender base. This also affected campaign serialization for configurations
+  containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
+- `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
+  values of invariant points are degenerate
+- Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
+  number of required models instead of the number of transform outputs
+- `SigmoidTransformation` no longer produces NaN gradients for inputs far from its
+  center, which caused `OptimizationGradientError` during recommendation
+- `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
+  constraint filtering
+- `SigmoidTransformation` now uses `slope` instead of `steepness`, where `slope`
+  denotes the actual slope of the curve at its center. This fixes the inverted sign
+  convention so that positive slopes produce increasing transformations.
+- `SigmoidTransformation.from_anchors` now raises an error for anchor points sharing
+  an x- or a y-coordinate instead of silently creating an invalid transformation
+- `get_parameters_by_name` now rejects a single string instead of matching parameter
+  names by substring
 
 ### Added
 - Support for multiple dataframe backends through narwhals
 - `Settings.use_single_precision_dataframes` to control float precision of dataframes
 - Direct (de-)serialization support for pure recommenders via `SerialMixin`
+- `symmetries` attribute to `GaussianProcessSurrogate` (also accepted by
+  `GaussianProcessSurrogate.from_preset`) for enforcing symmetries via invariant
+  kernels, making the model predictions exactly invariant
 - `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
   learning, selectable via `override_transfer_learning_mode="RGPE"` on a `TaskParameter`
 - `TransferLearningMode.NAIVE`, which pools all tasks into a single-task model
@@ -159,6 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flexible subset handling
 - Parameter validation now provides a dataframe of all invalid rows via the raised
   exception instead of reporting only the first invalid row
+- `get_parameters_by_name` of search spaces and subspaces now returns the parameters
+  in the order of the given names instead of the order of the search space
 
 ### Fixed
 - Campaign measurements no longer share dataframe storage with caller-provided data when
@@ -259,6 +294,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `deserialize_dataframe` dictionary input specifying a pandas-only constructor
   (e.g. `from_records`) in favor of `narwhals.DataFrame`'s constructors
   (e.g. `from_dict`, `from_dicts`)
+- `SigmoidTransformation.steepness` in favor of `SigmoidTransformation.slope`
+- Passing a second positional argument to `SigmoidTransformation` (interpreted as
+  the legacy `steepness`) in favor of the keyword argument `slope`
 
 ## [0.15.2] - 2026-11-13
 ### Fixed

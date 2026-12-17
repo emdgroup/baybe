@@ -1,6 +1,7 @@
 """Tests for the searchspace module."""
 
 from collections.abc import Iterable
+from contextlib import nullcontext
 from itertools import islice, product
 
 import narwhals.stable.v2 as nw
@@ -10,6 +11,7 @@ import polars as pl
 import pytest
 from attrs import evolve
 from exceptiongroup import ExceptionGroup
+from pytest import param
 
 from baybe.constraints import (
     ContinuousCardinalityConstraint,
@@ -508,6 +510,40 @@ def test_hyperrectangle_searchspace_creation(dataframe_factory, use_parameter):
 
     assert searchspace.type == SearchSpaceType.CONTINUOUS
     assert searchspace.parameters == parameters
+
+
+@pytest.mark.parametrize(
+    ("space", "names", "error", "match"),
+    [
+        param("full", ("x_cont", "x"), None, None, id="full_input_order"),
+        param("discrete", ("x_disc", "x"), None, None, id="discrete_input_order"),
+        param("continuous", ("x_cont",), None, None, id="continuous"),
+        param("full", "x", ValueError, "not a string", id="full_string"),
+        param("discrete", "x", ValueError, "not a string", id="discrete_string"),
+        param(
+            "full", ("unknown",), ValueError, "no parameters named", id="full_unknown"
+        ),
+        param(
+            "discrete",
+            ("x_cont",),
+            ValueError,
+            "no parameters named",
+            id="discrete_unknown",
+        ),
+    ],
+)
+def test_get_parameters_by_name(space, names, error, match):
+    """Parameters are returned in input order, invalid names are rejected."""
+    searchspace = SearchSpace.from_product(
+        [
+            NumericalDiscreteParameter("x", (1, 2)),
+            NumericalDiscreteParameter("x_disc", (1, 2)),
+            NumericalContinuousParameter("x_cont", (0, 1)),
+        ]
+    )
+    space = searchspace if space == "full" else getattr(searchspace, space)
+    with pytest.raises(error, match=match) if error else nullcontext():
+        assert tuple(p.name for p in space.get_parameters_by_name(names)) == names
 
 
 def test_invalid_constraint_parameter_combos():
