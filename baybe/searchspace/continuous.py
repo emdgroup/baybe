@@ -756,7 +756,7 @@ class SubspaceContinuous(SerialMixin):
         ]
         return [frozenset(chain(*x)) for x in zip(*inactives_per_constraint)]
 
-    def sample_from_full_factorial(self, batch_size: int = 1) -> pd.DataFrame:
+    def sample_from_full_factorial(self, batch_size: int = 1) -> IntoDataFrame:
         """Draw parameter configurations from the full factorial of the space.
 
         Args:
@@ -776,19 +776,20 @@ class SubspaceContinuous(SerialMixin):
                 f"{len(full_factorial)} points."
             )
 
-        return full_factorial.sample(
-            n=batch_size, random_state=_make_random_seed()
-        ).reset_index(drop=True)
+        return nw.maybe_reset_index(
+            nw.from_native(full_factorial, eager_only=True).sample(
+                n=batch_size, seed=_make_random_seed()
+            )
+        ).to_native()
 
     @property
-    def full_factorial(self) -> pd.DataFrame:
+    def full_factorial(self) -> IntoDataFrame:
         """Get the full factorial of the continuous space."""
-        index = pd.MultiIndex.from_product(
-            nw.from_native(self.comp_rep_bounds, eager_only=True).to_numpy().T.tolist(),
-            names=self.parameter_names,
-        )
-
-        return pd.DataFrame(index=index).reset_index()
+        bounds = nw.from_native(self.comp_rep_bounds, eager_only=True)
+        result = nw.from_dicts([{}], backend=active_settings.default_dataframe_backend)
+        for name in self.parameter_names:
+            result = result.join(bounds.select(name), how="cross")
+        return result.to_native()
 
     def get_parameters_by_name(
         self, names: Sequence[str]

@@ -153,6 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   domination, whereas `"pessimistic"` always considers them dominated
 
 ### Changed
+- The full factorial of an empty continuous subspace now contains one empty configuration
 - `df_drop_string_columns` now checks column dtypes instead of individual values
 - Errors for incomplete measurements now report zero-based row positions instead of
   pandas index labels
