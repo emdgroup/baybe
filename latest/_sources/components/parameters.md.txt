@@ -285,6 +285,13 @@ enlarged data corpus.
 For details, refer to [transfer learning](../concepts/transfer_learning.md).
 ```
 
+## Metadata
+
+Parameters accept optional metadata for descriptions, units and other user-defined
+context. It is serialized with the parameter and can provide additional context to
+the {ref}`LLM recommender <llm_recommender>`. See {ref}`metadata` for supported
+fields and examples.
+
 (parameter_kernel_overrides)=
 ## Parameter-Specific Kernel Overrides
 

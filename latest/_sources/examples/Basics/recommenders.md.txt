@@ -248,15 +248,15 @@ print(recommendation)
     
     
     Recommended experiments: 
-               Solvent                Base                        Ligand  \
-    306           DMAc  Potassium pivalate                     BrettPhos   
-    107    Butyl Ester  Potassium pivalate  Di-tert-butylphenylphosphine   
-    110  Butyornitrile      Cesium acetate                 (t-Bu)PhCPhos   
+                    Base  Concentration                        Ligand   Solvent  \
+    0    Cesium pivalate          0.057                 (t-Bu)PhCPhos      DMAc   
+    1     Cesium acetate          0.153  Di-tert-butylphenylphosphine  p-Xylene   
+    2  Potassium acetate          0.100                     BrettPhos      DMAc   
     
-         Temperature  Concentration  
-    306         90.0          0.057  
-    107        120.0          0.153  
-    110         90.0          0.153  
+       Temperature  
+    0        120.0  
+    1         90.0  
+    2         90.0  
 
 
 
@@ -269,15 +269,15 @@ print(recommendation)
     
     
     Recommended experiments with fake measured values: 
-               Solvent                Base                        Ligand  \
-    306           DMAc  Potassium pivalate                     BrettPhos   
-    107    Butyl Ester  Potassium pivalate  Di-tert-butylphenylphosphine   
-    110  Butyornitrile      Cesium acetate                 (t-Bu)PhCPhos   
+                    Base  Concentration                        Ligand   Solvent  \
+    0    Cesium pivalate          0.057                 (t-Bu)PhCPhos      DMAc   
+    1     Cesium acetate          0.153  Di-tert-butylphenylphosphine  p-Xylene   
+    2  Potassium acetate          0.100                     BrettPhos      DMAc   
     
-         Temperature  Concentration      yield  
-    306         90.0          0.057  45.580016  
-    107        120.0          0.153  51.157111  
-    110         90.0          0.153 -98.244059  
+       Temperature      yield  
+    0        120.0 -82.897774  
+    1         90.0 -63.821156  
+    2         90.0 -12.126612  
 
 
 

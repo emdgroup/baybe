@@ -29,6 +29,8 @@ baybe.searchspace
    :recursive:
 
 
+   candidates
+
    continuous
 
    core

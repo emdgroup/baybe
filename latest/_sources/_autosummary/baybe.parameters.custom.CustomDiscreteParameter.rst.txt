@@ -52,13 +52,13 @@ CustomDiscreteParameter
       ~CustomDiscreteParameter.description
       ~CustomDiscreteParameter.is_continuous
       ~CustomDiscreteParameter.is_discrete
+      ~CustomDiscreteParameter.is_finite
       ~CustomDiscreteParameter.is_numerical
       ~CustomDiscreteParameter.override_kernel
       ~CustomDiscreteParameter.unit
       ~CustomDiscreteParameter.values
       ~CustomDiscreteParameter.data
       ~CustomDiscreteParameter.decorrelate
-      ~CustomDiscreteParameter.encoding
       ~CustomDiscreteParameter.name
       ~CustomDiscreteParameter.metadata
    

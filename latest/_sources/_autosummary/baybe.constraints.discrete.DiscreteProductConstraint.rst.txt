@@ -17,15 +17,11 @@ DiscreteProductConstraint
    
       ~DiscreteProductConstraint.__init__
    
+      ~DiscreteProductConstraint.__call__
+   
       ~DiscreteProductConstraint.from_dict
    
       ~DiscreteProductConstraint.from_json
-   
-      ~DiscreteProductConstraint.get_invalid
-   
-      ~DiscreteProductConstraint.get_invalid_polars
-   
-      ~DiscreteProductConstraint.get_valid
    
       ~DiscreteProductConstraint.summary
    
@@ -46,7 +42,6 @@ DiscreteProductConstraint
       ~DiscreteProductConstraint.rhs
       ~DiscreteProductConstraint.tolerance
       ~DiscreteProductConstraint.exclude
-      ~DiscreteProductConstraint.has_polars_implementation
       ~DiscreteProductConstraint.is_continuous
       ~DiscreteProductConstraint.is_discrete
       ~DiscreteProductConstraint.numerical_only

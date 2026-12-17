@@ -57,15 +57,15 @@ SubspaceContinuous
    .. autosummary::
    
       ~SubspaceContinuous.parameters
-      ~SubspaceContinuous.constraints_lin_eq
-      ~SubspaceContinuous.constraints_lin_ineq
-      ~SubspaceContinuous.constraints_nonlin
+      ~SubspaceContinuous.constraints
       ~SubspaceContinuous.comp_rep_bounds
       ~SubspaceContinuous.comp_rep_columns
       ~SubspaceContinuous.constraints_cardinality
+      ~SubspaceContinuous.constraints_lin_eq
+      ~SubspaceContinuous.constraints_lin_ineq
+      ~SubspaceContinuous.constraints_nonlin
       ~SubspaceContinuous.full_factorial
       ~SubspaceContinuous.has_interpoint_constraints
-      ~SubspaceContinuous.is_constrained
       ~SubspaceContinuous.is_empty
       ~SubspaceContinuous.n_subsets
       ~SubspaceContinuous.parameter_names

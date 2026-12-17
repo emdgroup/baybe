@@ -1,0 +1,6 @@
+baybe.utils.basic.validate\_all\_instance
+=========================================
+
+.. currentmodule:: baybe.utils.basic
+
+.. autofunction:: validate_all_instance

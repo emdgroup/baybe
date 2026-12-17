@@ -220,50 +220,51 @@ its configurations:
 
 ```python
 space = SubspaceDiscrete.from_product(parameters=parameters, constraints=constraints)
+candidates = space.get_candidates()
 print(
     pretty_print_df(
-        space.exp_rep,
-        max_rows=len(space.exp_rep),
-        max_columns=len(space.exp_rep.columns),
+        candidates,
+        max_rows=len(candidates),
+        max_columns=len(candidates.columns),
     )
 )
 ```
 
-       Slot1_Label Slot2_Label Slot3_Label  Slot1_Amount  Slot2_Amount  Slot3_Amount
-    0      acetone     ethanol    methanol           0.0           0.0         100.0
-    1      acetone     ethanol    methanol           0.0          25.0          75.0
-    2      acetone     ethanol    methanol           0.0          50.0          50.0
-    3      acetone     ethanol    methanol           0.0          75.0          25.0
-    4      acetone     ethanol    methanol           0.0         100.0           0.0
-    5      acetone     ethanol    methanol          25.0           0.0          75.0
-    6      acetone     ethanol    methanol          25.0          25.0          50.0
-    7      acetone     ethanol    methanol          25.0          50.0          25.0
-    8      acetone     ethanol    methanol          25.0          75.0           0.0
-    9      acetone     ethanol    methanol          50.0           0.0          50.0
-    10     acetone     ethanol    methanol          50.0          25.0          25.0
-    11     acetone     ethanol    methanol          50.0          50.0           0.0
-    12     acetone     ethanol    methanol          75.0           0.0          25.0
-    13     acetone     ethanol    methanol          75.0          25.0           0.0
-    14     acetone     ethanol    methanol         100.0           0.0           0.0
-    15     acetone     ethanol       water           0.0           0.0         100.0
-    16     acetone     ethanol       water           0.0          25.0          75.0
-    17     acetone     ethanol       water           0.0          50.0          50.0
-    18     acetone     ethanol       water           0.0          75.0          25.0
-    19     acetone     ethanol       water          25.0           0.0          75.0
-    20     acetone     ethanol       water          25.0          25.0          50.0
-    21     acetone     ethanol       water          25.0          50.0          25.0
-    22     acetone     ethanol       water          50.0           0.0          50.0
-    23     acetone     ethanol       water          50.0          25.0          25.0
-    24     acetone     ethanol       water          75.0           0.0          25.0
-    25     acetone    methanol       water           0.0          25.0          75.0
-    26     acetone    methanol       water           0.0          50.0          50.0
-    27     acetone    methanol       water           0.0          75.0          25.0
-    28     acetone    methanol       water          25.0          25.0          50.0
-    29     acetone    methanol       water          25.0          50.0          25.0
-    30     acetone    methanol       water          50.0          25.0          25.0
-    31     ethanol    methanol       water          25.0          25.0          50.0
-    32     ethanol    methanol       water          25.0          50.0          25.0
-    33     ethanol    methanol       water          50.0          25.0          25.0
+        Slot1_Amount Slot1_Label  Slot2_Amount Slot2_Label  Slot3_Amount Slot3_Label
+    0            0.0     acetone           0.0     ethanol         100.0    methanol
+    1            0.0     acetone          25.0     ethanol          75.0    methanol
+    2            0.0     acetone          50.0     ethanol          50.0    methanol
+    3            0.0     acetone          75.0     ethanol          25.0    methanol
+    4            0.0     acetone         100.0     ethanol           0.0    methanol
+    5           25.0     acetone           0.0     ethanol          75.0    methanol
+    6           25.0     acetone          25.0     ethanol          50.0    methanol
+    7           25.0     acetone          50.0     ethanol          25.0    methanol
+    8           25.0     acetone          75.0     ethanol           0.0    methanol
+    9           50.0     acetone           0.0     ethanol          50.0    methanol
+    10          50.0     acetone          25.0     ethanol          25.0    methanol
+    11          50.0     acetone          50.0     ethanol           0.0    methanol
+    12          75.0     acetone           0.0     ethanol          25.0    methanol
+    13          75.0     acetone          25.0     ethanol           0.0    methanol
+    14         100.0     acetone           0.0     ethanol           0.0    methanol
+    15           0.0     acetone           0.0     ethanol         100.0       water
+    16           0.0     acetone          25.0     ethanol          75.0       water
+    17           0.0     acetone          50.0     ethanol          50.0       water
+    18           0.0     acetone          75.0     ethanol          25.0       water
+    19          25.0     acetone           0.0     ethanol          75.0       water
+    20          25.0     acetone          25.0     ethanol          50.0       water
+    21          25.0     acetone          50.0     ethanol          25.0       water
+    22          50.0     acetone           0.0     ethanol          50.0       water
+    23          50.0     acetone          25.0     ethanol          25.0       water
+    24          75.0     acetone           0.0     ethanol          25.0       water
+    25           0.0     acetone          25.0    methanol          75.0       water
+    26           0.0     acetone          50.0    methanol          50.0       water
+    27           0.0     acetone          75.0    methanol          25.0       water
+    28          25.0     acetone          25.0    methanol          50.0       water
+    29          25.0     acetone          50.0    methanol          25.0       water
+    30          50.0     acetone          25.0    methanol          25.0       water
+    31          25.0     ethanol          25.0    methanol          50.0       water
+    32          25.0     ethanol          50.0    methanol          25.0       water
+    33          50.0     ethanol          25.0    methanol          25.0       water
 
 
 ````{admonition} Simplex Construction
@@ -296,9 +297,9 @@ Let us programmatically assert that all constraints are satisfied:
 
 
 ```python
-amounts = space.exp_rep[["Slot1_Amount", "Slot2_Amount", "Slot3_Amount"]]
-labels = space.exp_rep[["Slot1_Label", "Slot2_Label", "Slot3_Label"]]
-slots = space.exp_rep.apply(
+amounts = candidates[["Slot1_Amount", "Slot2_Amount", "Slot3_Amount"]]
+labels = candidates[["Slot1_Label", "Slot2_Label", "Slot3_Label"]]
+slots = candidates.apply(
     lambda row: pd.Series(
         [(row[f"Slot{k}_Label"], row[f"Slot{k}_Amount"]) for k in range(1, 4)]
     ),

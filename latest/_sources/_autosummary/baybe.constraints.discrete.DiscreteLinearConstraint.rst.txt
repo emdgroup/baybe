@@ -17,15 +17,11 @@ DiscreteLinearConstraint
    
       ~DiscreteLinearConstraint.__init__
    
+      ~DiscreteLinearConstraint.__call__
+   
       ~DiscreteLinearConstraint.from_dict
    
       ~DiscreteLinearConstraint.from_json
-   
-      ~DiscreteLinearConstraint.get_invalid
-   
-      ~DiscreteLinearConstraint.get_invalid_polars
-   
-      ~DiscreteLinearConstraint.get_valid
    
       ~DiscreteLinearConstraint.summary
    
@@ -47,7 +43,6 @@ DiscreteLinearConstraint
       ~DiscreteLinearConstraint.rhs
       ~DiscreteLinearConstraint.tolerance
       ~DiscreteLinearConstraint.exclude
-      ~DiscreteLinearConstraint.has_polars_implementation
       ~DiscreteLinearConstraint.is_continuous
       ~DiscreteLinearConstraint.is_discrete
       ~DiscreteLinearConstraint.numerical_only

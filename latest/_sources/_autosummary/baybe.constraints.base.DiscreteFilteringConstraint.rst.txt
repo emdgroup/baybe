@@ -17,15 +17,11 @@ DiscreteFilteringConstraint
    
       ~DiscreteFilteringConstraint.__init__
    
+      ~DiscreteFilteringConstraint.__call__
+   
       ~DiscreteFilteringConstraint.from_dict
    
       ~DiscreteFilteringConstraint.from_json
-   
-      ~DiscreteFilteringConstraint.get_invalid
-   
-      ~DiscreteFilteringConstraint.get_invalid_polars
-   
-      ~DiscreteFilteringConstraint.get_valid
    
       ~DiscreteFilteringConstraint.summary
    
@@ -43,7 +39,6 @@ DiscreteFilteringConstraint
    .. autosummary::
    
       ~DiscreteFilteringConstraint.exclude
-      ~DiscreteFilteringConstraint.has_polars_implementation
       ~DiscreteFilteringConstraint.is_continuous
       ~DiscreteFilteringConstraint.is_discrete
       ~DiscreteFilteringConstraint.numerical_only

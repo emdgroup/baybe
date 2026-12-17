@@ -1,0 +1,34 @@
+baybe.searchspace.candidates
+============================
+
+.. automodule:: baybe.searchspace.candidates
+  
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   .. rubric:: Classes
+
+   .. autosummary::
+      :toctree:                                       
+      :template: custom-class-template.rst              
+   
+      CandidatesProtocol
+      NullCandidates
+      ProductCandidates
+      TableCandidates
+   
+   
+
+   
+   
+   
+
+
+

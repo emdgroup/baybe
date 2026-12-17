@@ -1,0 +1,6 @@
+baybe.exceptions.InfiniteSpaceError
+===================================
+
+.. currentmodule:: baybe.exceptions
+
+.. autoexception:: InfiniteSpaceError

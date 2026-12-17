@@ -21,7 +21,6 @@ baybe.parameters.enum
    
       CategoricalEncoding
       CustomEncoding
-      ParameterEncoding
       SubstanceEncoding
       TransferLearningMode
    

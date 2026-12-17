@@ -11,6 +11,7 @@ baybe.utils.basic
       :toctree: 
       :template: custom-attribute-template.rst                               
    
+      IterationMode
       UNSPECIFIED
    
    
@@ -33,10 +34,12 @@ baybe.utils.basic
       group_duplicate_values
       hilberts_factory
       is_all_instance
+      iter_indices
       match_attributes
       refers_to
       register_hooks
       to_tuple
+      validate_all_instance
    
    
 

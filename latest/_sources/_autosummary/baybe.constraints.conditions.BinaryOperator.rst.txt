@@ -1,0 +1,7 @@
+baybe.constraints.conditions.BinaryOperator
+===========================================
+
+.. currentmodule:: baybe.constraints.conditions
+
+
+.. autodata:: BinaryOperator

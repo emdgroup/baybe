@@ -1,0 +1,6 @@
+baybe.llm.exceptions.LLMCallError
+=================================
+
+.. currentmodule:: baybe.llm.exceptions
+
+.. autoexception:: LLMCallError

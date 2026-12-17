@@ -17,15 +17,11 @@ DiscreteSelectionConstraint
    
       ~DiscreteSelectionConstraint.__init__
    
+      ~DiscreteSelectionConstraint.__call__
+   
       ~DiscreteSelectionConstraint.from_dict
    
       ~DiscreteSelectionConstraint.from_json
-   
-      ~DiscreteSelectionConstraint.get_invalid
-   
-      ~DiscreteSelectionConstraint.get_invalid_polars
-   
-      ~DiscreteSelectionConstraint.get_valid
    
       ~DiscreteSelectionConstraint.summary
    
@@ -45,7 +41,6 @@ DiscreteSelectionConstraint
       ~DiscreteSelectionConstraint.conditions
       ~DiscreteSelectionConstraint.combiner
       ~DiscreteSelectionConstraint.exclude
-      ~DiscreteSelectionConstraint.has_polars_implementation
       ~DiscreteSelectionConstraint.is_continuous
       ~DiscreteSelectionConstraint.is_discrete
       ~DiscreteSelectionConstraint.numerical_only

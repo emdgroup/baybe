@@ -41,6 +41,8 @@
 
    kernels
 
+   llm
+
    objectives
 
    parameters

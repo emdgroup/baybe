@@ -1,0 +1,34 @@
+TableCandidates
+===============
+
+.. currentmodule:: baybe.searchspace.candidates
+
+.. autoclass:: TableCandidates
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~TableCandidates.__init__
+   
+      ~TableCandidates.filter
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~TableCandidates.parameters
+      ~TableCandidates.is_finite
+   
+   

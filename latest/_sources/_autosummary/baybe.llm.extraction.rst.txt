@@ -1,0 +1,30 @@
+baybe.llm.extraction
+====================
+
+.. automodule:: baybe.llm.extraction
+  
+   
+   
+   
+
+   
+   
+   .. rubric:: Functions
+
+   .. autosummary::
+      :toctree:                                       
+   
+      extract_payload
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+
+

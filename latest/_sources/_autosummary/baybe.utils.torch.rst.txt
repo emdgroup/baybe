@@ -17,6 +17,13 @@ baybe.utils.torch
 
    
    
+   .. rubric:: Functions
+
+   .. autosummary::
+      :toctree:                                       
+   
+      index_in_tensor
+   
    
 
    

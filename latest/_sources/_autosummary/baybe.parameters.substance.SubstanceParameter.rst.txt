@@ -52,13 +52,14 @@ SubstanceParameter
       ~SubstanceParameter.description
       ~SubstanceParameter.is_continuous
       ~SubstanceParameter.is_discrete
+      ~SubstanceParameter.is_finite
       ~SubstanceParameter.is_numerical
       ~SubstanceParameter.override_kernel
       ~SubstanceParameter.unit
       ~SubstanceParameter.values
       ~SubstanceParameter.data
-      ~SubstanceParameter.decorrelate
       ~SubstanceParameter.encoding
+      ~SubstanceParameter.decorrelate
       ~SubstanceParameter.kwargs_fingerprint
       ~SubstanceParameter.kwargs_conformer
       ~SubstanceParameter.name

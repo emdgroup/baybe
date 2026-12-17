@@ -17,6 +17,8 @@ ThresholdCondition
    
       ~ThresholdCondition.__init__
    
+      ~ThresholdCondition.__call__
+   
       ~ThresholdCondition.evaluate
    
       ~ThresholdCondition.from_dict
@@ -26,8 +28,6 @@ ThresholdCondition
       ~ThresholdCondition.to_dict
    
       ~ThresholdCondition.to_json
-   
-      ~ThresholdCondition.to_polars
    
    
    

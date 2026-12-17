@@ -17,9 +17,13 @@ SubspaceDiscrete
    
       ~SubspaceDiscrete.__init__
    
+      ~SubspaceDiscrete.count_candidates
+   
       ~SubspaceDiscrete.empty
    
       ~SubspaceDiscrete.estimate_product_space_size
+   
+      ~SubspaceDiscrete.filter
    
       ~SubspaceDiscrete.from_dataframe
    
@@ -37,9 +41,7 @@ SubspaceDiscrete
    
       ~SubspaceDiscrete.get_parameters_by_name
    
-      ~SubspaceDiscrete.sample_subset_masks
-   
-      ~SubspaceDiscrete.subset_masks
+      ~SubspaceDiscrete.iter_subsets
    
       ~SubspaceDiscrete.to_dict
    
@@ -58,19 +60,19 @@ SubspaceDiscrete
 
    .. autosummary::
    
-      ~SubspaceDiscrete.parameters
-      ~SubspaceDiscrete.exp_rep
-      ~SubspaceDiscrete.empty_encoding
-      ~SubspaceDiscrete.constraints
+      ~SubspaceDiscrete.candidates
+      ~SubspaceDiscrete.batch_constraints
       ~SubspaceDiscrete.comp_rep
       ~SubspaceDiscrete.comp_rep_bounds
       ~SubspaceDiscrete.comp_rep_columns
+      ~SubspaceDiscrete.constraints
       ~SubspaceDiscrete.constraints_batch
-      ~SubspaceDiscrete.is_constrained
+      ~SubspaceDiscrete.exp_rep
       ~SubspaceDiscrete.is_empty
       ~SubspaceDiscrete.metadata
       ~SubspaceDiscrete.n_subsets
       ~SubspaceDiscrete.parameter_names
+      ~SubspaceDiscrete.parameters
       ~SubspaceDiscrete.scaling_bounds
    
    

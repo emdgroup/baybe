@@ -1,0 +1,34 @@
+CandidatesProtocol
+==================
+
+.. currentmodule:: baybe.searchspace.candidates
+
+.. autoclass:: CandidatesProtocol
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~CandidatesProtocol.__init__
+   
+      ~CandidatesProtocol.filter
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~CandidatesProtocol.is_finite
+      ~CandidatesProtocol.parameters
+   
+   

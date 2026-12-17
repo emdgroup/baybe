@@ -17,15 +17,11 @@ DiscreteDependenciesConstraint
    
       ~DiscreteDependenciesConstraint.__init__
    
+      ~DiscreteDependenciesConstraint.__call__
+   
       ~DiscreteDependenciesConstraint.from_dict
    
       ~DiscreteDependenciesConstraint.from_json
-   
-      ~DiscreteDependenciesConstraint.get_invalid
-   
-      ~DiscreteDependenciesConstraint.get_invalid_polars
-   
-      ~DiscreteDependenciesConstraint.get_valid
    
       ~DiscreteDependenciesConstraint.summary
    
@@ -46,9 +42,7 @@ DiscreteDependenciesConstraint
    
       ~DiscreteDependenciesConstraint.conditions
       ~DiscreteDependenciesConstraint.affected_parameters
-      ~DiscreteDependenciesConstraint.permutation_invariant
       ~DiscreteDependenciesConstraint.exclude
-      ~DiscreteDependenciesConstraint.has_polars_implementation
       ~DiscreteDependenciesConstraint.is_continuous
       ~DiscreteDependenciesConstraint.is_discrete
       ~DiscreteDependenciesConstraint.numerical_only

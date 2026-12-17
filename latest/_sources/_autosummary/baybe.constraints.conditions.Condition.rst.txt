@@ -17,6 +17,8 @@ Condition
    
       ~Condition.__init__
    
+      ~Condition.__call__
+   
       ~Condition.evaluate
    
       ~Condition.from_dict
@@ -26,8 +28,6 @@ Condition
       ~Condition.to_dict
    
       ~Condition.to_json
-   
-      ~Condition.to_polars
    
    
    

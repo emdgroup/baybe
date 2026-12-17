@@ -52,6 +52,7 @@ CategoricalParameter
       ~CategoricalParameter.description
       ~CategoricalParameter.is_continuous
       ~CategoricalParameter.is_discrete
+      ~CategoricalParameter.is_finite
       ~CategoricalParameter.is_numerical
       ~CategoricalParameter.override_kernel
       ~CategoricalParameter.unit

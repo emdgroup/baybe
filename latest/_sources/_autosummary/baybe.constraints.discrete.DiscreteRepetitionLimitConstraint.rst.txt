@@ -17,15 +17,11 @@ DiscreteRepetitionLimitConstraint
    
       ~DiscreteRepetitionLimitConstraint.__init__
    
+      ~DiscreteRepetitionLimitConstraint.__call__
+   
       ~DiscreteRepetitionLimitConstraint.from_dict
    
       ~DiscreteRepetitionLimitConstraint.from_json
-   
-      ~DiscreteRepetitionLimitConstraint.get_invalid
-   
-      ~DiscreteRepetitionLimitConstraint.get_invalid_polars
-   
-      ~DiscreteRepetitionLimitConstraint.get_valid
    
       ~DiscreteRepetitionLimitConstraint.summary
    
@@ -44,7 +40,6 @@ DiscreteRepetitionLimitConstraint
    
       ~DiscreteRepetitionLimitConstraint.n_max_repetitions
       ~DiscreteRepetitionLimitConstraint.exclude
-      ~DiscreteRepetitionLimitConstraint.has_polars_implementation
       ~DiscreteRepetitionLimitConstraint.is_continuous
       ~DiscreteRepetitionLimitConstraint.is_discrete
       ~DiscreteRepetitionLimitConstraint.numerical_only

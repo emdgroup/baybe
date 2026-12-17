@@ -33,10 +33,6 @@ SearchSpace
    
       ~SearchSpace.get_parameters_by_name
    
-      ~SearchSpace.sample_subsets
-   
-      ~SearchSpace.subsets
-   
       ~SearchSpace.to_dict
    
       ~SearchSpace.to_json
@@ -57,7 +53,6 @@ SearchSpace
       ~SearchSpace.comp_rep_bounds
       ~SearchSpace.comp_rep_columns
       ~SearchSpace.constraints
-      ~SearchSpace.is_constrained
       ~SearchSpace.n_subsets
       ~SearchSpace.n_tasks
       ~SearchSpace.parameter_names
