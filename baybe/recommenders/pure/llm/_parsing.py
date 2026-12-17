@@ -128,7 +128,8 @@ def parse_llm_response(
     )
     if not invalid.is_empty():
         raise LLMIneligiblePointsError(
-            f"{len(invalid)} configuration(s) do not belong to the search space."
+            f"The search space does not contain the following configuration(s): "
+            f"{invalid.rows(named=True)}."
         )
     df = normalize_input_dtypes(df, searchspace.parameters)
 
