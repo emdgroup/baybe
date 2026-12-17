@@ -194,7 +194,7 @@ def validate_target_input(data: pd.DataFrame, targets: Iterable[Target]) -> None
                 )
 
 
-def validate_objective_input(data: pd.DataFrame, objective: Objective) -> None:
+def validate_objective_input(data: IntoDataFrame, objective: Objective) -> None:
     """Validate the input dataframe for the given objective.
 
     Args:
@@ -205,9 +205,16 @@ def validate_objective_input(data: pd.DataFrame, objective: Objective) -> None:
         IncompleteMeasurementsError: If the objective requires complete measurements
             but the input dataframe contains missing target values.
     """
-    data = data[[t.name for t in objective.targets]]
+    data_nw = nw.from_native(data, eager_only=True).select(
+        [t.name for t in objective.targets]
+    )
     if not objective.supports_partial_measurements and (
-        cols := data.columns[data.isna().any()].tolist()
+        cols := [
+            name
+            for name in data_nw.columns
+            if (column := data_nw[name]).is_null().any()
+            or (column.dtype.is_float() and column.is_nan().any())
+        ]
     ):
         raise IncompleteMeasurementsError(
             f"The used objective requires complete measurements of all "
@@ -409,7 +416,7 @@ def preprocess_dataframe(
     if objective is not None:
         targets = objective.targets
         validate_target_input(df_pd, targets)
-        validate_objective_input(df_pd, objective)
+        validate_objective_input(df, objective)
     else:
         targets = ()
 
