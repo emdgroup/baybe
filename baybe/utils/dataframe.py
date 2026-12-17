@@ -30,6 +30,7 @@ from baybe.utils._types import _NarwhalsFrame
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import (
         FrameT,
+        IntoDataFrameT,
         IntoFrame,
         IntoFrameT,
     )
@@ -877,7 +878,7 @@ def arrays_to_dataframes(
     /,
     use_torch: bool = False,
 ) -> Callable[
-    [Callable[[_ArrayLike], _ArrayLike]], Callable[[pd.DataFrame], pd.DataFrame]
+    [Callable[[_ArrayLike], _ArrayLike]], Callable[[IntoDataFrameT], IntoDataFrameT]
 ]:
     """Make a decorator for labeling the input/output columns of array-based callables.
 
@@ -900,13 +901,14 @@ def arrays_to_dataframes(
 
     def decorator(
         fn: Callable[[_ArrayLike], _ArrayLike], /
-    ) -> Callable[[pd.DataFrame], pd.DataFrame]:
+    ) -> Callable[[IntoDataFrameT], IntoDataFrameT]:
         """Turn an array-based callable into a dataframe-based callable."""
 
         @functools.wraps(fn)
-        def wrapper(df: pd.DataFrame, /) -> pd.DataFrame:
+        def wrapper(df: IntoDataFrameT, /) -> IntoDataFrameT:
             """Translate to/from an array-based callable using dataframes."""
-            array_in = df[list(input_labels)].to_numpy()
+            df_nw = nw.from_native(df, eager_only=True)
+            array_in = df_nw.select(input_labels).to_numpy()
             if use_torch:
                 import torch
 
@@ -917,7 +919,18 @@ def arrays_to_dataframes(
                     array_out = fn(torch.from_numpy(array_in)).numpy()
             else:
                 array_out = fn(array_in)
-            return pd.DataFrame(array_out, columns=list(output_labels), index=df.index)
+            if array_out.ndim == 1:
+                array_out = array_out.reshape(-1, 1)
+            if array_out.shape != (len(df_nw), len(output_labels)):
+                raise ValueError(
+                    "The output shape must match the input rows and output labels."
+                )
+            output = nw.from_numpy(
+                array_out,
+                schema=output_labels,
+                backend=nw.get_native_namespace(df_nw),
+            )
+            return _copy_index(output, df_nw).to_native()
 
         return wrapper
 
