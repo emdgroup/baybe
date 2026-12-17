@@ -376,15 +376,19 @@ class DiscreteParameter(Parameter, ABC):
 
         Args:
             series: The parameter values in experimental representation to be
-                transformed. If ``None``, the full computational representation
-                for all parameter values is returned.
+                transformed. Can be:
+
+                - A series, either unnamed or named after the parameter.
+                - An iterable of values.
+                - ``None`` to transform all parameter values.
 
         Returns:
-            A native eager frame containing the transformed values, in the same
-            backend as the input series.
+            A native eager frame containing the transformed values, using the input
+            series backend or the default dataframe backend for other inputs.
 
         Raises:
-            ValueError: If the series name does not match the parameter name.
+            ValueError: If the series has a nonempty name that does not match the
+                parameter name.
         """
         all_values = series is None
         if is_into_series(series):
@@ -393,7 +397,7 @@ class DiscreteParameter(Parameter, ABC):
                 "nw.Series[Any]",
                 nw.from_native(series, series_only=True),  # pyrefly: ignore[no-matching-overload]
             )
-            if series.name != self.name:
+            if series.name not in (None, "", self.name):
                 raise ValueError(
                     f"The provided series name '{series.name}' does not match "
                     f"parameter name '{self.name}'."

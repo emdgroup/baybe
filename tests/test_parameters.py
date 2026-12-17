@@ -169,10 +169,39 @@ def test_transform(param, expected, index_select, series_factory):
 
         if is_into_series(series):
             assert nw.get_native_namespace(result) is nw.get_native_namespace(series)
-            with pytest.raises(ValueError, match="does not match parameter name"):
-                param.transform(series_factory("wrong name", labels))
 
         assert_frame_equal(result, nw.from_native(expected)[positions])
+
+
+@pytest.mark.parametrize(
+    "series_factory",
+    [
+        pytest.param(_pd_series, id="pandas"),
+        pytest.param(_pl_series, id="polars"),
+        pytest.param(_nw_series, id="narwhals"),
+    ],
+)
+def test_transform_series_name(series_factory):
+    """Transform accepts unnamed series but rejects mismatched names."""
+    parameter = NumericalDiscreteParameter(name="x", values=[1.0, 2.0])
+    series = series_factory("", [2.0, 1.0])
+    result = parameter.transform(series)
+    assert nw.get_native_namespace(result) is nw.get_native_namespace(series)
+    assert_frame_equal(
+        result, pd.DataFrame({"x": [2.0, 1.0]}, dtype=active_settings.DTypeFloatNumpy)
+    )
+    with pytest.raises(ValueError, match="does not match parameter name"):
+        parameter.transform(series_factory("wrong", [2.0, 1.0]))
+
+
+def test_transform_unnamed_pandas_series_preserves_index():
+    """An unnamed pandas series transforms without changing its index."""
+    parameter = NumericalDiscreteParameter(name="x", values=[1.0, 2.0])
+    series = pd.Series([2.0, 1.0, 2.0], index=[4, 2, 4])
+    result = parameter.transform(series)
+    pd.testing.assert_frame_equal(
+        result, pd.DataFrame({"x": series}, dtype=active_settings.DTypeFloatNumpy)
+    )
 
 
 @pytest.mark.parametrize(
