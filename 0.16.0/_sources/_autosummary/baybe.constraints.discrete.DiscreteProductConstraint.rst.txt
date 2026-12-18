@@ -1,0 +1,50 @@
+DiscreteProductConstraint
+=========================
+
+.. currentmodule:: baybe.constraints.discrete
+
+.. autoclass:: DiscreteProductConstraint
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~DiscreteProductConstraint.__init__
+   
+      ~DiscreteProductConstraint.__call__
+   
+      ~DiscreteProductConstraint.from_dict
+   
+      ~DiscreteProductConstraint.from_json
+   
+      ~DiscreteProductConstraint.summary
+   
+      ~DiscreteProductConstraint.to_dict
+   
+      ~DiscreteProductConstraint.to_json
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~DiscreteProductConstraint.operator
+      ~DiscreteProductConstraint.rhs
+      ~DiscreteProductConstraint.tolerance
+      ~DiscreteProductConstraint.exclude
+      ~DiscreteProductConstraint.is_continuous
+      ~DiscreteProductConstraint.is_discrete
+      ~DiscreteProductConstraint.numerical_only
+      ~DiscreteProductConstraint.parameters
+   
+   

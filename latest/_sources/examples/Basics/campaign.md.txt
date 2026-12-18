@@ -120,12 +120,12 @@ print(recommendation)
     
     Recommended measurements with batch_size = 2: 
                     Base  Concentration                        Ligand  \
-    0  Potassium acetate            0.1                 (t-Bu)PhCPhos   
-    1    Cesium pivalate            0.1  Di-tert-butylphenylphosphine   
+    0    Cesium pivalate          0.153  Di-tert-butylphenylphosphine   
+    1  Potassium acetate          0.057                 (t-Bu)PhCPhos   
     
              Solvent  Temperature  
     0  Butyornitrile        120.0  
-    1           DMAc        120.0  
+    1  Butyornitrile        105.0  
 
 
 Adding target values is done by creating a new column in the `recommendation`
@@ -144,12 +144,12 @@ print(recommendation)
     
     Recommended experiments with fake measured values: 
                     Base  Concentration                        Ligand  \
-    0  Potassium acetate            0.1                 (t-Bu)PhCPhos   
-    1    Cesium pivalate            0.1  Di-tert-butylphenylphosphine   
+    0    Cesium pivalate          0.153  Di-tert-butylphenylphosphine   
+    1  Potassium acetate          0.057                 (t-Bu)PhCPhos   
     
              Solvent  Temperature      yield  
-    0  Butyornitrile        120.0 -99.527615  
-    1           DMAc        120.0  42.671379  
+    0  Butyornitrile        120.0  11.696177  
+    1  Butyornitrile        105.0 -55.092252  
 
 
 

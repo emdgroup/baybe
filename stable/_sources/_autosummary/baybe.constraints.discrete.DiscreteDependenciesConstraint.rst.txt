@@ -17,21 +17,19 @@ DiscreteDependenciesConstraint
    
       ~DiscreteDependenciesConstraint.__init__
    
+      ~DiscreteDependenciesConstraint.__call__
+   
       ~DiscreteDependenciesConstraint.from_dict
    
       ~DiscreteDependenciesConstraint.from_json
-   
-      ~DiscreteDependenciesConstraint.get_invalid
-   
-      ~DiscreteDependenciesConstraint.get_invalid_polars
-   
-      ~DiscreteDependenciesConstraint.get_valid
    
       ~DiscreteDependenciesConstraint.summary
    
       ~DiscreteDependenciesConstraint.to_dict
    
       ~DiscreteDependenciesConstraint.to_json
+   
+      ~DiscreteDependenciesConstraint.to_symmetries
    
    
    
@@ -44,11 +42,7 @@ DiscreteDependenciesConstraint
    
       ~DiscreteDependenciesConstraint.conditions
       ~DiscreteDependenciesConstraint.affected_parameters
-      ~DiscreteDependenciesConstraint.permutation_invariant
-      ~DiscreteDependenciesConstraint.eval_during_augmentation
-      ~DiscreteDependenciesConstraint.eval_during_creation
-      ~DiscreteDependenciesConstraint.eval_during_modeling
-      ~DiscreteDependenciesConstraint.has_polars_implementation
+      ~DiscreteDependenciesConstraint.exclude
       ~DiscreteDependenciesConstraint.is_continuous
       ~DiscreteDependenciesConstraint.is_discrete
       ~DiscreteDependenciesConstraint.numerical_only

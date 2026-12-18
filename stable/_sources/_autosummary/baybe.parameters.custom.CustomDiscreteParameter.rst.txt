@@ -21,6 +21,8 @@ CustomDiscreteParameter
    
       ~CustomDiscreteParameter.from_json
    
+      ~CustomDiscreteParameter.is_equivalent
+   
       ~CustomDiscreteParameter.is_in_range
    
       ~CustomDiscreteParameter.summary
@@ -47,15 +49,16 @@ CustomDiscreteParameter
       ~CustomDiscreteParameter.active_values
       ~CustomDiscreteParameter.comp_df
       ~CustomDiscreteParameter.comp_rep_columns
+      ~CustomDiscreteParameter.data
       ~CustomDiscreteParameter.description
       ~CustomDiscreteParameter.is_continuous
       ~CustomDiscreteParameter.is_discrete
+      ~CustomDiscreteParameter.is_finite
       ~CustomDiscreteParameter.is_numerical
+      ~CustomDiscreteParameter.override_kernel
       ~CustomDiscreteParameter.unit
       ~CustomDiscreteParameter.values
-      ~CustomDiscreteParameter.data
       ~CustomDiscreteParameter.decorrelate
-      ~CustomDiscreteParameter.encoding
       ~CustomDiscreteParameter.name
       ~CustomDiscreteParameter.metadata
    

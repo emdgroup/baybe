@@ -1,0 +1,6 @@
+baybe.constraints.discrete.DiscreteExcludeConstraint
+====================================================
+
+.. currentmodule:: baybe.constraints.discrete
+
+.. autofunction:: DiscreteExcludeConstraint

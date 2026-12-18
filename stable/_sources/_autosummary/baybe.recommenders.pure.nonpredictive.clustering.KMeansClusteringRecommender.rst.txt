@@ -17,7 +17,15 @@ KMeansClusteringRecommender
    
       ~KMeansClusteringRecommender.__init__
    
+      ~KMeansClusteringRecommender.from_dict
+   
+      ~KMeansClusteringRecommender.from_json
+   
       ~KMeansClusteringRecommender.recommend
+   
+      ~KMeansClusteringRecommender.to_dict
+   
+      ~KMeansClusteringRecommender.to_json
    
    
    

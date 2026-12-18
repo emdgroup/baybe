@@ -17,7 +17,15 @@ NonPredictiveRecommender
    
       ~NonPredictiveRecommender.__init__
    
+      ~NonPredictiveRecommender.from_dict
+   
+      ~NonPredictiveRecommender.from_json
+   
       ~NonPredictiveRecommender.recommend
+   
+      ~NonPredictiveRecommender.to_dict
+   
+      ~NonPredictiveRecommender.to_json
    
    
    

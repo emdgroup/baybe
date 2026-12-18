@@ -11,6 +11,7 @@ baybe.utils.validation
       :toctree: 
       :template: custom-attribute-template.rst                               
    
+      INVALID_NAME_CHARACTER_CATEGORIES
       finite_float
       non_nan_float
       non_inf_float
@@ -28,11 +29,14 @@ baybe.utils.validation
       non_inf_float
       non_nan_float
       preprocess_dataframe
+      validate_is_finite
+      validate_name
       validate_not_nan
       validate_object_names
       validate_objective_input
       validate_parameter_input
       validate_target_input
+      validate_unique_values
    
    
 

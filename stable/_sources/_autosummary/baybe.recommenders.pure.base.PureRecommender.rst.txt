@@ -17,7 +17,15 @@ PureRecommender
    
       ~PureRecommender.__init__
    
+      ~PureRecommender.from_dict
+   
+      ~PureRecommender.from_json
+   
       ~PureRecommender.recommend
+   
+      ~PureRecommender.to_dict
+   
+      ~PureRecommender.to_json
    
    
    

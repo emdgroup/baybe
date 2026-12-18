@@ -1,0 +1,44 @@
+DiscreteConstraint
+==================
+
+.. currentmodule:: baybe.constraints.base
+
+.. autoclass:: DiscreteConstraint
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~DiscreteConstraint.__init__
+   
+      ~DiscreteConstraint.from_dict
+   
+      ~DiscreteConstraint.from_json
+   
+      ~DiscreteConstraint.summary
+   
+      ~DiscreteConstraint.to_dict
+   
+      ~DiscreteConstraint.to_json
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~DiscreteConstraint.is_continuous
+      ~DiscreteConstraint.is_discrete
+      ~DiscreteConstraint.numerical_only
+      ~DiscreteConstraint.parameters
+   
+   

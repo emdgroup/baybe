@@ -17,6 +17,8 @@ SubSelectionCondition
    
       ~SubSelectionCondition.__init__
    
+      ~SubSelectionCondition.__call__
+   
       ~SubSelectionCondition.evaluate
    
       ~SubSelectionCondition.from_dict
@@ -26,8 +28,6 @@ SubSelectionCondition
       ~SubSelectionCondition.to_dict
    
       ~SubSelectionCondition.to_json
-   
-      ~SubSelectionCondition.to_polars
    
    
    

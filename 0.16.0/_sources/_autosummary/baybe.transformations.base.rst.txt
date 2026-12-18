@@ -1,0 +1,40 @@
+baybe.transformations.base
+==========================
+
+.. automodule:: baybe.transformations.base
+  
+   
+   
+   .. rubric:: Module Attributes
+
+   .. autosummary::
+      :toctree: 
+      :template: custom-attribute-template.rst                               
+   
+      TensorCallable
+   
+   
+
+   
+   
+   
+
+   
+   
+   .. rubric:: Classes
+
+   .. autosummary::
+      :toctree:                                       
+      :template: custom-class-template.rst              
+   
+      MonotonicTransformation
+      Transformation
+   
+   
+
+   
+   
+   
+
+
+

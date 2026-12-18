@@ -55,13 +55,12 @@ parameters = [
 # Its purpose is to show the workflow for using pre-trained surrogates in BayBE.
 
 searchspace = SearchSpace.from_product(parameters=parameters, constraints=None)
-train_x = to_tensor(searchspace.discrete.comp_rep)
+train_x = to_tensor(searchspace.transform(searchspace.discrete.get_candidates()))
 train_y = torch.rand(train_x.size(dim=0))  # train with a random y vector
 
 # Define model and fit
 
-model = BayesianRidge()
-model.fit(train_x, train_y)
+model = BayesianRidge().fit(train_x, train_y)
 
 
 ### Convert model to onnx
@@ -117,7 +116,7 @@ print(recommendation)
 
 # Add some fake results
 
-add_fake_measurements(recommendation, campaign.targets)
+recommendation = add_fake_measurements(recommendation, campaign.targets)
 campaign.add_measurements(recommendation)
 
 ### Model Outputs
@@ -143,6 +142,7 @@ CONFIG = {
 }
 
 ### Model creation from dict (or json if string)
+
 model_from_python = CustomONNXSurrogate(
     onnx_str=onnx_str, onnx_input_name=ONNX_INPUT_NAME
 )

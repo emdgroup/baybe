@@ -17,7 +17,15 @@ GaussianMixtureClusteringRecommender
    
       ~GaussianMixtureClusteringRecommender.__init__
    
+      ~GaussianMixtureClusteringRecommender.from_dict
+   
+      ~GaussianMixtureClusteringRecommender.from_json
+   
       ~GaussianMixtureClusteringRecommender.recommend
+   
+      ~GaussianMixtureClusteringRecommender.to_dict
+   
+      ~GaussianMixtureClusteringRecommender.to_json
    
    
    

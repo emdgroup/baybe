@@ -22,17 +22,21 @@ baybe.exceptions
    .. autosummary::
       :toctree:
    
+      DataFrameBackendError
       DeprecationError
       EmptySearchSpaceError
       IncompatibilityError
       IncompatibleAcquisitionFunctionError
       IncompatibleArgumentError
       IncompatibleExplainerError
+      IncompatibleOverrideError
       IncompatibleSearchSpaceError
       IncompatibleSurrogateError
       IncompleteMeasurementsError
       InfeasibilityError
+      InfiniteSpaceError
       InputDataTypeWarning
+      InvalidRowsError
       InvalidTargetValueError
       MinimumCardinalityViolatedWarning
       ModelNotTrainedError
@@ -46,7 +50,6 @@ baybe.exceptions
       NothingToSimulateError
       NumericalUnderflowError
       OptionalImportError
-      SearchSpaceMatchWarning
       UnidentifiedSubclassError
       UnmatchedAttributeError
       UnsupportedEarlyFilteringError

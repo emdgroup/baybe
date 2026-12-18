@@ -1,0 +1,49 @@
+DiscreteCardinalityConstraint
+=============================
+
+.. currentmodule:: baybe.constraints.discrete
+
+.. autoclass:: DiscreteCardinalityConstraint
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~DiscreteCardinalityConstraint.__init__
+   
+      ~DiscreteCardinalityConstraint.__call__
+   
+      ~DiscreteCardinalityConstraint.from_dict
+   
+      ~DiscreteCardinalityConstraint.from_json
+   
+      ~DiscreteCardinalityConstraint.summary
+   
+      ~DiscreteCardinalityConstraint.to_dict
+   
+      ~DiscreteCardinalityConstraint.to_json
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~DiscreteCardinalityConstraint.exclude
+      ~DiscreteCardinalityConstraint.is_continuous
+      ~DiscreteCardinalityConstraint.is_discrete
+      ~DiscreteCardinalityConstraint.numerical_only
+      ~DiscreteCardinalityConstraint.parameters
+      ~DiscreteCardinalityConstraint.min_cardinality
+      ~DiscreteCardinalityConstraint.max_cardinality
+   
+   

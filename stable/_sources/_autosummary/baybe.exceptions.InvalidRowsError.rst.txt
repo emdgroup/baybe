@@ -1,0 +1,6 @@
+baybe.exceptions.InvalidRowsError
+=================================
+
+.. currentmodule:: baybe.exceptions
+
+.. autoexception:: InvalidRowsError

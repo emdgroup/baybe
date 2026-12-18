@@ -17,7 +17,15 @@ SKLearnClusteringRecommender
    
       ~SKLearnClusteringRecommender.__init__
    
+      ~SKLearnClusteringRecommender.from_dict
+   
+      ~SKLearnClusteringRecommender.from_json
+   
       ~SKLearnClusteringRecommender.recommend
+   
+      ~SKLearnClusteringRecommender.to_dict
+   
+      ~SKLearnClusteringRecommender.to_json
    
    
    

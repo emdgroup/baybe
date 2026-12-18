@@ -1,0 +1,6 @@
+baybe.llm.exceptions.LLMSensitiveArgumentWarning
+================================================
+
+.. currentmodule:: baybe.llm.exceptions
+
+.. autoexception:: LLMSensitiveArgumentWarning

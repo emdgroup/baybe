@@ -23,6 +23,8 @@ Campaign
    
       ~Campaign.clear_cache
    
+      ~Campaign.drop_batch
+   
       ~Campaign.from_config
    
       ~Campaign.from_dict
@@ -42,6 +44,8 @@ Campaign
       ~Campaign.posterior_stats
    
       ~Campaign.recommend
+   
+      ~Campaign.replace_batch
    
       ~Campaign.to_dict
    
@@ -65,12 +69,13 @@ Campaign
       ~Campaign.searchspace
       ~Campaign.objective
       ~Campaign.recommender
-      ~Campaign.n_batches_done
-      ~Campaign.n_fits_done
       ~Campaign.allow_recommending_already_measured
       ~Campaign.allow_recommending_already_recommended
       ~Campaign.allow_recommending_pending_experiments
       ~Campaign.measurements
+      ~Campaign.n_batches
+      ~Campaign.n_batches_done
+      ~Campaign.n_fits_done
       ~Campaign.parameters
       ~Campaign.targets
    

@@ -21,9 +21,8 @@ import numpy as np
 ```python
 from baybe import Campaign
 from baybe.constraints import (
+    DiscreteLinearConstraint,
     DiscreteProductConstraint,
-    DiscreteSumConstraint,
-    ThresholdCondition,
 )
 from baybe.objectives import SingleTargetObjective
 from baybe.parameters import (
@@ -100,17 +99,21 @@ Thus, they need to be defined prior to the searchspace creation.
 
 
 ```python
-sum_constraint_1 = DiscreteSumConstraint(
+sum_constraint_1 = DiscreteLinearConstraint(
     parameters=["NumParam1", "NumParam2"],
-    condition=ThresholdCondition(threshold=150.0, operator="<="),
+    operator="<=",
+    rhs=150.0,
 )
-sum_constraint_2 = DiscreteSumConstraint(
+sum_constraint_2 = DiscreteLinearConstraint(
     parameters=["NumParam5", "NumParam6"],
-    condition=ThresholdCondition(threshold=100, operator="=", tolerance=1.0),
+    operator="=",
+    rhs=100,
+    tolerance=1.0,
 )
 prod_constraint = DiscreteProductConstraint(
     parameters=["NumParam3", "NumParam4"],
-    condition=ThresholdCondition(threshold=30, operator=">="),
+    operator=">=",
+    rhs=30,
 )
 ```
 
@@ -126,12 +129,6 @@ constraints = [sum_constraint_1, sum_constraint_2, prod_constraint]
 searchspace = SearchSpace.from_product(parameters=parameters, constraints=constraints)
 ```
 
-    /home/runner/work/baybe/baybe/baybe/utils/chemistry.py:108: DeprecationWarning:
-Substance encoding 'RDKIT' is deprecated and will be disabled in a future version. Use
-'RDKIT2DDESCRIPTORS' instead.
-      warnings.warn(
-
-
 
 ```python
 objective = SingleTargetObjective(target=NumericalTarget(name="Target_1"))
@@ -146,62 +143,32 @@ print(campaign)
 ```
 
     Campaign
-       Meta Data
-          Batches done: 0
-          Fits done: 0
-          Discrete Subspace Meta Data
-             Recommended: 0/864
-             Measured: 0/864
-             Excluded: 0/864
        SearchSpace
           Search Space Type: DISCRETE
           SubspaceDiscrete
              Discrete Parameters
-                         Name                        Type  ...                 Encoding
-nActiveValues
-                0   NumParam1  NumericalDiscreteParameter  ...                     None
+                         Name                        Type  ...  nActiveValues
+Encoding
+                0   NumParam1  NumericalDiscreteParameter  ...            NaN
 NaN
-                1   NumParam2  NumericalDiscreteParameter  ...                     None
+                1   NumParam2  NumericalDiscreteParameter  ...            NaN
 NaN
-                2   NumParam3  NumericalDiscreteParameter  ...                     None
+                2   NumParam3  NumericalDiscreteParameter  ...            NaN
 NaN
-                ..        ...                         ...  ...                      ...
+                ..        ...                         ...  ...            ...
 ...
-                5   NumParam6  NumericalDiscreteParameter  ...                     None
+                5   NumParam6  NumericalDiscreteParameter  ...            NaN
 NaN
-                6     Solvent          SubstanceParameter  ...  SubstanceEncoding.RDKIT
-3.0
-                7       Speed        CategoricalParameter  ...  CategoricalEncoding.INT
-3.0
+                6     Solvent          SubstanceParameter  ...            3.0
+SubstanceEncoding.RDKIT
+                7       Speed        CategoricalParameter  ...            3.0
+CategoricalEncoding.INT
                 
                 [8 rows x 5 columns]
-             Experimental Representation
-                     NumParam1  NumParam2  ...  Solvent   Speed
-                0          0.0        0.0  ...       C1    fast
-                1          0.0        0.0  ...       C1  normal
-                2          0.0        0.0  ...       C1    slow
-                ..         ...        ...  ...      ...     ...
-                861      100.0       50.0  ...    water    fast
-                862      100.0       50.0  ...    water  normal
-                863      100.0       50.0  ...    water    slow
-                
-                [864 rows x 8 columns]
-             Constraints
-                              Type Affected_Paramet
-                0  DiscreteSumC...  [NumParam1, ...
-                1  DiscreteSumC...  [NumParam5, ...
-                2  DiscreteProd...  [NumParam3, ...
-             Computational Representation
-                     NumParam1  NumParam2  ...  Solvent_RDKIT2DD  Speed
-                0          0.0        0.0  ...              1.0     0.0
-                1          0.0        0.0  ...              1.0     1.0
-                2          0.0        0.0  ...              1.0     2.0
-                ..         ...        ...  ...              ...     ...
-                861      100.0       50.0  ...              0.0     0.0
-                862      100.0       50.0  ...              0.0     1.0
-                863      100.0       50.0  ...              0.0     2.0
-                
-                [864 rows x 9 columns]
+             Batch Constraints
+                Empty DataFrame
+                Columns: []
+                Index: []
        Objective
           Type: SingleTargetObjective
           Targets
@@ -216,11 +183,9 @@ NaN
                 Surrogate
                    CompositeSurrogate(surrogates=_ReplicationMapping(template=GaussianPr
 ocessSurrogate(_searchspace=None, _objective=None, _measurements=None,
-_measurements_hash=None, _input_scaler=None, _output_scaler=None,
-kernel_factory=BayBEKernelFactory(parameter_selector=None),
-mean_factory=BayBEMeanFactory(), likelihood_factory=BayBELikelihoodFactory(),
-fit_criterion_factory=BayBEFitCriterionFactory(), _model=None), _data={}),
-_modeled_quantity_names=None)
+_measurements_hash=None, _input_scaler=None, _output_scaler=None, kernel_factory=None,
+mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, symmetries=(),
+_model=None), _data={}), _modeled_quantity_names=None)
                 Acquisition function: None
                 Compatibility: SearchSpaceType.HYBRID
                 Sequential continuous: True
@@ -229,6 +194,9 @@ _modeled_quantity_names=None)
           Switch after: 1
           Remain switched: False
           Has switched: False
+       Meta Data
+          Number of Batches: 0
+          Number of Measurement: 0
 
 
 ## Manual verification of the constraints
@@ -238,32 +206,25 @@ constraints.
 
 
 ```python
+BATCH_SIZE = 2 if SMOKE_TEST else 5
 N_ITERATIONS = 2 if SMOKE_TEST else 5
 for kIter in range(N_ITERATIONS):
+    candidates = campaign.searchspace.discrete.get_candidates()
+
     print(f"\n\n#### ITERATION {kIter + 1} ####")
 
     print("## ASSERTS ##")
     print(
         "Number of entries with 1,2-sum above 150:      ",
-        (
-            campaign.searchspace.discrete.exp_rep[["NumParam1", "NumParam2"]].sum(
-                axis=1
-            )
-            > 150.0
-        ).sum(),
+        (candidates[["NumParam1", "NumParam2"]].sum(axis=1) > 150.0).sum(),
     )
     print(
         "Number of entries with 3,4-product under 30:   ",
-        (
-            campaign.searchspace.discrete.exp_rep[["NumParam3", "NumParam4"]].prod(
-                axis=1
-            )
-            < 30
-        ).sum(),
+        (candidates[["NumParam3", "NumParam4"]].prod(axis=1) < 30).sum(),
     )
     print(
         "Number of entries with 5,6-sum unequal to 100: ",
-        campaign.searchspace.discrete.exp_rep[["NumParam5", "NumParam6"]]
+        candidates[["NumParam5", "NumParam6"]]
         .sum(axis=1)
         .apply(lambda x: x - 100.0)
         .abs()
@@ -271,8 +232,8 @@ for kIter in range(N_ITERATIONS):
         .sum(),
     )
 
-    rec = campaign.recommend(batch_size=5)
-    add_fake_measurements(rec, campaign.targets)
+    rec = campaign.recommend(batch_size=BATCH_SIZE)
+    rec = add_fake_measurements(rec, campaign.targets)
     campaign.add_measurements(rec)
 ```
 
@@ -292,4 +253,10 @@ for kIter in range(N_ITERATIONS):
     Number of entries with 1,2-sum above 150:       0
     Number of entries with 3,4-product under 30:    0
     Number of entries with 5,6-sum unequal to 100:  0
+
+
+    /home/runner/work/baybe/baybe/baybe/utils/chemistry.py:114: DeprecationWarning:
+Substance encoding 'RDKIT' is deprecated and will be disabled in a future version. Use
+'RDKIT2DDESCRIPTORS' instead.
+      warnings.warn(
 

@@ -1,0 +1,12 @@
+# Backtesting
+
+These examples demonstrate BayBE's
+{doc}`Backtesting </concepts/simulation>` capabilities.
+```{toctree}
+:maxdepth: 1
+
+Custom Blackbox<custom_blackbox>
+Full Initial Data<full_initial_data>
+Full Lookup<full_lookup>
+Impute Mode<impute_mode>
+```

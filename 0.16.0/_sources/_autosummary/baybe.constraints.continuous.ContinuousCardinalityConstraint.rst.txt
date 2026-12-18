@@ -1,0 +1,54 @@
+ContinuousCardinalityConstraint
+===============================
+
+.. currentmodule:: baybe.constraints.continuous
+
+.. autoclass:: ContinuousCardinalityConstraint
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~ContinuousCardinalityConstraint.__init__
+   
+      ~ContinuousCardinalityConstraint.from_dict
+   
+      ~ContinuousCardinalityConstraint.from_json
+   
+      ~ContinuousCardinalityConstraint.get_absolute_thresholds
+   
+      ~ContinuousCardinalityConstraint.inactive_parameter_combinations
+   
+      ~ContinuousCardinalityConstraint.sample_inactive_parameters
+   
+      ~ContinuousCardinalityConstraint.summary
+   
+      ~ContinuousCardinalityConstraint.to_dict
+   
+      ~ContinuousCardinalityConstraint.to_json
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~ContinuousCardinalityConstraint.relative_threshold
+      ~ContinuousCardinalityConstraint.is_continuous
+      ~ContinuousCardinalityConstraint.is_discrete
+      ~ContinuousCardinalityConstraint.n_inactive_parameter_combinations
+      ~ContinuousCardinalityConstraint.numerical_only
+      ~ContinuousCardinalityConstraint.parameters
+      ~ContinuousCardinalityConstraint.min_cardinality
+      ~ContinuousCardinalityConstraint.max_cardinality
+   
+   

@@ -17,15 +17,11 @@ DiscreteCardinalityConstraint
    
       ~DiscreteCardinalityConstraint.__init__
    
+      ~DiscreteCardinalityConstraint.__call__
+   
       ~DiscreteCardinalityConstraint.from_dict
    
       ~DiscreteCardinalityConstraint.from_json
-   
-      ~DiscreteCardinalityConstraint.get_invalid
-   
-      ~DiscreteCardinalityConstraint.get_invalid_polars
-   
-      ~DiscreteCardinalityConstraint.get_valid
    
       ~DiscreteCardinalityConstraint.summary
    
@@ -42,15 +38,12 @@ DiscreteCardinalityConstraint
 
    .. autosummary::
    
-      ~DiscreteCardinalityConstraint.eval_during_augmentation
-      ~DiscreteCardinalityConstraint.eval_during_creation
-      ~DiscreteCardinalityConstraint.eval_during_modeling
-      ~DiscreteCardinalityConstraint.has_polars_implementation
+      ~DiscreteCardinalityConstraint.exclude
       ~DiscreteCardinalityConstraint.is_continuous
       ~DiscreteCardinalityConstraint.is_discrete
-      ~DiscreteCardinalityConstraint.max_cardinality
-      ~DiscreteCardinalityConstraint.min_cardinality
       ~DiscreteCardinalityConstraint.numerical_only
       ~DiscreteCardinalityConstraint.parameters
+      ~DiscreteCardinalityConstraint.min_cardinality
+      ~DiscreteCardinalityConstraint.max_cardinality
    
    

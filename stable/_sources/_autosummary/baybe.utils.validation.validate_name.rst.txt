@@ -1,0 +1,6 @@
+baybe.utils.validation.validate\_name
+=====================================
+
+.. currentmodule:: baybe.utils.validation
+
+.. autofunction:: validate_name

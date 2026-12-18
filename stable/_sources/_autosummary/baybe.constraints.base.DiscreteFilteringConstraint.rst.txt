@@ -1,0 +1,47 @@
+DiscreteFilteringConstraint
+===========================
+
+.. currentmodule:: baybe.constraints.base
+
+.. autoclass:: DiscreteFilteringConstraint
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~DiscreteFilteringConstraint.__init__
+   
+      ~DiscreteFilteringConstraint.__call__
+   
+      ~DiscreteFilteringConstraint.from_dict
+   
+      ~DiscreteFilteringConstraint.from_json
+   
+      ~DiscreteFilteringConstraint.summary
+   
+      ~DiscreteFilteringConstraint.to_dict
+   
+      ~DiscreteFilteringConstraint.to_json
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~DiscreteFilteringConstraint.exclude
+      ~DiscreteFilteringConstraint.is_continuous
+      ~DiscreteFilteringConstraint.is_discrete
+      ~DiscreteFilteringConstraint.numerical_only
+      ~DiscreteFilteringConstraint.parameters
+   
+   

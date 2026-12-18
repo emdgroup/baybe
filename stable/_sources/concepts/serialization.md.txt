@@ -39,7 +39,7 @@ such as temporary data or cached computation results) that may be lost during a
 serialization roundtrip.
 Because this content will be automatically recreated on the fly when needed,
 it is ignored for comparison with the `==` operator, enabling a semantically correct
-equality check.
+equality check (except when {ref}`dataframe backends differ <DATAFRAME_BACKEND_SERIALIZATION>`).
 ```
 
 For example:
@@ -125,7 +125,7 @@ p2_json = """
 p1_via_json = CategoricalParameter.from_json(p1_json)
 p2_via_json = CategoricalParameter.from_json(p2_json)
 
-assert p1 == p1_via_json == p2 == p2_via_json 
+assert p1 == p1_via_json == p2 == p2_via_json
 ```
 
 ### Automatic field conversion
@@ -354,15 +354,74 @@ searchspace_json = """
 assert searchspace == SearchSpace.from_json(searchspace_json)
 ```
 
-### Dataframe deserialization
+## Dataframe serialization
 
-When serializing BayBE objects, contained [`DataFrames`](pandas.DataFrame) are 
-automatically converted to a binary format in order to
-1. ensure that the involved data types are exactly restored after completing the roundtrip and
-2. decrease the size of the serialization string through compression.
+Rather than imposing a single dataframe backend, BayBE uses
+[Narwhals](https://narwhals-dev.github.io/narwhals/) to let you choose among supported
+backends, such as [pandas](https://pandas.pydata.org/) and [Polars](https://pola.rs/).
+This freedom requires a few extra considerations when serializing dataframes or
+specifying them in JSON configurations.
 
-From the user's perspective, this has the disadvantage that the resulting JSON
-representation is not human-readable, which can be a challenge when working
+(DATAFRAME_BACKEND_SERIALIZATION)=
+### Roundtrip serialization
+
+Dataframes are serialized into a compressed, backend-agnostic format.
+Accordingly, there is no preferred backend when deserializing, whether in the same
+Python session or a later one. Instead, dataframes are reconstructed using the active
+{attr}`~baybe.settings.Settings.default_dataframe_backend`, which may differ from the
+backend of the original data.
+
+For example, a campaign containing Polars measurements can be loaded using pandas or
+Polars. The backend change can cause the reconstructed campaign to compare unequal
+to the original, even though the measurement values are unchanged:
+
+```python
+import pandas as pd
+import polars as pl
+
+from baybe import Campaign, Settings
+from baybe.parameters import NumericalDiscreteParameter
+from baybe.targets import NumericalTarget
+
+with Settings(default_dataframe_backend="polars"):
+    campaign = Campaign(NumericalDiscreteParameter("a", [1, 2]), NumericalTarget("y"))
+    campaign.add_measurements(pl.DataFrame({"a": [1, 2], "y": [3.0, 4.0]}))
+    serialized = campaign.to_json()
+    loaded_polars = Campaign.from_json(serialized)
+
+with Settings(default_dataframe_backend="pandas"):
+    loaded_pandas = Campaign.from_json(serialized)
+
+assert isinstance(loaded_pandas.measurements, pd.DataFrame)
+assert isinstance(loaded_polars.measurements, pl.DataFrame)
+assert loaded_pandas.measurements.to_dict("list") == loaded_polars.measurements.to_dict(
+    as_series=False
+)
+assert loaded_pandas != campaign
+assert loaded_polars == campaign
+```
+
+### Dataframe indices
+
+The fact that some dataframe backends (like [pandas](https://pandas.pydata.org/)) use
+indices while others (like [Polars](https://pola.rs/)) do not generally poses a
+challenge for dataframe-agnostic environments.
+To solve this problem, BayBE follows the paradigm that **indices are never treated as
+information carriers.**
+Where appropriate, they are passed through dataframe operations, following the
+[Narwhals approach to pandas
+indices](https://narwhals-dev.github.io/narwhals/concepts/pandas_index/).
+
+Serialization presents its own challenge: a dataframe may be loaded using a
+{ref}`different backend <DATAFRAME_BACKEND_SERIALIZATION>`, so a non-default index could
+be lost or appear as an unexpected column.
+To avoid a potentially lossy round trip, BayBE thus requires
+[pandas](https://pandas.pydata.org/) dataframes to have a default index when serialized.
+
+### JSON configurations
+
+From the user's perspective, the binary format has the disadvantage that the resulting
+JSON representation is not human-readable, which can be a challenge when working
 with configuration strings.
 
 While you can manually work around this additional conversion step using our
@@ -370,31 +429,58 @@ While you can manually work around this additional conversion step using our
 {func}`deserialize_dataframe <baybe.serialization.utils.deserialize_dataframe>` helpers,
 a more elegant solution becomes apparent when noticing that [invoking alternative 
 constructors](#ALTERNATIVE_CONSTRUCTORS) also works for non-BayBE objects.
-In particular, this means you can resort to any dataframe constructor of your choice
-(such as {meth}`DataFrame.from_records <pandas.DataFrame.from_records>`)
-when defining your configuration, instead of having to work with compressed formats:
+In particular, the [Narwhals dataframe constructors](https://narwhals-dev.github.io/narwhals/api-reference/dataframe/)
+``from_dict`` and ``from_dicts`` allow specifying data column-wise or row-wise,
+respectively:
 
 ```python
-import pandas as pd
 from baybe.searchspace.discrete import SubspaceDiscrete
 
-subspace = SubspaceDiscrete.from_dataframe(
-    pd.DataFrame.from_records(
-        data=[[1, "a"], [2, "b"], [3, "c"]], columns=["Number", "Category"]
-    )
-)
-
-subspace_json = """
+from_dict_json = """
 {
     "constructor": "from_dataframe",
     "df": {
-        "constructor": "from_records",
-        "data": [[1, "a"], [2, "b"], [3, "c"]],
-        "columns": ["Number", "Category"]
+        "constructor": "from_dict",
+        "data": {"Number": [1, 2, 3], "Category": ["a", "b", "c"]}
     }
 }
 """
-reconstructed = SubspaceDiscrete.from_json(subspace_json)
 
-assert subspace == reconstructed
+from_dicts_json = """
+{
+    "constructor": "from_dataframe",
+    "df": {
+        "constructor": "from_dicts",
+        "data": [
+            {"Number": 1, "Category": "a"},
+            {"Number": 2, "Category": "b"},
+            {"Number": 3, "Category": "c"}
+        ]
+    }
+}
+"""
+from_dict = SubspaceDiscrete.from_json(from_dict_json)
+from_dicts = SubspaceDiscrete.from_json(from_dicts_json)
+
+assert from_dict == from_dicts
+```
+
+An explicitly specified backend takes precedence over the default. For example:
+
+```python
+import polars as pl
+
+from baybe import Settings
+from baybe.serialization import deserialize_dataframe
+
+with Settings(default_dataframe_backend="pandas"):
+    dataframe = deserialize_dataframe(
+        {
+            "constructor": "from_dict",
+            "data": {"Number": [1, 2, 3]},
+            "backend": "polars",
+        }
+    )
+
+assert isinstance(dataframe, pl.DataFrame)
 ```

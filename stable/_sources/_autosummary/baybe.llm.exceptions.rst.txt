@@ -1,0 +1,43 @@
+baybe.llm.exceptions
+====================
+
+.. automodule:: baybe.llm.exceptions
+  
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   .. rubric:: Exceptions
+
+   .. autosummary::
+      :toctree:
+   
+      LLMAuthenticationError
+      LLMBatchConstraintValidationError
+      LLMBatchSizeError
+      LLMCallError
+      LLMDuplicateRecommendationsError
+      LLMError
+      LLMIneligiblePointsError
+      LLMMalformedResponseError
+      LLMRecoveryFailedError
+      LLMResponseError
+      LLMResponseWarning
+      LLMSensitiveArgumentWarning
+      LLMTruncatedResponseError
+      LLMUnknownParameterError
+   
+   
+
+
+

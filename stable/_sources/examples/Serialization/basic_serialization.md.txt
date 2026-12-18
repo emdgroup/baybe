@@ -78,61 +78,24 @@ print(campaign, end="\n" * 3)
 
     Original object
     Campaign
-       Meta Data
-          Batches done: 0
-          Fits done: 0
-          Discrete Subspace Meta Data
-             Recommended: 0/90
-             Measured: 0/90
-             Excluded: 0/90
        SearchSpace
           Search Space Type: DISCRETE
           SubspaceDiscrete
              Discrete Parameters
-                                    Name                        Type  ...
-Encoding nActiveValues
-                0            Granularity        CategoricalParameter  ...
-CategoricalEncoding.OHE           3.0
-                1          Pressure[bar]  NumericalDiscreteParameter  ...
-None           NaN
-                2  Temperature[degree_C]  NumericalDiscreteParameter  ...
-None           NaN
+                                    Name                        Type  ...  nActiveValues
+Encoding
+                0            Granularity        CategoricalParameter  ...            3.0
+CategoricalEncoding.OHE
+                1          Pressure[bar]  NumericalDiscreteParameter  ...            NaN
+NaN
+                2  Temperature[degree_C]  NumericalDiscreteParameter  ...            NaN
+NaN
                 
                 [3 rows x 5 columns]
-             Experimental Representation
-                   Granularity  Pressure[bar]  Temperature[degr
-                0       coarse            1.0          100.000 
-                1       coarse            1.0          111.111 
-                2       coarse            1.0          122.222 
-                ..         ...            ...              ... 
-                87      medium           10.0          177.778 
-                88      medium           10.0          188.889 
-                89      medium           10.0          200.000 
-                
-                [90 rows x 3 columns]
-             Constraints
+             Batch Constraints
                 Empty DataFrame
                 Columns: []
                 Index: []
-             Computational Representation
-                    Granularity_coar  Granularity_fine  ...  Pressure[bar]
-Temperature[degr
-                0               1.0               0.0   ...            1.0
-100.000
-                1               1.0               0.0   ...            1.0
-111.111
-                2               1.0               0.0   ...            1.0
-122.222
-                ..              ...               ...   ...            ...
-...
-                87              0.0               0.0   ...           10.0
-177.778
-                88              0.0               0.0   ...           10.0
-188.889
-                89              0.0               0.0   ...           10.0
-200.000
-                
-                [90 rows x 5 columns]
        Objective
           Type: SingleTargetObjective
           Targets
@@ -147,11 +110,9 @@ Temperature[degr
                 Surrogate
                    CompositeSurrogate(surrogates=_ReplicationMapping(template=GaussianPr
 ocessSurrogate(_searchspace=None, _objective=None, _measurements=None,
-_measurements_hash=None, _input_scaler=None, _output_scaler=None,
-kernel_factory=BayBEKernelFactory(parameter_selector=None),
-mean_factory=BayBEMeanFactory(), likelihood_factory=BayBELikelihoodFactory(),
-fit_criterion_factory=BayBEFitCriterionFactory(), _model=None), _data={}),
-_modeled_quantity_names=None)
+_measurements_hash=None, _input_scaler=None, _output_scaler=None, kernel_factory=None,
+mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, symmetries=(),
+_model=None), _data={}), _modeled_quantity_names=None)
                 Acquisition function: None
                 Compatibility: SearchSpaceType.HYBRID
                 Sequential continuous: True
@@ -160,6 +121,9 @@ _modeled_quantity_names=None)
           Switch after: 1
           Remain switched: False
           Has switched: False
+       Meta Data
+          Number of Batches: 0
+          Number of Measurement: 0
     
     
 
@@ -185,61 +149,24 @@ print(campaign_recreate, end="\n" * 3)
 
     Deserialized object
     Campaign
-       Meta Data
-          Batches done: 0
-          Fits done: 0
-          Discrete Subspace Meta Data
-             Recommended: 0/90
-             Measured: 0/90
-             Excluded: 0/90
        SearchSpace
           Search Space Type: DISCRETE
           SubspaceDiscrete
              Discrete Parameters
-                                    Name                        Type  ...
-Encoding nActiveValues
-                0            Granularity        CategoricalParameter  ...
-CategoricalEncoding.OHE           3.0
-                1          Pressure[bar]  NumericalDiscreteParameter  ...
-None           NaN
-                2  Temperature[degree_C]  NumericalDiscreteParameter  ...
-None           NaN
+                                    Name                        Type  ...  nActiveValues
+Encoding
+                0            Granularity        CategoricalParameter  ...            3.0
+CategoricalEncoding.OHE
+                1          Pressure[bar]  NumericalDiscreteParameter  ...            NaN
+NaN
+                2  Temperature[degree_C]  NumericalDiscreteParameter  ...            NaN
+NaN
                 
                 [3 rows x 5 columns]
-             Experimental Representation
-                   Granularity  Pressure[bar]  Temperature[degr
-                0       coarse            1.0          100.000 
-                1       coarse            1.0          111.111 
-                2       coarse            1.0          122.222 
-                ..         ...            ...              ... 
-                87      medium           10.0          177.778 
-                88      medium           10.0          188.889 
-                89      medium           10.0          200.000 
-                
-                [90 rows x 3 columns]
-             Constraints
+             Batch Constraints
                 Empty DataFrame
                 Columns: []
                 Index: []
-             Computational Representation
-                    Granularity_coar  Granularity_fine  ...  Pressure[bar]
-Temperature[degr
-                0               1.0               0.0   ...            1.0
-100.000
-                1               1.0               0.0   ...            1.0
-111.111
-                2               1.0               0.0   ...            1.0
-122.222
-                ..              ...               ...   ...            ...
-...
-                87              0.0               0.0   ...           10.0
-177.778
-                88              0.0               0.0   ...           10.0
-188.889
-                89              0.0               0.0   ...           10.0
-200.000
-                
-                [90 rows x 5 columns]
        Objective
           Type: SingleTargetObjective
           Targets
@@ -254,11 +181,9 @@ Temperature[degr
                 Surrogate
                    CompositeSurrogate(surrogates=_ReplicationMapping(template=GaussianPr
 ocessSurrogate(_searchspace=None, _objective=None, _measurements=None,
-_measurements_hash=None, _input_scaler=None, _output_scaler=None,
-kernel_factory=BayBEKernelFactory(parameter_selector=None),
-mean_factory=BayBEMeanFactory(), likelihood_factory=BayBELikelihoodFactory(),
-fit_criterion_factory=BayBEFitCriterionFactory(), _model=None), _data={}),
-_modeled_quantity_names=None)
+_measurements_hash=None, _input_scaler=None, _output_scaler=None, kernel_factory=None,
+mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, symmetries=(),
+_model=None), _data={}), _modeled_quantity_names=None)
                 Acquisition function: None
                 Compatibility: SearchSpaceType.HYBRID
                 Sequential continuous: True
@@ -267,6 +192,9 @@ _modeled_quantity_names=None)
           Switch after: 1
           Remain switched: False
           Has switched: False
+       Meta Data
+          Number of Batches: 0
+          Number of Measurement: 0
     
     
 
@@ -300,9 +228,9 @@ print(recommendation_orig)
 ```
 
     Recommendation from original object:
-       Granularity  Pressure[bar]  Temperature[degree_C]
-    33        fine            1.0             133.333333
-    89      medium           10.0             200.000000
+      Granularity  Pressure[bar]  Temperature[degree_C]
+    0        fine           10.0             122.222222
+    1      medium            1.0             200.000000
 
 
 
@@ -312,7 +240,7 @@ print(recommendation_recreate)
 ```
 
     Recommendation from recreated object:
-       Granularity  Pressure[bar]  Temperature[degree_C]
-    32        fine            1.0             122.222222
-    89      medium           10.0             200.000000
+      Granularity  Pressure[bar]  Temperature[degree_C]
+    0      coarse           10.0             188.888889
+    1      medium            1.0             100.000000
 

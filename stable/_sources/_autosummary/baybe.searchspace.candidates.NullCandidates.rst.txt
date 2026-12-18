@@ -1,0 +1,34 @@
+NullCandidates
+==============
+
+.. currentmodule:: baybe.searchspace.candidates
+
+.. autoclass:: NullCandidates
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~NullCandidates.__init__
+   
+      ~NullCandidates.filter
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~NullCandidates.is_finite
+      ~NullCandidates.parameters
+   
+   

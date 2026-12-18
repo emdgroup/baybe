@@ -1,0 +1,49 @@
+baybe.constraints.discrete
+==========================
+
+.. automodule:: baybe.constraints.discrete
+  
+   
+   
+   
+
+   
+   
+   .. rubric:: Functions
+
+   .. autosummary::
+      :toctree:                                       
+   
+      DiscreteExcludeConstraint
+      DiscreteLinkedParametersConstraint
+      DiscreteNoLabelDuplicatesConstraint
+      DiscreteSumConstraint
+   
+   
+
+   
+   
+   .. rubric:: Classes
+
+   .. autosummary::
+      :toctree:                                       
+      :template: custom-class-template.rst              
+   
+      DiscreteBatchConstraint
+      DiscreteCardinalityConstraint
+      DiscreteCustomConstraint
+      DiscreteDependenciesConstraint
+      DiscreteLinearConstraint
+      DiscretePermutationInvarianceConstraint
+      DiscreteProductConstraint
+      DiscreteRepetitionLimitConstraint
+      DiscreteSelectionConstraint
+   
+   
+
+   
+   
+   
+
+
+

@@ -39,10 +39,13 @@ Settings
       ~Settings.parallelize_simulation_runs
       ~Settings.preprocess_dataframes
       ~Settings.random_seed
+      ~Settings.use_single_precision_dataframes
       ~Settings.use_single_precision_numpy
       ~Settings.use_single_precision_torch
+      ~Settings.DTypeFloatDataFrame
       ~Settings.DTypeFloatNumpy
       ~Settings.DTypeFloatTorch
+      ~Settings.default_dataframe_backend
       ~Settings.use_fpsample
       ~Settings.use_polars_for_constraints
    

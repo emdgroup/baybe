@@ -1,0 +1,6 @@
+baybe.constraints.discrete.DiscreteLinkedParametersConstraint
+=============================================================
+
+.. currentmodule:: baybe.constraints.discrete
+
+.. autofunction:: DiscreteLinkedParametersConstraint

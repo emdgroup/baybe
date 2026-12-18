@@ -104,7 +104,7 @@ $\{w_i\}$ are the corresponding target weights:
 ```
 
 #### Example 1 – Normalized Targets
-Here, we consider four **normalized** targets, each with a distict
+Here, we consider four **normalized** targets, each with a distinct
 {ref}`optimization goal <components/targets:NumericalTarget>` chosen arbitrarily
 for demonstration purposes. The first target is given twice as much importance as each
 of the other three by assigning it a higher weight:
@@ -236,3 +236,14 @@ mask = objective.identify_non_dominated_configurations(configurations)
 assert mask.equals(pd.Series([False, True, False, True]))
 ```
 
+Configurations with missing target values are by default judged by their available
+values only (`handle_missing_targets="optimistic"`), where ties do not count as
+domination. With `handle_missing_targets="pessimistic"`, they are always considered
+dominated.
+
+## Metadata
+
+Objectives accept optional metadata for descriptions and other user-defined
+context. It is serialized with the objective and can provide additional context to
+the {ref}`LLM recommender <llm_recommender>`. See {ref}`metadata` for supported
+fields and examples.

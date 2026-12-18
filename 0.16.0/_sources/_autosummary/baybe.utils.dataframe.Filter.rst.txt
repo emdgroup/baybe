@@ -1,0 +1,7 @@
+baybe.utils.dataframe.Filter
+============================
+
+.. currentmodule:: baybe.utils.dataframe
+
+
+.. autodata:: Filter

@@ -56,9 +56,9 @@ import pandas as pd
 ```python
 from baybe.constraints import (
     DiscreteDependenciesConstraint,
-    DiscreteNoLabelDuplicatesConstraint,
+    DiscreteLinearConstraint,
     DiscretePermutationInvarianceConstraint,
-    DiscreteSumConstraint,
+    DiscreteRepetitionLimitConstraint,
     ThresholdCondition,
 )
 from baybe.parameters import NumericalDiscreteParameter, SubstanceParameter
@@ -147,12 +147,13 @@ Assuming that the order of addition is irrelevant, there is no difference betwee
 having two slots with the same substance or having only one slot with the combined
 amounts. Thus, we want to make sure that there are no such duplicate label entries,
 which can be achieved using a
-{class}`~baybe.constraints.discrete.DiscreteNoLabelDuplicatesConstraint`:
+{class}`~baybe.constraints.discrete.DiscreteRepetitionLimitConstraint`:
 
 
 ```python
-no_duplicates_constraint = DiscreteNoLabelDuplicatesConstraint(
-    parameters=["Slot1_Label", "Slot2_Label", "Slot3_Label"]
+no_duplicates_constraint = DiscreteRepetitionLimitConstraint(
+    parameters=["Slot1_Label", "Slot2_Label", "Slot3_Label"],
+    n_max_repetitions=1,
 )
 ```
 
@@ -196,9 +197,11 @@ always 100:
 
 
 ```python
-sum_constraint = DiscreteSumConstraint(
+sum_constraint = DiscreteLinearConstraint(
     parameters=["Slot1_Amount", "Slot2_Amount", "Slot3_Amount"],
-    condition=ThresholdCondition(threshold=100, operator="=", tolerance=SUM_TOLERANCE),
+    operator="=",
+    rhs=100,
+    tolerance=SUM_TOLERANCE,
 )
 ```
 
@@ -217,50 +220,51 @@ its configurations:
 
 ```python
 space = SubspaceDiscrete.from_product(parameters=parameters, constraints=constraints)
+candidates = space.get_candidates()
 print(
     pretty_print_df(
-        space.exp_rep,
-        max_rows=len(space.exp_rep),
-        max_columns=len(space.exp_rep.columns),
+        candidates,
+        max_rows=len(candidates),
+        max_columns=len(candidates.columns),
     )
 )
 ```
 
-       Slot1_Label Slot2_Label Slot3_Label  Slot1_Amount  Slot2_Amount  Slot3_Amount
-    0      acetone     ethanol    methanol           0.0           0.0         100.0
-    1      acetone     ethanol    methanol           0.0          25.0          75.0
-    2      acetone     ethanol    methanol           0.0          50.0          50.0
-    3      acetone     ethanol    methanol           0.0          75.0          25.0
-    4      acetone     ethanol    methanol           0.0         100.0           0.0
-    5      acetone     ethanol    methanol          25.0           0.0          75.0
-    6      acetone     ethanol    methanol          25.0          25.0          50.0
-    7      acetone     ethanol    methanol          25.0          50.0          25.0
-    8      acetone     ethanol    methanol          25.0          75.0           0.0
-    9      acetone     ethanol    methanol          50.0           0.0          50.0
-    10     acetone     ethanol    methanol          50.0          25.0          25.0
-    11     acetone     ethanol    methanol          50.0          50.0           0.0
-    12     acetone     ethanol    methanol          75.0           0.0          25.0
-    13     acetone     ethanol    methanol          75.0          25.0           0.0
-    14     acetone     ethanol    methanol         100.0           0.0           0.0
-    15     acetone     ethanol       water           0.0           0.0         100.0
-    16     acetone     ethanol       water           0.0          25.0          75.0
-    17     acetone     ethanol       water           0.0          50.0          50.0
-    18     acetone     ethanol       water           0.0          75.0          25.0
-    19     acetone     ethanol       water          25.0           0.0          75.0
-    20     acetone     ethanol       water          25.0          25.0          50.0
-    21     acetone     ethanol       water          25.0          50.0          25.0
-    22     acetone     ethanol       water          50.0           0.0          50.0
-    23     acetone     ethanol       water          50.0          25.0          25.0
-    24     acetone     ethanol       water          75.0           0.0          25.0
-    25     acetone    methanol       water           0.0          25.0          75.0
-    26     acetone    methanol       water           0.0          50.0          50.0
-    27     acetone    methanol       water           0.0          75.0          25.0
-    28     acetone    methanol       water          25.0          25.0          50.0
-    29     acetone    methanol       water          25.0          50.0          25.0
-    30     acetone    methanol       water          50.0          25.0          25.0
-    31     ethanol    methanol       water          25.0          25.0          50.0
-    32     ethanol    methanol       water          25.0          50.0          25.0
-    33     ethanol    methanol       water          50.0          25.0          25.0
+        Slot1_Amount Slot1_Label  Slot2_Amount Slot2_Label  Slot3_Amount Slot3_Label
+    0            0.0     ethanol          25.0     acetone          75.0    methanol
+    1            0.0     ethanol          50.0     acetone          50.0    methanol
+    2            0.0     ethanol          25.0     acetone          75.0       water
+    3            0.0     ethanol          50.0     acetone          50.0       water
+    4            0.0    methanol          25.0     acetone          75.0     ethanol
+    5            0.0    methanol          50.0     acetone          50.0     ethanol
+    6            0.0     acetone           0.0     ethanol         100.0    methanol
+    7            0.0     acetone          25.0     ethanol          75.0    methanol
+    8            0.0     acetone          50.0     ethanol          50.0    methanol
+    9           25.0     acetone          25.0     ethanol          50.0    methanol
+    10           0.0     acetone           0.0     ethanol         100.0       water
+    11           0.0     acetone          25.0     ethanol          75.0       water
+    12           0.0     acetone          50.0     ethanol          50.0       water
+    13          25.0     acetone          25.0     ethanol          50.0       water
+    14           0.0    methanol          25.0     ethanol          75.0     acetone
+    15           0.0     acetone           0.0    methanol         100.0     ethanol
+    16           0.0     acetone          25.0    methanol          75.0     ethanol
+    17          25.0     acetone          25.0    methanol          50.0     ethanol
+    18           0.0     acetone          25.0    methanol          75.0       water
+    19           0.0     acetone          50.0    methanol          50.0       water
+    20          25.0     acetone          25.0    methanol          50.0       water
+    21           0.0     ethanol           0.0    methanol         100.0     acetone
+    22           0.0     ethanol          25.0    methanol          75.0     acetone
+    23          25.0     ethanol          25.0    methanol          50.0     acetone
+    24          25.0     ethanol          25.0    methanol          50.0       water
+    25           0.0     acetone          25.0       water          75.0     ethanol
+    26          25.0     acetone          25.0       water          50.0     ethanol
+    27           0.0     acetone          25.0       water          75.0    methanol
+    28          25.0     acetone          25.0       water          50.0    methanol
+    29           0.0     ethanol          25.0       water          75.0     acetone
+    30          25.0     ethanol          25.0       water          50.0     acetone
+    31          25.0     ethanol          25.0       water          50.0    methanol
+    32          25.0    methanol          25.0       water          50.0     acetone
+    33          25.0    methanol          25.0       water          50.0     ethanol
 
 
 ````{admonition} Simplex Construction
@@ -293,9 +297,9 @@ Let us programmatically assert that all constraints are satisfied:
 
 
 ```python
-amounts = space.exp_rep[["Slot1_Amount", "Slot2_Amount", "Slot3_Amount"]]
-labels = space.exp_rep[["Slot1_Label", "Slot2_Label", "Slot3_Label"]]
-slots = space.exp_rep.apply(
+amounts = candidates[["Slot1_Amount", "Slot2_Amount", "Slot3_Amount"]]
+labels = candidates[["Slot1_Label", "Slot2_Label", "Slot3_Label"]]
+slots = candidates.apply(
     lambda row: pd.Series(
         [(row[f"Slot{k}_Label"], row[f"Slot{k}_Amount"]) for k in range(1, 4)]
     ),

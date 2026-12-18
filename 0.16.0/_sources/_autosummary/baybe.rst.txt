@@ -1,0 +1,71 @@
+﻿baybe
+=====
+
+.. automodule:: baybe
+  
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+
+
+.. rubric:: Modules
+
+.. autosummary::
+   :toctree:
+   :template: custom-module-template.rst
+   :recursive:
+
+
+   acquisition
+
+   campaign
+
+   constraints
+
+   exceptions
+
+   insights
+
+   kernels
+
+   llm
+
+   objectives
+
+   parameters
+
+   priors
+
+   recommenders
+
+   searchspace
+
+   serialization
+
+   settings
+
+   simulation
+
+   surrogates
+
+   symmetries
+
+   targets
+
+   transformations
+
+   utils
+

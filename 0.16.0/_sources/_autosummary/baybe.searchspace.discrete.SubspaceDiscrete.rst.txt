@@ -1,0 +1,78 @@
+SubspaceDiscrete
+================
+
+.. currentmodule:: baybe.searchspace.discrete
+
+.. autoclass:: SubspaceDiscrete
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~SubspaceDiscrete.__init__
+   
+      ~SubspaceDiscrete.count_candidates
+   
+      ~SubspaceDiscrete.empty
+   
+      ~SubspaceDiscrete.estimate_product_space_size
+   
+      ~SubspaceDiscrete.filter
+   
+      ~SubspaceDiscrete.from_dataframe
+   
+      ~SubspaceDiscrete.from_dict
+   
+      ~SubspaceDiscrete.from_json
+   
+      ~SubspaceDiscrete.from_parameter
+   
+      ~SubspaceDiscrete.from_product
+   
+      ~SubspaceDiscrete.from_simplex
+   
+      ~SubspaceDiscrete.get_candidates
+   
+      ~SubspaceDiscrete.get_parameters_by_name
+   
+      ~SubspaceDiscrete.iter_subsets
+   
+      ~SubspaceDiscrete.to_dict
+   
+      ~SubspaceDiscrete.to_json
+   
+      ~SubspaceDiscrete.to_searchspace
+   
+      ~SubspaceDiscrete.transform
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~SubspaceDiscrete.candidates
+      ~SubspaceDiscrete.batch_constraints
+      ~SubspaceDiscrete.comp_rep
+      ~SubspaceDiscrete.comp_rep_bounds
+      ~SubspaceDiscrete.comp_rep_columns
+      ~SubspaceDiscrete.constraints
+      ~SubspaceDiscrete.constraints_batch
+      ~SubspaceDiscrete.exp_rep
+      ~SubspaceDiscrete.is_empty
+      ~SubspaceDiscrete.metadata
+      ~SubspaceDiscrete.n_subsets
+      ~SubspaceDiscrete.parameter_names
+      ~SubspaceDiscrete.parameters
+      ~SubspaceDiscrete.scaling_bounds
+   
+   

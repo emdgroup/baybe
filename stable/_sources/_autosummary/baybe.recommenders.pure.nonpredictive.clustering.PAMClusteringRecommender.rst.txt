@@ -17,7 +17,15 @@ PAMClusteringRecommender
    
       ~PAMClusteringRecommender.__init__
    
+      ~PAMClusteringRecommender.from_dict
+   
+      ~PAMClusteringRecommender.from_json
+   
       ~PAMClusteringRecommender.recommend
+   
+      ~PAMClusteringRecommender.to_dict
+   
+      ~PAMClusteringRecommender.to_json
    
    
    

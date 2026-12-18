@@ -1,0 +1,51 @@
+DiscreteDependenciesConstraint
+==============================
+
+.. currentmodule:: baybe.constraints.discrete
+
+.. autoclass:: DiscreteDependenciesConstraint
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~DiscreteDependenciesConstraint.__init__
+   
+      ~DiscreteDependenciesConstraint.__call__
+   
+      ~DiscreteDependenciesConstraint.from_dict
+   
+      ~DiscreteDependenciesConstraint.from_json
+   
+      ~DiscreteDependenciesConstraint.summary
+   
+      ~DiscreteDependenciesConstraint.to_dict
+   
+      ~DiscreteDependenciesConstraint.to_json
+   
+      ~DiscreteDependenciesConstraint.to_symmetries
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~DiscreteDependenciesConstraint.conditions
+      ~DiscreteDependenciesConstraint.affected_parameters
+      ~DiscreteDependenciesConstraint.exclude
+      ~DiscreteDependenciesConstraint.is_continuous
+      ~DiscreteDependenciesConstraint.is_discrete
+      ~DiscreteDependenciesConstraint.numerical_only
+      ~DiscreteDependenciesConstraint.parameters
+   
+   

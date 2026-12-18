@@ -1,0 +1,35 @@
+ProductCandidates
+=================
+
+.. currentmodule:: baybe.searchspace.candidates
+
+.. autoclass:: ProductCandidates
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~ProductCandidates.__init__
+   
+      ~ProductCandidates.filter
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~ProductCandidates.parameters
+      ~ProductCandidates.filters
+      ~ProductCandidates.is_finite
+   
+   

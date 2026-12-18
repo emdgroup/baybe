@@ -1,0 +1,37 @@
+baybe.llm
+=========
+
+.. automodule:: baybe.llm
+  
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+
+
+.. rubric:: Modules
+
+.. autosummary::
+   :toctree:
+   :template: custom-module-template.rst
+   :recursive:
+
+
+   exceptions
+
+   extraction
+
+   query
+

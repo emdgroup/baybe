@@ -1,0 +1,6 @@
+baybe.constraints.discrete.DiscreteNoLabelDuplicatesConstraint
+==============================================================
+
+.. currentmodule:: baybe.constraints.discrete
+
+.. autofunction:: DiscreteNoLabelDuplicatesConstraint

@@ -1,0 +1,31 @@
+baybe.searchspace.utils
+=======================
+
+.. automodule:: baybe.searchspace.utils
+  
+   
+   
+   
+
+   
+   
+   .. rubric:: Functions
+
+   .. autosummary::
+      :toctree:                                       
+   
+      optimize_parameter_order
+      select_via_flat_index
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+
+

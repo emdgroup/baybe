@@ -1,0 +1,44 @@
+DiscreteBatchConstraint
+=======================
+
+.. currentmodule:: baybe.constraints.discrete
+
+.. autoclass:: DiscreteBatchConstraint
+   :members:                              
+   :special-members: __call__
+   :show-inheritance:                 
+   :inherited-members:
+
+   
+   
+   .. rubric:: Public methods
+
+   .. autosummary::
+   
+      ~DiscreteBatchConstraint.__init__
+   
+      ~DiscreteBatchConstraint.from_dict
+   
+      ~DiscreteBatchConstraint.from_json
+   
+      ~DiscreteBatchConstraint.summary
+   
+      ~DiscreteBatchConstraint.to_dict
+   
+      ~DiscreteBatchConstraint.to_json
+   
+   
+   
+
+   
+   
+   .. rubric:: Public attributes and properties
+
+   .. autosummary::
+   
+      ~DiscreteBatchConstraint.is_continuous
+      ~DiscreteBatchConstraint.is_discrete
+      ~DiscreteBatchConstraint.numerical_only
+      ~DiscreteBatchConstraint.parameters
+   
+   

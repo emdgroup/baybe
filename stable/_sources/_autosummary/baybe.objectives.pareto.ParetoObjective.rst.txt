@@ -21,8 +21,6 @@ ParetoObjective
    
       ~ParetoObjective.from_json
    
-      ~ParetoObjective.handle_missing_values
-   
       ~ParetoObjective.identify_non_dominated_configurations
    
       ~ParetoObjective.to_botorch

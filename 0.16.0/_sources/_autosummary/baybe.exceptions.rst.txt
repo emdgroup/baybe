@@ -1,0 +1,61 @@
+baybe.exceptions
+================
+
+.. automodule:: baybe.exceptions
+  
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   .. rubric:: Exceptions
+
+   .. autosummary::
+      :toctree:
+   
+      DataFrameBackendError
+      DeprecationError
+      EmptySearchSpaceError
+      IncompatibilityError
+      IncompatibleAcquisitionFunctionError
+      IncompatibleArgumentError
+      IncompatibleExplainerError
+      IncompatibleOverrideError
+      IncompatibleSearchSpaceError
+      IncompatibleSurrogateError
+      IncompleteMeasurementsError
+      InfeasibilityError
+      InfiniteSpaceError
+      InputDataTypeWarning
+      InvalidRowsError
+      InvalidTargetValueError
+      MinimumCardinalityViolatedWarning
+      ModelNotTrainedError
+      NoMCAcquisitionFunctionError
+      NoMeasurementsError
+      NoRecommendersLeftError
+      NonGaussianityError
+      NotAllowedError
+      NotEnoughPointsLeftError
+      NothingToComputeError
+      NothingToSimulateError
+      NumericalUnderflowError
+      OptionalImportError
+      UnidentifiedSubclassError
+      UnmatchedAttributeError
+      UnsupportedEarlyFilteringError
+      UnusedObjectWarning
+   
+   
+
+
+

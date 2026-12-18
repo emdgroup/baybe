@@ -151,11 +151,9 @@ print(recommender)
              Surrogate
                 CompositeSurrogate(surrogates=_ReplicationMapping(template=GaussianProce
 ssSurrogate(_searchspace=None, _objective=None, _measurements=None,
-_measurements_hash=None, _input_scaler=None, _output_scaler=None,
-kernel_factory=BayBEKernelFactory(parameter_selector=None),
-mean_factory=BayBEMeanFactory(), likelihood_factory=BayBELikelihoodFactory(),
-fit_criterion_factory=BayBEFitCriterionFactory(), _model=None), _data={}),
-_modeled_quantity_names=None)
+_measurements_hash=None, _input_scaler=None, _output_scaler=None, kernel_factory=None,
+mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, symmetries=(),
+_model=None), _data={}), _modeled_quantity_names=None)
              Acquisition function: qLogExpectedImprovement()
              Compatibility: SearchSpaceType.HYBRID
              Sequential continuous: True
@@ -250,20 +248,15 @@ print(recommendation)
     
     
     Recommended experiments: 
-               Solvent                Base                        Ligand  \
-    379       p-Xylene   Potassium acetate                 (t-Bu)PhCPhos   
-    188  Butyornitrile   Potassium acetate  Di-tert-butylphenylphosphine   
-    429       p-Xylene  Potassium pivalate  Di-tert-butylphenylphosphine   
-    
-         Temperature  Concentration  
-    379         90.0          0.100  
-    188        120.0          0.153  
-    429        120.0          0.057  
+                    Base  Concentration         Ligand        Solvent  Temperature
+    0     Cesium acetate          0.100  (t-Bu)PhCPhos    Butyl Ester         90.0
+    1  Potassium acetate          0.100      BrettPhos  Butyornitrile        105.0
+    2    Cesium pivalate          0.153  (t-Bu)PhCPhos  Butyornitrile         90.0
 
 
 
 ```python
-add_fake_measurements(recommendation, campaign.targets)
+recommendation = add_fake_measurements(recommendation, campaign.targets)
 print("\n\nRecommended experiments with fake measured values: ")
 print(recommendation)
 ```
@@ -271,15 +264,15 @@ print(recommendation)
     
     
     Recommended experiments with fake measured values: 
-               Solvent                Base                        Ligand  \
-    379       p-Xylene   Potassium acetate                 (t-Bu)PhCPhos   
-    188  Butyornitrile   Potassium acetate  Di-tert-butylphenylphosphine   
-    429       p-Xylene  Potassium pivalate  Di-tert-butylphenylphosphine   
+                    Base  Concentration         Ligand        Solvent  \
+    0     Cesium acetate          0.100  (t-Bu)PhCPhos    Butyl Ester   
+    1  Potassium acetate          0.100      BrettPhos  Butyornitrile   
+    2    Cesium pivalate          0.153  (t-Bu)PhCPhos  Butyornitrile   
     
-         Temperature  Concentration      yield  
-    379         90.0          0.100  41.422047  
-    188        120.0          0.153 -51.124959  
-    429        120.0          0.057 -30.408142  
+       Temperature      yield  
+    0         90.0 -39.694352  
+    1        105.0  -0.505042  
+    2         90.0 -57.347268  
 
 
 

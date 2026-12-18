@@ -1,0 +1,43 @@
+baybe.searchspace
+=================
+
+.. automodule:: baybe.searchspace
+  
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+   
+   
+   
+
+
+
+.. rubric:: Modules
+
+.. autosummary::
+   :toctree:
+   :template: custom-module-template.rst
+   :recursive:
+
+
+   candidates
+
+   continuous
+
+   core
+
+   discrete
+
+   utils
+
+   validation
+

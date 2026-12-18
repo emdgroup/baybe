@@ -1,0 +1,6 @@
+baybe.utils.basic.iter\_indices
+===============================
+
+.. currentmodule:: baybe.utils.basic
+
+.. autofunction:: iter_indices

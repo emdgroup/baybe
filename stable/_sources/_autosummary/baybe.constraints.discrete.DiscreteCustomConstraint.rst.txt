@@ -17,15 +17,11 @@ DiscreteCustomConstraint
    
       ~DiscreteCustomConstraint.__init__
    
+      ~DiscreteCustomConstraint.__call__
+   
       ~DiscreteCustomConstraint.from_dict
    
       ~DiscreteCustomConstraint.from_json
-   
-      ~DiscreteCustomConstraint.get_invalid
-   
-      ~DiscreteCustomConstraint.get_invalid_polars
-   
-      ~DiscreteCustomConstraint.get_valid
    
       ~DiscreteCustomConstraint.summary
    
@@ -43,10 +39,7 @@ DiscreteCustomConstraint
    .. autosummary::
    
       ~DiscreteCustomConstraint.validator
-      ~DiscreteCustomConstraint.eval_during_augmentation
-      ~DiscreteCustomConstraint.eval_during_creation
-      ~DiscreteCustomConstraint.eval_during_modeling
-      ~DiscreteCustomConstraint.has_polars_implementation
+      ~DiscreteCustomConstraint.exclude
       ~DiscreteCustomConstraint.is_continuous
       ~DiscreteCustomConstraint.is_discrete
       ~DiscreteCustomConstraint.numerical_only

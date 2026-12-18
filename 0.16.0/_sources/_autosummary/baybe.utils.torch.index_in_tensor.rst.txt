@@ -1,0 +1,6 @@
+baybe.utils.torch.index\_in\_tensor
+===================================
+
+.. currentmodule:: baybe.utils.torch
+
+.. autofunction:: index_in_tensor

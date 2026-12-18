@@ -104,58 +104,30 @@ print(campaign)
 ```
 
     Campaign
-       Meta Data
-          Batches done: 0
-          Fits done: 0
-          Discrete Subspace Meta Data
-             Recommended: 0/35
-             Measured: 0/35
-             Excluded: 0/35
        SearchSpace
           Search Space Type: DISCRETE
           SubspaceDiscrete
              Discrete Parameters
-                      Name                        Type  ...                   Encoding
-nActiveValues
-                0    Frac1  NumericalDiscreteParameter  ...                       None
+                      Name                        Type  ...  nActiveValues
+Encoding
+                0    Frac1  NumericalDiscreteParameter  ...            NaN
 NaN
-                1   FrameA        CategoricalParameter  ...    CategoricalEncoding.OHE
-2.0
-                2   FrameB        CategoricalParameter  ...    CategoricalEncoding.OHE
-2.0
-                3     Solv          SubstanceParameter  ...  SubstanceEncoding.MORDRED
-2.0
-                4  Switch1        CategoricalParameter  ...    CategoricalEncoding.OHE
-2.0
-                5  Switch2        CategoricalParameter  ...    CategoricalEncoding.OHE
-2.0
+                1   FrameA        CategoricalParameter  ...            2.0
+CategoricalEncoding.OHE
+                2   FrameB        CategoricalParameter  ...            2.0
+CategoricalEncoding.OHE
+                3     Solv          SubstanceParameter  ...            2.0
+SubstanceEncoding.MORDRED
+                4  Switch1        CategoricalParameter  ...            2.0
+CategoricalEncoding.OHE
+                5  Switch2        CategoricalParameter  ...            2.0
+CategoricalEncoding.OHE
                 
                 [6 rows x 5 columns]
-             Experimental Representation
-                     Solv Switch1  ... FrameA  FrameB
-                0      C1     off  ...      A       A
-                1      C1     off  ...      A       A
-                2      C1     off  ...      A       B
-                ..    ...     ...  ...    ...     ...
-                32  water      on  ...      B       B
-                33  water      on  ...      B       B
-                34  water      on  ...      B       B
-                
-                [35 rows x 6 columns]
-             Constraints
-                              Type Affected_Paramet
-                0  DiscreteDepe...  [Switch1, Sw...
-             Computational Representation
-                    Frac1  FrameA_A  ...  Switch2_left  Switch2_right
-                0     0.0       1.0  ...           1.0            0.0
-                1     0.0       1.0  ...           0.0            1.0
-                2     0.0       1.0  ...           0.0            1.0
-                ..    ...       ...  ...           ...            ...
-                32    0.0       0.0  ...           0.0            1.0
-                33   50.0       0.0  ...           0.0            1.0
-                34  100.0       0.0  ...           0.0            1.0
-                
-                [35 rows x 10 columns]
+             Batch Constraints
+                Empty DataFrame
+                Columns: []
+                Index: []
        Objective
           Type: SingleTargetObjective
           Targets
@@ -170,11 +142,9 @@ NaN
                 Surrogate
                    CompositeSurrogate(surrogates=_ReplicationMapping(template=GaussianPr
 ocessSurrogate(_searchspace=None, _objective=None, _measurements=None,
-_measurements_hash=None, _input_scaler=None, _output_scaler=None,
-kernel_factory=BayBEKernelFactory(parameter_selector=None),
-mean_factory=BayBEMeanFactory(), likelihood_factory=BayBELikelihoodFactory(),
-fit_criterion_factory=BayBEFitCriterionFactory(), _model=None), _data={}),
-_modeled_quantity_names=None)
+_measurements_hash=None, _input_scaler=None, _output_scaler=None, kernel_factory=None,
+mean_factory=None, likelihood_factory=None, fit_criterion_factory=None, symmetries=(),
+_model=None), _data={}), _modeled_quantity_names=None)
                 Acquisition function: None
                 Compatibility: SearchSpaceType.HYBRID
                 Sequential continuous: True
@@ -183,6 +153,9 @@ _modeled_quantity_names=None)
           Switch after: 1
           Remain switched: False
           Has switched: False
+       Meta Data
+          Number of Batches: 0
+          Number of Measurement: 0
 
 
 ## Manual verification of the constraints
@@ -192,45 +165,36 @@ constraints.
 
 
 ```python
+BATCH_SIZE = 2 if SMOKE_TEST else 5
 N_ITERATIONS = 2 if SMOKE_TEST else 5
 for kIter in range(N_ITERATIONS):
+    candidates = campaign.searchspace.discrete.get_candidates()
+
     print(f"\n#### ITERATION {kIter + 1} ####")
 
     print("## ASSERTS ##")
     print(
         f"Number entries with both switches on "
         f"(expected {RESOLUTION * len(dict_solvent) * 2 * 2}): ",
-        (
-            (campaign.searchspace.discrete.exp_rep["Switch1"] == "on")
-            & (campaign.searchspace.discrete.exp_rep["Switch2"] == "right")
-        ).sum(),
+        ((candidates["Switch1"] == "on") & (candidates["Switch2"] == "right")).sum(),
     )
     print(
         f"Number entries with Switch1 off (expected {2 * 2}):       ",
-        (
-            (campaign.searchspace.discrete.exp_rep["Switch1"] == "off")
-            & (campaign.searchspace.discrete.exp_rep["Switch2"] == "right")
-        ).sum(),
+        ((candidates["Switch1"] == "off") & (candidates["Switch2"] == "right")).sum(),
     )
     print(
         f"Number entries with Switch2 off "
         f"(expected {RESOLUTION * len(dict_solvent)}):"
         f"      ",
-        (
-            (campaign.searchspace.discrete.exp_rep["Switch1"] == "on")
-            & (campaign.searchspace.discrete.exp_rep["Switch2"] == "left")
-        ).sum(),
+        ((candidates["Switch1"] == "on") & (candidates["Switch2"] == "left")).sum(),
     )
     print(
         "Number entries with both switches off (expected 1): ",
-        (
-            (campaign.searchspace.discrete.exp_rep["Switch1"] == "off")
-            & (campaign.searchspace.discrete.exp_rep["Switch2"] == "left")
-        ).sum(),
+        ((candidates["Switch1"] == "off") & (candidates["Switch2"] == "left")).sum(),
     )
 
-    rec = campaign.recommend(batch_size=5)
-    add_fake_measurements(rec, campaign.targets)
+    rec = campaign.recommend(batch_size=BATCH_SIZE)
+    rec = add_fake_measurements(rec, campaign.targets)
     campaign.add_measurements(rec)
 ```
 

@@ -1,0 +1,7 @@
+baybe.constraints.conditions.LogicOperator
+==========================================
+
+.. currentmodule:: baybe.constraints.conditions
+
+
+.. autodata:: LogicOperator

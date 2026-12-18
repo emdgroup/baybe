@@ -1,0 +1,7 @@
+baybe.utils.basic.IterationMode
+===============================
+
+.. currentmodule:: baybe.utils.basic
+
+
+.. autodata:: IterationMode

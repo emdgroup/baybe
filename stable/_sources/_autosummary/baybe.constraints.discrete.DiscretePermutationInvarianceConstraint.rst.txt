@@ -17,21 +17,19 @@ DiscretePermutationInvarianceConstraint
    
       ~DiscretePermutationInvarianceConstraint.__init__
    
+      ~DiscretePermutationInvarianceConstraint.__call__
+   
       ~DiscretePermutationInvarianceConstraint.from_dict
    
       ~DiscretePermutationInvarianceConstraint.from_json
-   
-      ~DiscretePermutationInvarianceConstraint.get_invalid
-   
-      ~DiscretePermutationInvarianceConstraint.get_invalid_polars
-   
-      ~DiscretePermutationInvarianceConstraint.get_valid
    
       ~DiscretePermutationInvarianceConstraint.summary
    
       ~DiscretePermutationInvarianceConstraint.to_dict
    
       ~DiscretePermutationInvarianceConstraint.to_json
+   
+      ~DiscretePermutationInvarianceConstraint.to_symmetry
    
    
    
@@ -43,10 +41,7 @@ DiscretePermutationInvarianceConstraint
    .. autosummary::
    
       ~DiscretePermutationInvarianceConstraint.dependencies
-      ~DiscretePermutationInvarianceConstraint.eval_during_augmentation
-      ~DiscretePermutationInvarianceConstraint.eval_during_creation
-      ~DiscretePermutationInvarianceConstraint.eval_during_modeling
-      ~DiscretePermutationInvarianceConstraint.has_polars_implementation
+      ~DiscretePermutationInvarianceConstraint.exclude
       ~DiscretePermutationInvarianceConstraint.is_continuous
       ~DiscretePermutationInvarianceConstraint.is_discrete
       ~DiscretePermutationInvarianceConstraint.numerical_only

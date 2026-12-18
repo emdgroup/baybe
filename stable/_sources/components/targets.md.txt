@@ -393,6 +393,13 @@ t6 = t5.clamp(max=10)  # upper-bound to 10 (lower bound is 0 due to abs() call a
 t7 = t6.normalize()  # normalize to [0, 1]
 ```
 
+## Metadata
+
+Targets accept optional metadata for descriptions, units and other user-defined
+context. It is serialized with the target and can provide additional context to
+the {ref}`LLM recommender <llm_recommender>`. See {ref}`metadata` for supported
+fields and examples.
+
 ## Limitations
 ```{important}
 {class}`~baybe.targets.numerical.NumericalTarget` enables many use cases due to the

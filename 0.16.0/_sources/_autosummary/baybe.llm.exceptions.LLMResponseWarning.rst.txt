@@ -1,0 +1,6 @@
+baybe.llm.exceptions.LLMResponseWarning
+=======================================
+
+.. currentmodule:: baybe.llm.exceptions
+
+.. autoexception:: LLMResponseWarning
