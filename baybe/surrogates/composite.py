@@ -11,7 +11,7 @@ import narwhals.stable.v2 as nw
 from attrs import define, field
 from typing_extensions import override
 
-from baybe.exceptions import IncompatibleSurrogateError
+from baybe.exceptions import IncompatibleSurrogateError, IncompleteMeasurementsError
 from baybe.objectives.base import Objective
 from baybe.searchspace.core import SearchSpace
 from baybe.serialization import converter
@@ -105,7 +105,29 @@ class CompositeSurrogate(SerialMixin, SurrogateProtocol):
         objective: Objective,
         measurements: IntoDataFrame,
     ) -> None:
-        for name, data in objective._handle_missing_values(measurements).items():
+        # Validate all modeled quantities before any (potentially expensive) fitting
+        training_data = objective._handle_missing_values(measurements)
+        quantities_to_targets = objective._model_quantities_to_target_names
+        affected = [
+            t
+            for name, data in training_data.items()
+            if nw.from_native(data, eager_only=True).is_empty()
+            for t in quantities_to_targets[name]
+        ]
+        if affected:
+            # Targets without any values are the actual cause. If there are none,
+            # the missing values are scattered across the targets of a quantity.
+            # NOTE: Missing values are identified on pandas level, consistent with
+            #   the logic of `Objective._handle_missing_values`.
+            measurements_pd = nw.from_native(measurements, eager_only=True).to_pandas()
+            unmeasured = [t for t in affected if measurements_pd[t].isna().all()]
+            raise IncompleteMeasurementsError(
+                f"No usable measurements are available for the targets "
+                f"{unmeasured or affected}. Fitting requires at least one measurement "
+                f"in which these targets have no missing values."
+            )
+
+        for name, data in training_data.items():
             data_nw = nw.from_native(data, eager_only=True)
             targets_pre_transformed = objective._pre_transform(
                 data_nw.select([t.name for t in objective.targets])
