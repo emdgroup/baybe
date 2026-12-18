@@ -149,7 +149,7 @@ mypy = [
 
 typecheck = [
     "baybe[mypy]",
-    "pyrefly>=1.4.0,<2",
+    "pyrefly==1.5.3", # see DEV TOOLS NOTE
 ]
 
 simulation = [
