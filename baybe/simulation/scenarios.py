@@ -8,16 +8,20 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 from attrs import Attribute, define, field
 from attrs.validators import ge, instance_of, optional
+from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.campaign import Campaign
 from baybe.exceptions import NothingToSimulateError, UnusedObjectWarning
 from baybe.settings import active_settings
 from baybe.simulation.core import simulate_experiment
+from baybe.utils.dataframe import _df_with_backend
 
 if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
     from xarray import DataArray
 
 _DEFAULT_SEED = 1337
@@ -93,12 +97,12 @@ class _Rollouts:
 
 def simulate_scenarios(
     scenarios: dict[Any, Campaign],
-    lookup: pd.DataFrame | Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    lookup: IntoDataFrameT | Callable[[IntoDataFrameT], IntoDataFrameT] | None = None,
     /,
     *,
     batch_size: int = 1,
     n_doe_iterations: int | None = None,
-    initial_data: list[pd.DataFrame] | None = None,
+    initial_data: list[IntoDataFrameT] | None = None,
     groupby: list[str] | None = None,
     n_mc_iterations: int | None = 1,
     random_seed: int | None = None,
@@ -106,7 +110,7 @@ def simulate_scenarios(
         "error", "worst", "best", "mean", "random", "ignore"
     ] = "error",
     noise_percent: float | None = None,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Simulate multiple Bayesian optimization scenarios.
 
     A wrapper function around :func:`baybe.simulation.core.simulate_experiment` that
@@ -148,6 +152,10 @@ def simulate_scenarios(
           that specifies the search space partition considered for the respective
           simulation.
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    if is_into_dataframe(lookup):
+        lookup = nw.from_native(lookup, eager_only=True).to_pandas()
 
     @dataclass
     class SimulationResult:
@@ -170,7 +178,13 @@ def simulate_scenarios(
             Initial_Data: int | None = None,
         ):
             """Callable for xyzpy simulation."""
-            data = None if initial_data is None else initial_data[Initial_Data]
+            data = (
+                None
+                if initial_data is None
+                else nw.from_native(
+                    initial_data[Initial_Data], eager_only=True
+                ).to_pandas()
+            )
             result = _simulate_groupby(
                 scenarios[Scenario],
                 lookup,
@@ -229,12 +243,15 @@ def simulate_scenarios(
 
     df_results = unpack_simulation_results(da_results)
 
-    return df_results
+    return _df_with_backend(
+        nw.from_native(df_results, eager_only=True),
+        active_settings.default_dataframe_backend,
+    ).to_native()
 
 
 def _simulate_groupby(
     campaign: Campaign,
-    lookup: pd.DataFrame | Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    lookup: pd.DataFrame | Callable[[IntoDataFrameT], IntoDataFrameT] | None = None,
     /,
     *,
     batch_size: int = 1,
@@ -273,6 +290,8 @@ def _simulate_groupby(
     Raises:
         NothingToSimulateError: If there is nothing to simulate.
     """
+    # TODO[narwhalify]: replace pandas shims
+
     # Create the groups. If no grouping is specified, use a single group containing
     # all parameter configurations.
     # NOTE: In the following, we intentionally work with *integer* indexing (iloc)
@@ -321,6 +340,7 @@ def _simulate_groupby(
                 impute_mode=impute_mode,
                 noise_percent=noise_percent,
             )
+            df_group = nw.from_native(df_group, eager_only=True).to_pandas()
         except NothingToSimulateError:
             continue
 

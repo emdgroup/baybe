@@ -6,32 +6,37 @@ import warnings
 from collections.abc import Callable
 from contextlib import nullcontext
 from copy import deepcopy
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
+from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.campaign import Campaign
 from baybe.exceptions import NotEnoughPointsLeftError, NothingToSimulateError
 from baybe.settings import Settings, active_settings
 from baybe.simulation.lookup import look_up_targets
-from baybe.utils.dataframe import add_parameter_noise
+from baybe.utils.dataframe import _df_with_backend, add_parameter_noise
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
 
 def simulate_experiment(
     campaign: Campaign,
-    lookup: pd.DataFrame | Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    lookup: IntoDataFrameT | Callable[[IntoDataFrameT], IntoDataFrameT] | None = None,
     /,
     *,
     batch_size: int = 1,
     n_doe_iterations: int | None = None,
-    initial_data: pd.DataFrame | None = None,
+    initial_data: IntoDataFrameT | None = None,
     random_seed: int | None = None,
     impute_mode: Literal[
         "error", "worst", "best", "mean", "random", "ignore"
     ] = "error",
     noise_percent: float | None = None,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Simulate a Bayesian optimization loop.
 
     The most basic type of simulation. Runs a single execution of the loop either
@@ -88,6 +93,13 @@ def simulate_experiment(
         find a point that is "generally" the best and should thus look at the best
         target values that can be found while belonging to the very same point.
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    if is_into_dataframe(lookup):
+        lookup = nw.from_native(lookup, eager_only=True).to_pandas()
+    if initial_data is not None:
+        initial_data = nw.from_native(initial_data, eager_only=True).to_pandas()
+
     # TODO: Use a `will_terminate` campaign property to decide if the campaign will
     #   run indefinitely or not, and allow omitting `n_doe_iterations` for the latter.
     if campaign.objective is None:
@@ -236,7 +248,10 @@ def simulate_experiment(
             cumargmax = _cumargmax(iterbest_transformed)
             results[cumbest_col] = iterbest[cumargmax]
 
-        return results
+        return _df_with_backend(
+            nw.from_native(results, eager_only=True),
+            active_settings.default_dataframe_backend,
+        ).to_native()
 
 
 def _cumargmax(arr: np.ndarray, /) -> np.ndarray:

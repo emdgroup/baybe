@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
 import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
 from attr.validators import deep_iterable
-from attrs import define, field
+from attrs import define, field, fields
 from attrs.validators import instance_of
+from narwhals.stable.v2.dependencies import is_into_dataframe
 from shap import KernelExplainer
 
 from baybe import Campaign
@@ -28,6 +29,9 @@ from baybe.surrogates import CompositeSurrogate
 from baybe.surrogates.base import Surrogate, SurrogateProtocol
 from baybe.utils.basic import is_all_instance
 from baybe.utils.dataframe import to_tensor
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 _DEFAULT_EXPLAINER_CLS = "KernelExplainer"
 SHAP_EXPLAINERS = {
@@ -65,7 +69,7 @@ def is_shap_explainer(explainer: shap.Explainer) -> bool:
 
 def make_explainer_for_surrogate(
     surrogate: Surrogate,
-    data: pd.DataFrame,
+    data: IntoDataFrame,
     explainer_cls: type[shap.Explainer] | str = _DEFAULT_EXPLAINER_CLS,
     *,
     use_comp_rep: bool = False,
@@ -86,6 +90,10 @@ def make_explainer_for_surrogate(
         ValueError: If the provided background data set is empty.
         TypeError: If the provided explainer class is incompatible with the surrogate.
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    data = nw.from_native(data, eager_only=True).to_pandas()
+
     if data.empty:
         raise ValueError("The provided background data set is empty.")
 
@@ -149,7 +157,7 @@ class SHAPInsight:
     )
     """The explainer instances."""
 
-    background_data: pd.DataFrame = field(validator=instance_of(pd.DataFrame))
+    background_data: IntoDataFrame = field()
     """The background data set used by the explainer."""
 
     @explainers.validator
@@ -162,11 +170,19 @@ class SHAPInsight:
                     f"Given: '{name}'."
                 )
 
+    @background_data.validator
+    def _validate_background_data(self, _, value: IntoDataFrame) -> None:  # noqa: DOC101, DOC103
+        if not is_into_dataframe(value):
+            raise TypeError(
+                f"The specified '{fields(type(self)).background_data.alias}' "
+                f"must be a dataframe."
+            )
+
     @classmethod
     def from_surrogate(
         cls,
         surrogate: SurrogateProtocol,
-        data: pd.DataFrame,
+        data: IntoDataFrame,
         explainer_cls: type[shap.Explainer] | str = _DEFAULT_EXPLAINER_CLS,
         *,
         use_comp_rep: bool = False,
@@ -230,7 +246,7 @@ class SHAPInsight:
         background_data = nw.from_native(
             campaign.searchspace.transform(data) if use_comp_rep else data,
             eager_only=True,
-        ).to_pandas()
+        ).to_native()
 
         return cls.from_surrogate(
             campaign.get_surrogate(),
@@ -245,7 +261,7 @@ class SHAPInsight:
         recommender: RecommenderProtocol,
         searchspace: SearchSpace,
         objective: Objective,
-        measurements: pd.DataFrame,
+        measurements: IntoDataFrame,
         explainer_cls: type[shap.Explainer] | str = "KernelExplainer",
         *,
         use_comp_rep: bool = False,
@@ -280,7 +296,11 @@ class SHAPInsight:
             searchspace, objective, measurements
         )
 
-        data = measurements[[p.name for p in searchspace.parameters]]
+        data = (
+            nw.from_native(measurements, eager_only=True)
+            .select([p.name for p in searchspace.parameters])
+            .to_native()
+        )
 
         return cls.from_surrogate(
             surrogate_model,
@@ -290,7 +310,7 @@ class SHAPInsight:
         )
 
     def explain_target(
-        self, target_index: int, data: pd.DataFrame | None = None, /
+        self, target_index: int, data: IntoDataFrame | None = None, /
     ) -> shap.Explanation:
         """Compute Shapley explanations for a given data set for a single-target.
 
@@ -306,16 +326,24 @@ class SHAPInsight:
             ValueError: If not all the columns of the explainer background dataframe
                 are present in the given data.
         """
+        # TODO[narwhalify]: replace pandas shims
+
+        if data is not None:
+            data = nw.from_native(data, eager_only=True).to_pandas()
+        background_data = nw.from_native(
+            self.background_data, eager_only=True
+        ).to_pandas()
+
         if data is None:
-            data = self.background_data
-        elif not set(self.background_data.columns).issubset(data.columns):
+            data = background_data
+        elif not set(background_data.columns).issubset(data.columns):
             raise ValueError(
                 "The provided dataframe must contain all columns that were used for "
                 "the background data."
             )
 
         # Align columns with background data
-        df_aligned = data[self.background_data.columns]
+        df_aligned = data[background_data.columns]
 
         explainer = self.explainers[target_index]
         if not is_shap_explainer(explainer):
@@ -332,7 +360,7 @@ class SHAPInsight:
 
             explanation = shap.Explanation(
                 values=attributions,
-                base_values=explainer.model(self.background_data).mean(),
+                base_values=explainer.model(background_data).mean(),
                 data=df_aligned.values,
                 feature_names=df_aligned.columns.values,
             )
@@ -342,7 +370,7 @@ class SHAPInsight:
         # Permute explanation object data according to input column order
         # (`base_values` can be a scalar or vector)
         # TODO: https://github.com/shap/shap/issues/3958
-        idx = self.background_data.columns.get_indexer(data.columns)
+        idx = background_data.columns.get_indexer(data.columns)
         idx = idx[idx != -1]  # Additional columns in data are ignored.
         for attr in ["values", "data", "base_values"]:
             try:
@@ -377,7 +405,7 @@ class SHAPInsight:
         return explanation
 
     def explain(
-        self, data: pd.DataFrame | None = None, /
+        self, data: IntoDataFrame | None = None, /
     ) -> tuple[shap.Explanation, ...]:
         """Compute Shapley explanations for a given data set for all targets.
 
@@ -395,7 +423,7 @@ class SHAPInsight:
         plot_type: Literal[
             "bar", "beeswarm", "force", "heatmap", "scatter", "waterfall"
         ],
-        data: pd.DataFrame | None = None,
+        data: IntoDataFrame | None = None,
         /,
         *,
         show: bool = True,
@@ -424,8 +452,13 @@ class SHAPInsight:
             ValueError: If the target index is not specified for multi-output
                 situations.
         """
+        # TODO[narwhalify]: replace pandas shims
+
+        if data is not None:
+            data = nw.from_native(data, eager_only=True).to_pandas()
+
         if data is None:
-            data = self.background_data
+            data = nw.from_native(self.background_data, eager_only=True).to_pandas()
         if target_index is None:
             if len(self.explainers) > 1:
                 raise ValueError(
@@ -476,8 +509,10 @@ class SHAPInsight:
 
         For details, see :meth:`explain`.
         """
+        # TODO[narwhalify]: replace pandas shims
+
         if data is None:
-            data = self.background_data
+            data = nw.from_native(self.background_data, eager_only=True).to_pandas()
 
         df_numeric = data.select_dtypes("number")
         numeric_idx = data.columns.get_indexer(df_numeric.columns)

@@ -6,13 +6,17 @@ import gc
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 from attrs import define
 
 from baybe.exceptions import IncompatibleSearchSpaceError
 from baybe.serialization import SerialMixin
+from baybe.utils.dataframe import _df_with_backend
 
 if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
+
     from baybe.searchspace import SearchSpace
 
 
@@ -41,9 +45,9 @@ class Symmetry(SerialMixin, ABC):
 
     def augment_measurements(
         self,
-        measurements: pd.DataFrame,
+        measurements: IntoDataFrameT,
         searchspace: SearchSpace,
-    ) -> pd.DataFrame:
+    ) -> IntoDataFrameT:
         """Augment the given measurements according to the symmetry.
 
         Args:
@@ -53,8 +57,19 @@ class Symmetry(SerialMixin, ABC):
         Returns:
             The augmented dataframe including the original measurements.
         """
+        # TODO[narwhalify]: replace pandas shims
+
         self.validate_searchspace_context(searchspace)
-        return self._augment_measurements(measurements, searchspace)
+
+        measurements_nw = nw.from_native(measurements, eager_only=True)
+        measurements = measurements_nw.to_pandas()  # type: ignore[assignment]
+        assert isinstance(measurements, pd.DataFrame)
+
+        augmented = self._augment_measurements(measurements, searchspace)
+
+        return _df_with_backend(
+            nw.from_native(augmented), nw.get_native_namespace(measurements_nw)
+        ).to_native()
 
     @abstractmethod
     def _augment_measurements(

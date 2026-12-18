@@ -6,7 +6,6 @@ import inspect
 from typing import TYPE_CHECKING, Any, TypedDict
 
 import narwhals.stable.v2 as nw
-import pandas as pd
 from attrs import evolve
 from narwhals.stable.v2.dependencies import is_into_dataframe
 
@@ -24,7 +23,7 @@ from baybe.utils.dataframe import _df_with_backend, _filter_by_dataframe
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from narwhals.stable.v2.typing import IntoDataFrameT
+    from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT
 
     from baybe.objectives.base import Objective
     from baybe.utils.dataframe import Filter
@@ -325,7 +324,7 @@ def _describe_candidate_filters(
     return constraint_dicts, row_filter_blocks
 
 
-def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
+def _sample_example_configurations(searchspace: SearchSpace, /) -> IntoDataFrame:
     """Select configurations from the search space to serve as examples in the prompt.
 
     The discrete part consists of the first currently selectable candidates and the
@@ -343,21 +342,18 @@ def _sample_example_configurations(searchspace: SearchSpace, /) -> pd.DataFrame:
     #   filtering the full candidate space instead of early-stopping `.head(n)`.
     n = _N_EXAMPLE_CONFIGURATIONS
     if searchspace.discrete.is_empty:
-        return nw.from_native(
-            searchspace.continuous.sample_uniform(n), eager_only=True
-        ).to_pandas()
+        return searchspace.continuous.sample_uniform(n)
 
-    discrete = (
-        searchspace.discrete._get_candidates_nw()
-        .head(n)
-        .collect()
-        .to_pandas()
-        .reset_index(drop=True)
+    discrete = nw.maybe_reset_index(
+        searchspace.discrete._get_candidates_nw().head(n).collect()
     )
+    if searchspace.continuous.is_empty:
+        return discrete.to_native()
+
     continuous = nw.from_native(
         searchspace.continuous.sample_uniform(len(discrete)), eager_only=True
-    ).to_pandas()
-    return pd.concat([discrete, continuous], axis=1)
+    )
+    return nw.concat([discrete, continuous], how="horizontal").to_native()
 
 
 def make_prompt(
@@ -483,9 +479,11 @@ def make_prompt(
         "parameters": to_json_lines(to_prompt_dict(p) for p in searchspace.parameters),
         "constraints": to_json_lines(constraint_dicts) if constraint_dicts else None,
         "row_filters": ("\n\n".join(row_filter_blocks) if row_filter_blocks else None),
-        "example_configurations": _sample_example_configurations(searchspace).to_string(
-            index=False
-        ),
+        "example_configurations": nw.from_native(
+            _sample_example_configurations(searchspace), eager_only=True
+        )
+        .to_pandas()
+        .to_string(index=False),
         # NOTE: Measurements and pending experiments are the only information about
         #   earlier experiments in the prompt. Configurations removed via candidate
         #   filters are shown in the row-based filter section when possible;

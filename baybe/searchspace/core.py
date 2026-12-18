@@ -11,7 +11,6 @@ from itertools import repeat
 from typing import TYPE_CHECKING, ClassVar, Self, assert_never
 
 import narwhals.stable.v2 as nw
-import pandas as pd
 from attrs import define, field, fields
 from narwhals.stable.v2.typing import IntoDataFrame
 from typing_extensions import override
@@ -29,6 +28,7 @@ from baybe.searchspace.validation import (
     validate_parameters,
 )
 from baybe.serialization import SerialMixin, converter, select_constructor_hook
+from baybe.settings import active_settings
 from baybe.utils.basic import IterationMode, iter_indices
 from baybe.utils.conversion import to_string
 
@@ -615,7 +615,11 @@ class SearchSpace(SerialMixin):
         discrete = (
             SubspaceDiscrete(
                 candidates=TableCandidates(
-                    disc_params, pd.DataFrame(columns=[p.name for p in disc_params])
+                    disc_params,
+                    nw.from_dict(
+                        {p.name: [] for p in disc_params},
+                        backend=active_settings.default_dataframe_backend,
+                    ).to_native(),
                 )
             )
             if disc_params

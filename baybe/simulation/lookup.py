@@ -4,26 +4,31 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Collection
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
+from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.simulation._imputation import impute_target_values
 from baybe.targets.base import Target
-from baybe.utils.dataframe import add_fake_measurements
+from baybe.utils.dataframe import _df_with_backend, add_fake_measurements
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
 _logger = logging.getLogger(__name__)
 
 
 def look_up_targets(
-    queries: pd.DataFrame,
+    queries: IntoDataFrameT,
     targets: Collection[Target],
-    lookup: pd.DataFrame | Callable[[pd.DataFrame], pd.DataFrame] | None,
+    lookup: IntoDataFrameT | Callable[[IntoDataFrameT], IntoDataFrameT] | None,
     impute_mode: Literal[
         "error", "worst", "best", "mean", "random", "ignore"
     ] = "error",
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Add/fill target values in a dataframe using a lookup mechanism.
 
     Args:
@@ -67,24 +72,30 @@ def look_up_targets(
         1  2    20.0
         2  3    15.0
     """
-    if lookup is None:
-        return add_fake_measurements(queries, targets)
-    queries = queries.copy()
+    # TODO[narwhalify]: replace pandas shims
+
+    queries_nw = nw.from_native(queries, eager_only=True).clone()
     if isinstance(lookup, Callable):
-        _look_up_targets_from_callable(queries, lookup)
-    elif isinstance(lookup, pd.DataFrame):
-        _look_up_targets_from_dataframe(queries, targets, lookup, impute_mode)
+        result = nw.from_native(lookup(queries_nw.to_native()), eager_only=True)
+    queries = queries_nw.to_pandas()  # type: ignore[assignment]
+    assert isinstance(queries, pd.DataFrame)
+    if is_into_dataframe(lookup):
+        lookup = nw.from_native(lookup, eager_only=True).to_pandas()
+
+    if lookup is None:
+        queries = add_fake_measurements(queries, targets)
     else:
-        raise ValueError("Unsupported lookup mechanism.")
-    return queries
-
-
-def _look_up_targets_from_callable(
-    queries: pd.DataFrame, lookup: Callable[[pd.DataFrame], pd.DataFrame]
-) -> None:
-    """Look up target values by querying a callable."""
-    df_targets = lookup(queries)
-    queries[df_targets.columns] = df_targets
+        queries = queries.copy()
+        if isinstance(lookup, Callable):
+            df_targets = result.to_pandas()
+            queries[df_targets.columns] = df_targets
+        elif isinstance(lookup, pd.DataFrame):
+            _look_up_targets_from_dataframe(queries, targets, lookup, impute_mode)
+        else:
+            raise ValueError("Unsupported lookup mechanism.")
+    return _df_with_backend(
+        nw.from_native(queries, eager_only=True), nw.get_native_namespace(queries_nw)
+    ).to_native()
 
 
 def _look_up_targets_from_dataframe(
