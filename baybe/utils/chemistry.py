@@ -145,7 +145,7 @@ def smiles_to_fingerprint_features(
     ]
     col_names = [prefix + name + suffix for suffix in suffixes]
     return nw.from_numpy(
-        features,
+        features.astype(active_settings.DTypeFloatNumpy),
         schema=col_names,
         backend=active_settings.default_dataframe_backend,
     ).to_native()
