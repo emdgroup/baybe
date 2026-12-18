@@ -464,12 +464,20 @@ def test_power_transformation_values(transformation, inputs, expected):
     _assert_transformation_values(transformation, inputs, expected)
 
 
-def test_power_transformation_rejects_negative_input_for_non_integer_exponent():
+@pytest.mark.parametrize(
+    "inputs", [param([-0.25, 1.0], id="1d"), param(-0.25, id="0d")]
+)
+def test_power_transformation_rejects_negative_input_for_non_integer_exponent(inputs):
     """Non-integer power transformations reject negative inputs."""
     transformation = PowerTransformation(exponent=1.5)
 
     with pytest.raises(RuntimeError, match="must contain non-negative elements"):
-        transformation(to_tensor(np.array([-0.25, 1.0])))
+        transformation(to_tensor(np.array(inputs)))
+
+
+def test_power_transformation_accepts_0d_input_for_non_integer_exponent():
+    """Non-integer power transformations can be applied to 0-d tensors."""
+    _assert_transformation_values(PowerTransformation(exponent=1.5), 4.0, 8.0)
 
 
 @pytest.mark.parametrize("chained_first", [True, False])

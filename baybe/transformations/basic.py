@@ -473,7 +473,7 @@ class PowerTransformation(Transformation):
 
     @override
     def __call__(self, x: Tensor, /) -> Tensor:
-        if not (int(self.exponent) == self.exponent) and any(x < 0):
+        if not (int(self.exponent) == self.exponent) and (x < 0).any():
             raise RuntimeError(
                 "For non-integer exponents, the provided input tensor must contain "
                 "non-negative elements only."
