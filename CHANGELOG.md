@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Breaking Changes
+- `CustomDiscreteParameter.data` now contains labels in a column named after the
+  parameter instead of a pandas index
 - `look_up_targets`, `add_fake_measurements`, `add_parameter_noise` and
   `add_noise_to_perturb_degenerate_rows` now return new dataframes instead of modifying
   their inputs in place
@@ -287,6 +289,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intended for internal use
 
 ### Deprecations
+- Passing labels via the pandas index to `CustomDiscreteParameter` is deprecated; use
+  a column named after the parameter instead
 - Search spaces are now instantiated lazily, meaning that normal JSON or dictionary
   construction can validate the input without separate validation functionality.
   Accordingly, `Campaign.validate_config`, `Campaign.from_config`,

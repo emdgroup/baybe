@@ -1500,6 +1500,35 @@ def test_deprecated_comp_rep_property():
     assert_frame_equal(result, subspace.transform(subspace.get_candidates()))
 
 
+def test_custom_parameter_index_deprecation():
+    """Legacy indexed data is converted to a label column."""
+    data = pd.DataFrame({"d": [1, 2]}, index=["x", "y"])
+    with pytest.warns(DeprecationWarning, match="pandas index"):
+        parameter = CustomDiscreteParameter("mol", data)
+    assert_frame_equal(parameter.data, data.reset_index(names="mol"))
+    assert parameter.values == ("x", "y")
+    assert_frame_equal(
+        nw.from_native(parameter.transform(), eager_only=True).to_pandas(),
+        pd.DataFrame({"mol_d": [1.0, 2.0]}),
+    )
+
+
+def test_custom_parameter_legacy_serialization():
+    """Old serialized indexed data remains readable."""
+    from baybe.serialization.core import _unstructure_pandas_dataframe
+
+    data = pd.DataFrame({"d": [1, 2]}, index=["x", "y"])
+    with pytest.warns(DeprecationWarning, match="pandas index"):
+        parameter = CustomDiscreteParameter.from_dict(
+            {"name": "mol", "data": _unstructure_pandas_dataframe(data)}
+        )
+    assert parameter.values == ("x", "y")
+    assert_frame_equal(
+        nw.from_native(parameter.transform(), eager_only=True).to_pandas(),
+        pd.DataFrame({"mol_d": [1.0, 2.0]}),
+    )
+
+
 def test_deprecated_custom_encoding():
     """Accessing ``CustomEncoding.CUSTOM`` emits a deprecation warning."""
     from baybe.parameters.enum import CustomEncoding
@@ -1532,7 +1561,7 @@ else:
             CustomDiscreteParameter(
                 "p",
                 data=pd.DataFrame(
-                    {"d1": [1.0, 2.0], "d2": [3.0, 4.0]}, index=["b", "a"]
+                    {"p": ["b", "a"], "d1": [1.0, 2.0], "d2": [3.0, 4.0]}
                 ),
                 decorrelate=False,
             ),

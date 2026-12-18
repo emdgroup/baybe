@@ -55,7 +55,7 @@ _PARAMETERS = {
         CustomDiscreteParameter(
             "custom",
             pd.DataFrame(
-                {"a": [0.0, 0.0, 1.0], "b": [0.0, 1.0, 1.0]}, index=list("ABC")
+                {"custom": list("ABC"), "a": [0.0, 0.0, 1.0], "b": [0.0, 1.0, 1.0]}
             ),
             decorrelate=0.5,  # drops column "b", so that "A" and "B" become identical
         ),

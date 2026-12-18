@@ -315,22 +315,22 @@ def fixture_parameters(
             name="Custom_1",
             data=pd.DataFrame(
                 {
+                    "Custom_1": ["mol1", "mol2", "mol3"],
                     "D1": [1.1, 1.4, 1.7],
                     "D2": [11, 23, 55],
                     "D3": [-4, -13, 4],
                 },
-                index=["mol1", "mol2", "mol3"],
             ),
         ),
         CustomDiscreteParameter(
             name="Custom_1_subset",
             data=pd.DataFrame(
                 {
+                    "Custom_1_subset": ["mol1", "mol2", "mol3"],
                     "D1": [1.1, 1.4, 1.7],
                     "D2": [11, 23, 55],
                     "D3": [-4, -13, 4],
                 },
-                index=["mol1", "mol2", "mol3"],
             ),
             active_values=("mol1", "mol3"),
         ),
@@ -338,11 +338,11 @@ def fixture_parameters(
             name="Custom_2",
             data=pd.DataFrame(
                 {
+                    "Custom_2": ["A", "B", "C"],
                     "desc1": [1.1, 1.4, 1.7],
                     "desc2": [55, 23, 3],
                     "desc3": [4, 5, 6],
                 },
-                index=["A", "B", "C"],
             ),
         ),
         TaskParameter(

@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 from cattrs.errors import IterableValidationError
 from exceptiongroup import ExceptionGroup
@@ -191,48 +192,62 @@ def test_invalid_encoding_substance_parameter():
     ("data", "active_values"),
     [
         param(
-            pd.DataFrame([[1, 2], [3, np.nan]], index=["A", "B"]),
+            pd.DataFrame({"label": ["A", "B"], "x": [1, 3], "y": [2, np.nan]}),
             None,
             id="contains_nan",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, np.inf]], index=["A", "B"]),
+            pd.DataFrame({"label": ["A", "B"], "x": [1, 3], "y": [2, np.inf]}),
             None,
             id="contains_inf",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, 4]], index=["A", "A"]), None, id="duplicate_idxs"
-        ),
-        param(pd.DataFrame([[1, 2]], index=["A"]), None, id="wrong_label_number"),
-        param(
-            pd.DataFrame([[1, 2], [1, 2]], index=["A", "B"]), None, id="zero_var_col"
+            pd.DataFrame({"label": ["A", "A"], "x": [1, 3], "y": [2, 4]}),
+            None,
+            id="duplicate_labels",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, "a"]], index=["A", "B"]), None, id="wrong_type"
+            pd.DataFrame({"label": ["A"], "x": [1], "y": [2]}),
+            None,
+            id="wrong_label_number",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, 4]], index=["A", 1]), None, id="non_string_idx"
+            pd.DataFrame({"label": ["A", "B"], "x": [1, 1], "y": [2, 2]}),
+            None,
+            id="zero_var_col",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, 4]], index=["A", ""]), None, id="empty_string_idx"
+            pd.DataFrame({"label": ["A", "B"], "x": [1, 3], "y": [2, "a"]}),
+            None,
+            id="wrong_type",
         ),
         param(
-            pd.DataFrame([[1, 2], [1, 2], [3, 4]], index=["A", "B", "C"]),
+            pd.DataFrame({"label": ["A", 1], "x": [1, 3], "y": [2, 4]}),
+            None,
+            id="non_string_label",
+        ),
+        param(
+            pd.DataFrame({"label": ["A", ""], "x": [1, 3], "y": [2, 4]}),
+            None,
+            id="empty_string_label",
+        ),
+        param(
+            pd.DataFrame({"label": ["A", "B", "C"], "x": [1, 1, 3], "y": [2, 2, 4]}),
             None,
             id="duplicate_rows",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, 4]], index=["A", "B"]),
+            pd.DataFrame({"label": ["A", "B"], "x": [1, 3], "y": [2, 4]}),
             [],
             id="no_active_values",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, 4]], index=["A", "B"]),
+            pd.DataFrame({"label": ["A", "B"], "x": [1, 3], "y": [2, 4]}),
             ["C"],
             id="unknown_active_values",
         ),
         param(
-            pd.DataFrame([[1, 2], [3, 4]], index=["A", "B"]),
+            pd.DataFrame({"label": ["A", "B"], "x": [1, 3], "y": [2, 4]}),
             ["A", "A"],
             id="duplicate_active_values",
         ),
@@ -241,6 +256,13 @@ def test_invalid_encoding_substance_parameter():
 def test_invalid_data_custom_parameter(data, active_values):
     """Providing an invalid custom encoding raises an exception."""
     with pytest.raises(ValueError):
-        CustomDiscreteParameter(
-            name="invalid_data", data=data, active_values=active_values
-        )
+        CustomDiscreteParameter(name="label", data=data, active_values=active_values)
+
+
+@pytest.mark.parametrize(
+    "frame_type", [pd.DataFrame, pl.DataFrame], ids=["pandas", "polars"]
+)
+def test_custom_parameter_missing_label_column(frame_type):
+    """The parameter name must identify a label column."""
+    with pytest.raises(ValueError, match="must contain a 'mol' column"):
+        CustomDiscreteParameter("mol", frame_type({"d": [1, 2]}))
