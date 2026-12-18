@@ -142,7 +142,7 @@ results_log = []
 for it in range(N_ITERATIONS):
     recommendations = campaign.recommend(batch_size=BATCH_SIZE)
 
-    add_fake_measurements(recommendations, campaign.targets)
+    recommendations = add_fake_measurements(recommendations, campaign.targets)
     campaign.add_measurements(recommendations)
     total_sol = recommendations["Solvent_Volume"].sum()
     total_cat = recommendations["Catalyst_Amount"].sum()

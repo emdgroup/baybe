@@ -50,8 +50,7 @@ _DATA = pd.DataFrame(
 )
 
 _custom_parameter_data = pd.DataFrame(
-    {"D1": [1.1, 1.4, 1.7], "D2": [11, 23, 55]},
-    index=["mol1", "mol2", "mol3"],
+    {"mol_custom": ["mol1", "mol2", "mol3"], "D1": [1.1, 1.4, 1.7], "D2": [11, 23, 55]},
 )
 _substance_data = {"Water": "O", "THF": "C1CCOC1", "DMF": "CN(C)C=O"}
 _desirability_targets = [

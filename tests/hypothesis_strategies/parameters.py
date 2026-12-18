@@ -98,16 +98,16 @@ def substance_data(draw: st.DrawFn):
 
 
 @st.composite
-def custom_descriptors(draw: st.DrawFn):
+def custom_descriptors(draw: st.DrawFn, name: str):
     """Generate data for :class:`baybe.parameters.custom.CustomDiscreteParameter`."""
     index = st.lists(st.text(min_size=1), min_size=2, max_size=10, unique=True)
     cols = columns(
-        names_or_number=10,
+        names_or_number=[f"{name}_feature_{i}" for i in range(10)],
         elements=finite_floats(),
         unique=True,
         dtype=active_settings.DTypeFloatNumpy,
     )
-    return draw(data_frames(index=index, columns=cols))
+    return draw(data_frames(index=index, columns=cols)).rename_axis(name).reset_index()
 
 
 @st.composite
@@ -254,9 +254,9 @@ def substance_parameters(draw: st.DrawFn):
 def custom_parameters(draw: st.DrawFn):
     """Generate :class:`baybe.parameters.custom.CustomDiscreteParameter`."""
     name = draw(parameter_names)
-    data = draw(custom_descriptors())
+    data = draw(custom_descriptors(name))
     decorrelate = draw(decorrelations)
-    active_values = draw(_active_values(list(data.index)))
+    active_values = draw(_active_values(data[name].tolist()))
     param_metadata = draw(measurable_metadata())
     override_kernel = draw(kernel_overrides(name))
     return CustomDiscreteParameter(

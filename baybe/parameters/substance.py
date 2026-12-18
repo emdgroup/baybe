@@ -126,6 +126,8 @@ class SubstanceParameter(_EncodedDiscreteParameter):
 
     @cached_property
     def _comp_df(self) -> pd.DataFrame:
+        # TODO[narwhalify]: replace pandas shims
+
         from baybe.utils import chemistry
 
         vals = list(self.data.values())
@@ -139,6 +141,7 @@ class SubstanceParameter(_EncodedDiscreteParameter):
             kwargs_conformer=self.kwargs_conformer,
             kwargs_fingerprint=self.kwargs_fingerprint,
         )
+        comp_df = nw.from_native(comp_df, eager_only=True).to_pandas()
 
         # Drop NaN and constant columns
         comp_df = comp_df.loc[:, ~comp_df.isna().any(axis=0)]
@@ -155,7 +158,7 @@ class SubstanceParameter(_EncodedDiscreteParameter):
                 comp_df = df_uncorrelated_features(comp_df, threshold=self.decorrelate)
 
         # Add noise to degenerate rows if present
-        add_noise_to_perturb_degenerate_rows(comp_df)
+        comp_df = add_noise_to_perturb_degenerate_rows(comp_df)
 
         return comp_df
 

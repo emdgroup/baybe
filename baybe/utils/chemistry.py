@@ -1,13 +1,16 @@
 """Chemistry tools."""
 
+from __future__ import annotations
+
 import ssl
 import urllib.request
 import warnings
 from collections.abc import Sequence
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
+import narwhals.stable.v2 as nw
 import numpy as np
-import pandas as pd
 
 from baybe._optional.chem import (
     BaseFingerprintTransformer,
@@ -18,6 +21,9 @@ from baybe._optional.chem import (
 from baybe.parameters.enum import SubstanceEncoding
 from baybe.settings import active_settings
 from baybe.utils.basic import cache_to_disk
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 
 def name_to_smiles(name: str) -> str:
@@ -78,7 +84,7 @@ def smiles_to_fingerprint_features(
     prefix: str | None = None,
     kwargs_conformer: dict | None = None,
     kwargs_fingerprint: dict | None = None,
-) -> pd.DataFrame:
+) -> IntoDataFrame:
     """Compute molecular fingerprints for a list of SMILES strings.
 
     Args:
@@ -138,11 +144,11 @@ def smiles_to_fingerprint_features(
         for f in feature_names_out
     ]
     col_names = [prefix + name + suffix for suffix in suffixes]
-    df = pd.DataFrame(
-        features, columns=col_names, dtype=active_settings.DTypeFloatNumpy
-    )
-
-    return df
+    return nw.from_numpy(
+        features.astype(active_settings.DTypeFloatNumpy),
+        schema=col_names,
+        backend=active_settings.default_dataframe_backend,
+    ).to_native()
 
 
 def get_fingerprint_class(

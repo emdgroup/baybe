@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Breaking Changes
+- `CustomDiscreteParameter.data` now contains labels in a column named after the
+  parameter instead of a pandas index
+- `look_up_targets`, `add_fake_measurements`, `add_parameter_noise` and
+  `add_noise_to_perturb_degenerate_rows` now return new dataframes instead of modifying
+  their inputs in place
 - Discrete constraints now enforce stricter dtype validation, rejecting non-numeric
   dtypes in numerical constraints and mismatched dtypes in repetition and permutation
   constraints instead of silently coercing or inconsistently comparing values
@@ -153,6 +158,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   domination, whereas `"pessimistic"` always considers them dominated
 
 ### Changed
+- The full factorial of an empty continuous subspace now contains one empty configuration
+- `df_drop_string_columns` now checks column dtypes instead of individual values
+- Errors for incomplete measurements now report zero-based row positions instead of
+  pandas index labels
 - Polars 2 is now a required dependency
 - Product candidate spaces and simplex expansions are constructed with Polars while
   returning dataframes in the backend configured by the user
@@ -280,6 +289,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intended for internal use
 
 ### Deprecations
+- Passing labels via the pandas index to `CustomDiscreteParameter` is deprecated; use
+  a column named after the parameter instead
+- Search spaces are now instantiated lazily, meaning that normal JSON or dictionary
+  construction can validate the input without separate validation functionality.
+  Accordingly, `Campaign.validate_config`, `Campaign.from_config`,
+  `validate_searchspace_from_config`, and `validate_simplex_subspace_from_config` are
+  deprecated.
 - `Settings.use_polars_for_constraints` and its corresponding
   `BAYBE_USE_POLARS_FOR_CONSTRAINTS` environment variable. Discrete constraints now use
   the active dataframe backend. Use `Settings.default_dataframe_backend` to choose the

@@ -5,13 +5,14 @@ from __future__ import annotations
 import gc
 import warnings
 from collections.abc import Collection, Iterable, Iterator, Sequence
+from copy import deepcopy
 from enum import Enum
 from itertools import repeat
 from typing import TYPE_CHECKING, ClassVar, Self, assert_never
 
 import narwhals.stable.v2 as nw
-import pandas as pd
 from attrs import define, field, fields
+from narwhals.stable.v2.typing import IntoDataFrame
 from typing_extensions import override
 
 from baybe.constraints import validate_constraints
@@ -21,22 +22,18 @@ from baybe.parameters import TaskParameter
 from baybe.parameters.base import ContinuousParameter, DiscreteParameter, Parameter
 from baybe.searchspace.candidates import ProductCandidates, TableCandidates
 from baybe.searchspace.continuous import SubspaceContinuous
-from baybe.searchspace.discrete import (
-    MemorySize,
-    SubspaceDiscrete,
-    validate_simplex_subspace_from_config,
-)
+from baybe.searchspace.discrete import MemorySize, SubspaceDiscrete
 from baybe.searchspace.validation import (
     validate_dataframe_active_values,
     validate_parameters,
 )
 from baybe.serialization import SerialMixin, converter, select_constructor_hook
-from baybe.serialization.core import _CONSTRUCTOR_FIELD
+from baybe.settings import active_settings
 from baybe.utils.basic import IterationMode, iter_indices
 from baybe.utils.conversion import to_string
 
 if TYPE_CHECKING:
-    from narwhals.stable.v2.typing import IntoDataFrame, IntoDataFrameT
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
     from baybe.parameters.selectors import ParameterSelectorProtocol
 
@@ -158,7 +155,7 @@ class SearchSpace(SerialMixin):
     @classmethod
     def from_dataframe(
         cls,
-        df: pd.DataFrame,
+        df: IntoDataFrame,
         parameters: Sequence[Parameter],
     ) -> Self:
         """Create a search space from a specified set of parameter configurations.
@@ -180,25 +177,24 @@ class SearchSpace(SerialMixin):
         Raises:
             ValueError: If the dataframe columns do not match with the parameters.
         """
-        if {p.name for p in parameters} != set(df.columns.values):
+        df_nw = nw.from_native(df, eager_only=True)
+        if {p.name for p in parameters} != set(df_nw.columns):
             raise ValueError(
                 "The provided dataframe columns must match exactly with the specified "
                 "parameter names."
             )
 
-        disc_params = [p for p in parameters if p.is_discrete]
-        cont_params = [p for p in parameters if p.is_continuous]
+        disc_params = [p for p in parameters if isinstance(p, DiscreteParameter)]
+        cont_params = [p for p in parameters if isinstance(p, ContinuousParameter)]
 
         validate_dataframe_active_values(df, disc_params)
 
         return cls(
             discrete=SubspaceDiscrete.from_dataframe(
-                df[[p.name for p in disc_params]],
-                disc_params,  # type:ignore[arg-type]
+                df_nw.select([p.name for p in disc_params]).to_native(), disc_params
             ),
             continuous=SubspaceContinuous.from_dataframe(
-                df[[p.name for p in cont_params]],
-                cont_params,  # type:ignore[arg-type]
+                df_nw.select([p.name for p in cont_params]).to_native(), cont_params
             ),
         )
 
@@ -619,7 +615,11 @@ class SearchSpace(SerialMixin):
         discrete = (
             SubspaceDiscrete(
                 candidates=TableCandidates(
-                    disc_params, pd.DataFrame(columns=[p.name for p in disc_params])
+                    disc_params,
+                    nw.from_dict(
+                        {p.name: [] for p in disc_params},
+                        backend=active_settings.default_dataframe_backend,
+                    ).to_native(),
                 )
             )
             if disc_params
@@ -710,34 +710,19 @@ def to_searchspace(
     return x if isinstance(x, SearchSpace) else x.to_searchspace()
 
 
-def validate_searchspace_from_config(specs: dict, _) -> None:
-    """Validate the search space specifications while skipping costly creation steps."""
-    # Validate product inputs without constructing it
-    if specs.get(_CONSTRUCTOR_FIELD, None) == SearchSpace.from_product.__name__:
-        parameters = converter.structure(specs["parameters"], list[Parameter])
-        validate_parameters(parameters)
+# >>>>>>>>>> Deprecation
+def validate_searchspace_from_config(specs: dict, _: object) -> None:
+    """Deprecated! Use :meth:`SearchSpace.from_dict` instead."""  # noqa: D401
+    warnings.warn(
+        "'validate_searchspace_from_config' is deprecated and will be removed in a "
+        "future version. Use 'SearchSpace.from_dict' instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    SearchSpace.from_dict(deepcopy(specs))
 
-        constraints = specs.get("constraints", None)
-        if constraints:
-            constraints = converter.structure(specs["constraints"], list[Constraint])
-            validate_constraints(constraints, parameters)
 
-    else:
-        discrete_subspace_specs = specs.get("discrete", {})
-        if (
-            discrete_subspace_specs.get(_CONSTRUCTOR_FIELD, None)
-            == SubspaceDiscrete.from_simplex.__name__
-        ):
-            # Validate discrete simplex subspace
-            _validation_converter = converter.copy()
-            _validation_converter.register_structure_hook(
-                SubspaceDiscrete, validate_simplex_subspace_from_config
-            )
-            _validation_converter.structure(discrete_subspace_specs, SubspaceDiscrete)
-        else:
-            # For all other types, validate by construction
-            converter.structure(specs, SearchSpace)
-
+# <<<<<<<<<< Deprecation
 
 # Register deserialization hook
 converter.register_structure_hook(SearchSpace, select_constructor_hook)

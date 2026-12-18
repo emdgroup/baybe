@@ -230,6 +230,8 @@ additional ``chem`` dependency.
 The ``encoding`` concept introduced above is generalized by the 
 [`CustomDiscreteParameter`].
 Here, the user is expected to provide their own descriptors for the encoding.
+The dataframe must include a column named after the parameter containing its labels;
+the other columns contain numeric descriptors.
 
 Take, for instance, a parameter that corresponds to the choice of a polymer. 
 Polymers are not well represented by the small molecule descriptors utilized in the 
@@ -243,10 +245,10 @@ from baybe.parameters import CustomDiscreteParameter
 
 descriptors = pd.DataFrame(
     {
+        "Polymer": ["Polymer A", "Polymer B", "Polymer C"],
         "Glass_Transition_TempC": [20, -71, -39],
         "Weight_kDalton": [120, 32, 241],
     },
-    index=["Polymer A", "Polymer B", "Polymer C"],  # put labels in the index
 )
 
 CustomDiscreteParameter(

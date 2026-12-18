@@ -40,7 +40,7 @@ from baybe.parameters import (
         param(
             CustomDiscreteParameter(
                 "Custom",
-                pd.DataFrame({"d1": [1.0, 2.0, 3.0]}, index=["L1", "L2", "L3"]),
+                pd.DataFrame({"Custom": ["L1", "L2", "L3"], "d1": [1.0, 2.0, 3.0]}),
                 active_values=("L1", "L2"),
             ),
             ["L1", "L2"],

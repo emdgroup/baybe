@@ -3,26 +3,31 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import narwhals.stable.v2 as nw
 import pandas as pd
 
 from baybe.campaign import Campaign
 from baybe.parameters import TaskParameter
 from baybe.searchspace import SearchSpaceType
 from baybe.simulation.scenarios import simulate_scenarios
+from baybe.utils.dataframe import _df_with_backend
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
 
 def simulate_transfer_learning(
     campaign: Campaign,
-    lookup: pd.DataFrame,
+    lookup: IntoDataFrameT,
     /,
     *,
     batch_size: int = 1,
     n_doe_iterations: int | None = None,
     groupby: list[str] | None = None,
     n_mc_iterations: int = 1,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Simulate Bayesian optimization with transfer learning.
 
     A wrapper around :func:`baybe.simulation.scenarios.simulate_scenarios` that
@@ -53,6 +58,11 @@ def simulate_transfer_learning(
     Raises:
         NotImplementedError: If a non-discrete search space is chosen.
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    lookup_nw = nw.from_native(lookup, eager_only=True)
+    lookup = lookup_nw.to_pandas()  # type: ignore[assignment]
+
     # TODO: Currently, we assume a purely discrete search space
     if campaign.searchspace.type != SearchSpaceType.DISCRETE:
         raise NotImplementedError(
@@ -88,7 +98,7 @@ def simulate_transfer_learning(
         scenarios[task] = campaign_task
 
     # Simulate all tasks
-    return simulate_scenarios(
+    result = simulate_scenarios(
         scenarios,
         lookup,
         batch_size=batch_size,
@@ -97,3 +107,6 @@ def simulate_transfer_learning(
         n_mc_iterations=n_mc_iterations,
         impute_mode="ignore",
     )
+    return _df_with_backend(
+        nw.from_native(result, eager_only=True), nw.get_native_namespace(lookup_nw)
+    ).to_native()

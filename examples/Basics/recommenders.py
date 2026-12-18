@@ -162,7 +162,7 @@ recommendation = campaign.recommend(batch_size=3)
 print("\n\nRecommended experiments: ")
 print(recommendation)
 
-add_fake_measurements(recommendation, campaign.targets)
+recommendation = add_fake_measurements(recommendation, campaign.targets)
 print("\n\nRecommended experiments with fake measured values: ")
 print(recommendation)
 

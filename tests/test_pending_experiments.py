@@ -155,7 +155,9 @@ def test_invalid_acqf(searchspace, objective, batch_size, acqf, fake_measurement
 
     # Create fake measurements and pending experiments
     fake_pending_experiments = fake_measurements.copy()
-    add_parameter_noise(fake_pending_experiments, searchspace.parameters)
+    fake_pending_experiments = add_parameter_noise(
+        fake_pending_experiments, searchspace.parameters
+    )
 
     with pytest.raises(IncompatibleAcquisitionFunctionError):
         recommender.recommend(

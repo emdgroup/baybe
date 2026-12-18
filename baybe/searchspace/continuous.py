@@ -39,7 +39,11 @@ from baybe.serialization.core import _CONSTRUCTOR_FIELD
 from baybe.settings import active_settings
 from baybe.utils.basic import flatten, to_tuple
 from baybe.utils.conversion import to_string
-from baybe.utils.dataframe import get_transform_objects, pretty_print_df
+from baybe.utils.dataframe import (
+    _df_with_backend,
+    get_transform_objects,
+    pretty_print_df,
+)
 from baybe.utils.random import _make_random_seed
 
 if TYPE_CHECKING:
@@ -570,7 +574,7 @@ class SubspaceContinuous(SerialMixin):
         # Transformation is no-op: simply extract the relevant columns
         return nw_df.select([p.name for p in parameters]).to_native()
 
-    def sample_uniform(self, batch_size: int = 1) -> pd.DataFrame:
+    def sample_uniform(self, batch_size: int = 1) -> IntoDataFrame:
         """Draw uniform random parameter configurations from the continuous space.
 
         Args:
@@ -609,17 +613,21 @@ class SubspaceContinuous(SerialMixin):
 
         return self._sample_from_polytope_with_cardinality_constraints(batch_size)
 
-    def _sample_from_bounds(self, batch_size: int, bounds: np.ndarray) -> pd.DataFrame:
+    def _sample_from_bounds(self, batch_size: int, bounds: np.ndarray) -> IntoDataFrame:
         """Draw uniform random samples over a hyperrectangle-shaped space."""
         points = np.random.uniform(
             low=bounds[0, :], high=bounds[1, :], size=(batch_size, len(self.parameters))
         )
 
-        return pd.DataFrame(points, columns=self.parameter_names)
+        return nw.from_numpy(
+            points,
+            schema=self.parameter_names,
+            backend=active_settings.default_dataframe_backend,
+        ).to_native()
 
     def _sample_from_polytope(
         self, batch_size: int, bounds: np.ndarray
-    ) -> pd.DataFrame:
+    ) -> IntoDataFrame:
         """Draw uniform random samples from a polytope."""
         import torch
         from botorch.utils.sampling import get_polytope_samples
@@ -644,7 +652,11 @@ class SubspaceContinuous(SerialMixin):
                 batch_size, bounds_tensor
             )
 
-        return pd.DataFrame(points.numpy(), columns=self.parameter_names)
+        return nw.from_numpy(
+            points.numpy(),
+            schema=self.parameter_names,
+            backend=active_settings.default_dataframe_backend,
+        ).to_native()
 
     def _sample_from_polytope_with_interpoint_constraints(
         self, batch_size: int, bounds: Tensor
@@ -691,8 +703,10 @@ class SubspaceContinuous(SerialMixin):
 
     def _sample_from_polytope_with_cardinality_constraints(
         self, batch_size: int
-    ) -> pd.DataFrame:
+    ) -> IntoDataFrame:
         """Draw random samples from a polytope with cardinality constraints."""
+        # TODO[narwhalify]: replace pandas shims
+
         if not self.constraints_cardinality:
             raise RuntimeError(
                 f"This method should not be called without any constraints of type "
@@ -726,7 +740,10 @@ class SubspaceContinuous(SerialMixin):
 
             # Sample from the reduced space
             try:
-                sample = subspace_without_cardinality_constraint.sample_uniform(1)
+                sample = nw.from_native(
+                    subspace_without_cardinality_constraint.sample_uniform(1),
+                    eager_only=True,
+                ).to_pandas()
                 samples.append(sample)
             except InfeasibilityError:
                 n_fails += 1
@@ -742,11 +759,15 @@ class SubspaceContinuous(SerialMixin):
 
         # Combine the samples and fill in inactive parameters
         parameter_names = [p.name for p in self.parameters]
-        return (
+        result = (
             pd.concat(samples, ignore_index=True)
             .reindex(columns=parameter_names)
             .fillna(0.0)
         )
+        return _df_with_backend(
+            nw.from_native(result, eager_only=True),
+            active_settings.default_dataframe_backend,
+        ).to_native()
 
     def _sample_inactive_parameters(self, batch_size: int = 1) -> list[frozenset[str]]:
         """Sample inactive parameter configurations from the cardinality constraints."""
@@ -756,7 +777,7 @@ class SubspaceContinuous(SerialMixin):
         ]
         return [frozenset(chain(*x)) for x in zip(*inactives_per_constraint)]
 
-    def sample_from_full_factorial(self, batch_size: int = 1) -> pd.DataFrame:
+    def sample_from_full_factorial(self, batch_size: int = 1) -> IntoDataFrame:
         """Draw parameter configurations from the full factorial of the space.
 
         Args:
@@ -776,19 +797,20 @@ class SubspaceContinuous(SerialMixin):
                 f"{len(full_factorial)} points."
             )
 
-        return full_factorial.sample(
-            n=batch_size, random_state=_make_random_seed()
-        ).reset_index(drop=True)
+        return nw.maybe_reset_index(
+            nw.from_native(full_factorial, eager_only=True).sample(
+                n=batch_size, seed=_make_random_seed()
+            )
+        ).to_native()
 
     @property
-    def full_factorial(self) -> pd.DataFrame:
+    def full_factorial(self) -> IntoDataFrame:
         """Get the full factorial of the continuous space."""
-        index = pd.MultiIndex.from_product(
-            nw.from_native(self.comp_rep_bounds, eager_only=True).to_numpy().T.tolist(),
-            names=self.parameter_names,
-        )
-
-        return pd.DataFrame(index=index).reset_index()
+        bounds = nw.from_native(self.comp_rep_bounds, eager_only=True)
+        result = nw.from_dicts([{}], backend=active_settings.default_dataframe_backend)
+        for name in self.parameter_names:
+            result = result.join(bounds.select(name), how="cross")
+        return result.to_native()
 
     def get_parameters_by_name(
         self, names: Sequence[str]

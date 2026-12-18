@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import operator
 import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import (
@@ -11,6 +12,8 @@ from typing import (
     Literal,
     TypeAlias,
     TypeVar,
+    assert_never,
+    cast,
     overload,
 )
 
@@ -30,6 +33,7 @@ from baybe.utils._types import _NarwhalsFrame
 if TYPE_CHECKING:
     from narwhals.stable.v2.typing import (
         FrameT,
+        IntoDataFrameT,
         IntoFrame,
         IntoFrameT,
     )
@@ -290,44 +294,50 @@ def to_tensor(*x: _IntoTensor) -> Tensor | tuple[Tensor, ...]:
     return converted
 
 
-def add_fake_measurements(
-    data: pd.DataFrame, targets: Iterable[Target]
-) -> pd.DataFrame:
-    """Add in-place fake target values to a given dataframe.
+def add_fake_measurements(  # noqa: DOC501
+    data: IntoDataFrameT, targets: Iterable[Target]
+) -> IntoDataFrameT:
+    """Add fake target values to a given dataframe.
 
     Args:
         data: The dataframe which to augment with fake target values.
         targets: The targets for which fake results should be added.
 
     Returns:
-        The modified dataframe.
+        A new dataframe with the fake target values.
+
     """
     from baybe.targets.binary import BinaryTarget
     from baybe.targets.numerical import NumericalTarget
 
+    data_nw = nw.from_native(data, eager_only=True)
     for target in targets:
         if isinstance(target, BinaryTarget):
-            data[target.name] = np.random.choice(
-                [target.failure_value, target.success_value], size=len(data)
+            values = np.random.choice(
+                [target.failure_value, target.success_value], size=len(data_nw)
             )
         elif isinstance(target, NumericalTarget):
-            data[target.name] = np.random.uniform(-100, 100, size=len(data))
+            values = np.random.uniform(-100, 100, size=len(data_nw))
+        else:
+            raise TypeError(f"Unsupported target type: {type(target).__name__}.")
+        data_nw = data_nw.with_columns(
+            nw.new_series(target.name, values, backend=nw.get_native_namespace(data_nw))
+        )
 
-    return data
+    return data_nw.clone().to_native()
 
 
 def add_parameter_noise(
-    data: pd.DataFrame,
+    data: IntoDataFrameT,
     parameters: Iterable[Parameter],
     noise_type: Literal["absolute", "relative_percent"] = "absolute",
     noise_level: float = 1.0,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Apply uniform noise to the parameter values of a recommendation frame.
 
     The noise can be additive or multiplicative.
     This can be used to simulate experimental noise or imperfect user input containing
-    numerical parameter values that differ from the recommendations. Note that the
-    dataframe is changed in-place and also returned.
+    numerical parameter values that differ from the recommendations.
 
     Args:
         data: Output of the ``recommend`` function of a ``Campaign`` object, see
@@ -339,7 +349,7 @@ def add_parameter_noise(
             ``relative_percent``.
 
     Returns:
-        The modified dataframe.
+        A new dataframe with the noisy parameter values.
 
     Raises:
         ValueError: If ``noise_type`` is neither ``absolute`` nor
@@ -354,22 +364,31 @@ def add_parameter_noise(
             "'absolute' or 'relative_percent'."
         )
 
+    data_nw = nw.from_native(data, eager_only=True)
     for param in (p for p in parameters if p.is_numerical):
+        column = data_nw.get_column(param.name)
         # Add selected noise type
         if noise_type == "relative_percent":
-            data[param.name] *= np.random.uniform(
-                1.0 - noise_level / 100.0, 1.0 + noise_level / 100.0, len(data)
+            noise = np.random.uniform(
+                1.0 - noise_level / 100.0, 1.0 + noise_level / 100.0, len(data_nw)
+            )
+            column *= nw.new_series(
+                param.name, noise, backend=nw.get_native_namespace(data_nw)
             )
         elif noise_type == "absolute":
-            data[param.name] += np.random.uniform(-noise_level, noise_level, len(data))
+            noise = np.random.uniform(-noise_level, noise_level, len(data_nw))
+            column += nw.new_series(
+                param.name, noise, backend=nw.get_native_namespace(data_nw)
+            )
+        else:
+            assert_never(noise_type)
 
         # Respect continuous intervals
         if isinstance(param, NumericalContinuousParameter):
-            data[param.name] = data[param.name].clip(
-                param.bounds.lower, param.bounds.upper
-            )
+            column = column.clip(param.bounds.lower, param.bounds.upper)
+        data_nw = data_nw.with_columns(column)
 
-    return data
+    return data_nw.clone().to_native()
 
 
 def create_fake_input(
@@ -377,7 +396,7 @@ def create_fake_input(
     targets: Iterable[Target],
     n_rows: int = 1,
     **kwargs: Any,
-) -> pd.DataFrame:
+) -> IntoDataFrame:
     """Create fake valid input for :meth:`baybe.campaign.Campaign.add_measurements`.
 
     If noisy parameter values are desired, it is recommended to apply
@@ -418,17 +437,15 @@ def create_fake_input(
 
         content[p.name] = vals
 
-    data = pd.DataFrame.from_dict(content)
+    data = nw.from_dict(content, backend=active_settings.default_dataframe_backend)
 
     # Add fake target values
-    add_fake_measurements(data, targets, **kwargs)
-
-    return data
+    return add_fake_measurements(data, targets, **kwargs)
 
 
 def df_drop_single_value_columns(
-    df: pd.DataFrame, lst_exclude: list | None = None
-) -> pd.DataFrame:
+    df: IntoDataFrameT, lst_exclude: list | None = None
+) -> IntoDataFrameT:
     """Drop dataframe columns with zero variance.
 
     Args:
@@ -438,41 +455,46 @@ def df_drop_single_value_columns(
     Returns:
         The cleaned dataframe.
     """
-    if lst_exclude is None:
-        lst_exclude = []
+    df_nw = nw.from_native(df, eager_only=True)
+    to_drop = []
+    for col in df_nw.columns:
+        if col in (lst_exclude or []):
+            continue
+        series = df_nw[col]
+        if series.dtype.is_float():
+            series = series.fill_nan(None)
+        if series.drop_nulls().n_unique() <= 1:
+            to_drop.append(col)
 
-    to_keep = []
-    for col in df.columns:
-        if (col in lst_exclude) or (df[col].nunique() > 1):
-            to_keep.append(col)
-
-    return df[to_keep]
+    return df_nw.drop(to_drop).to_native()
 
 
 def df_drop_string_columns(
-    df: pd.DataFrame, ignore_list: list[str] | None = None
-) -> pd.DataFrame:
-    """Drop dataframe columns with string values.
+    df: IntoDataFrameT, ignore_list: list[str] | None = None
+) -> IntoDataFrameT:
+    """Drop dataframe columns with string dtype.
 
     Args:
         df: The dataframe to be cleaned.
-        ignore_list: List of columns that should not be dropped, even if they include
-            string values.
+        ignore_list: List of columns that should not be dropped, even if they have
+            string dtype.
 
     Returns:
         The cleaned dataframe.
     """
     ignore_list = ignore_list or []
-    no_string = ~df.map(lambda x: isinstance(x, str)).any()
-    no_string = no_string[no_string].index
-    to_keep = set(no_string).union(set(ignore_list))
-    ordered_cols = [col for col in df if col in to_keep]
-    return df[ordered_cols]
+    df_nw = nw.from_native(df, eager_only=True)
+    to_drop = [
+        col
+        for col, dtype in df_nw.schema.items()
+        if dtype == nw.String and col not in ignore_list
+    ]
+    return df_nw.drop(to_drop).to_native()
 
 
 def df_uncorrelated_features(
-    df: pd.DataFrame, exclude_list: list[str] | None = None, threshold: float = 0.7
-):
+    df: IntoDataFrameT, exclude_list: list[str] | None = None, threshold: float = 0.7
+) -> IntoDataFrameT:
     """Return an uncorrelated set of features.
 
     Adapted from edbo (https://github.com/b-shields/edbo ,
@@ -487,7 +509,10 @@ def df_uncorrelated_features(
     Returns:
         A new dataframe
     """
-    # TODO: revise or replace with VRE method
+    # TODO[narwhalify]: replace pandas shims
+
+    df_nw = nw.from_native(df, eager_only=True)
+    df = df_nw.to_pandas()
 
     if exclude_list is None:
         data = df.copy()
@@ -508,32 +533,40 @@ def df_uncorrelated_features(
     if exclude_list is not None:
         data[exclude_list] = df.loc[:, exclude_list]
 
-    return data
+    return cast(
+        "IntoDataFrameT",
+        _df_with_backend(
+            nw.from_native(data), nw.get_native_namespace(df_nw)
+        ).to_native(),
+    )
 
 
 def add_noise_to_perturb_degenerate_rows(
-    df: pd.DataFrame, noise_ratio: float = 0.001
-) -> pd.DataFrame:
+    df: IntoDataFrameT, noise_ratio: float = 0.001
+) -> IntoDataFrameT:
     """Add noise to degenerate rows to make them numerically distinguishable.
 
-    Note that the dataframe is changed in-place and also returned. The dataframe is
-    left untouched if no rows are degenerate.
+    If no rows are degenerate, the returned dataframe is unchanged.
 
     Args:
-        df: The dataframe to be modified.
+        df: The input dataframe.
         noise_ratio: The magnitude of generated uniform noise relative to the
             min-max range of values for each column.
 
     Returns:
-        The modified dataframe.
+        A new dataframe with noise added to degenerate rows.
 
     Raises:
         TypeError: If the provided dataframe has non-numerical content.
     """
+    # TODO[narwhalify]: Replace the pandas shim
+    df_nw = nw.from_native(df, eager_only=True).clone()
+    df = df_nw.to_pandas()
+
     # Find degenerate rows, exit if there are none
     degen_rows = df.duplicated(keep=False)
     if not degen_rows.any():
-        return df
+        return df_nw.to_native()
 
     # Assert that the input is purely numerical
     if any(df[col].dtype.kind not in "iufb" for col in df.columns):
@@ -557,7 +590,12 @@ def add_noise_to_perturb_degenerate_rows(
     noise_df = noise_df * column_ranges
     df.loc[degen_rows] += noise_df
 
-    return df
+    return cast(
+        "IntoDataFrameT",
+        _df_with_backend(
+            nw.from_native(df), nw.get_native_namespace(df_nw)
+        ).to_native(),
+    )
 
 
 def _filter_by_dataframe(
@@ -679,7 +717,7 @@ def _filter_by_dataframe(
 
 
 def pretty_print_df(
-    df: pd.DataFrame,
+    df: IntoDataFrame,
     max_rows: int | None = 6,
     max_columns: int | None = 4,
     max_colwidth: int | None = 16,
@@ -700,6 +738,12 @@ def pretty_print_df(
     Returns:
         The values to be printed as a str table.
     """
+    # TODO[narwhalify]: Decide how to print non-pandas dataframes / unify the printing
+    #    approach via narwhals / drop the function.
+
+    if not isinstance(df, pd.DataFrame):
+        return str(nw.from_native(df, eager_only=True).to_native())
+
     # Get custom str representation via pandas option_context
     with pd.option_context(
         "display.max_rows",
@@ -776,28 +820,35 @@ def get_transform_objects(
 
 
 def transform_target_columns(
-    df: pd.DataFrame,
+    df: IntoDataFrameT,
     targets: Sequence[Target],
     /,
     *,
     allow_missing: bool = False,
     allow_extra: bool = False,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Transform the columns of a dataframe that correspond to objects of type :class:`~baybe.targets.base.Target`.
 
     For more details, see :func:`baybe.utils.dataframe.get_transform_objects`.
     """  # noqa: E501
-    # Extract the relevant part of the dataframe
     targets = get_transform_objects(
         df, targets, allow_missing=allow_missing, allow_extra=allow_extra
     )
-    transformed = df[[t.name for t in targets]].copy()
+    df_nw = nw.from_native(df, eager_only=True)
 
-    # Transform all targets individually
-    for target in targets:
-        transformed[target.name] = target.transform(df[target.name])
+    if not targets:
+        # select([]) would lose the pandas index, so we use drop instead
+        return df_nw.drop(df_nw.columns).clone().to_native()
 
-    return transformed
+    return (
+        df_nw.select([t.name for t in targets])
+        .with_columns(
+            nw.from_native(target.transform(df[target.name]), series_only=True)
+            for target in targets
+        )
+        .clone()
+        .to_native()
+    )
 
 
 def _apply_filter(lf: nw.LazyFrame, filter_: Filter, /) -> nw.LazyFrame:
@@ -871,7 +922,7 @@ def arrays_to_dataframes(
     /,
     use_torch: bool = False,
 ) -> Callable[
-    [Callable[[_ArrayLike], _ArrayLike]], Callable[[pd.DataFrame], pd.DataFrame]
+    [Callable[[_ArrayLike], _ArrayLike]], Callable[[IntoDataFrameT], IntoDataFrameT]
 ]:
     """Make a decorator for labeling the input/output columns of array-based callables.
 
@@ -894,13 +945,14 @@ def arrays_to_dataframes(
 
     def decorator(
         fn: Callable[[_ArrayLike], _ArrayLike], /
-    ) -> Callable[[pd.DataFrame], pd.DataFrame]:
+    ) -> Callable[[IntoDataFrameT], IntoDataFrameT]:
         """Turn an array-based callable into a dataframe-based callable."""
 
         @functools.wraps(fn)
-        def wrapper(df: pd.DataFrame, /) -> pd.DataFrame:
+        def wrapper(df: IntoDataFrameT, /) -> IntoDataFrameT:
             """Translate to/from an array-based callable using dataframes."""
-            array_in = df[list(input_labels)].to_numpy()
+            df_nw = nw.from_native(df, eager_only=True)
+            array_in = df_nw.select(input_labels).to_numpy()
             if use_torch:
                 import torch
 
@@ -911,7 +963,18 @@ def arrays_to_dataframes(
                     array_out = fn(torch.from_numpy(array_in)).numpy()
             else:
                 array_out = fn(array_in)
-            return pd.DataFrame(array_out, columns=list(output_labels), index=df.index)
+            if array_out.ndim == 1:
+                array_out = array_out.reshape(-1, 1)
+            if array_out.shape != (len(df_nw), len(output_labels)):
+                raise ValueError(
+                    "The output shape must match the input rows and output labels."
+                )
+            output = nw.from_numpy(
+                array_out,
+                schema=output_labels,
+                backend=nw.get_native_namespace(df_nw),
+            )
+            return _copy_index(output, df_nw).to_native()
 
         return wrapper
 
@@ -919,8 +982,8 @@ def arrays_to_dataframes(
 
 
 def handle_missing_values(
-    data: pd.DataFrame, columns: Collection[str], drop: bool = False
-) -> pd.DataFrame:
+    data: IntoDataFrameT, columns: Collection[str], drop: bool = False
+) -> IntoDataFrameT:
     """Handle missing inputs by dropping corresponding rows or raising an error.
 
     Args:
@@ -929,22 +992,33 @@ def handle_missing_values(
         drop: Whether to drop the corresponding rows instead of raising an error.
 
     Raises:
-        ValueError: If any row contains NaN in the target columns. Only relevant
-            if ``drop=False``.
+        ValueError: If any row contains missing values in the target columns.
+            Only relevant if ``drop=False``.
 
     Returns:
         A new dataframe with the rows containing NaN dropped.
     """
-    mask = data[columns].isna().any(axis=1)
+    data_nw = nw.from_native(data, eager_only=True)
+    if not columns:
+        return data_nw.clone().to_native()
+
+    missing = []
+    for col in columns:
+        column = data_nw[col]
+        is_missing = column.is_null()
+        if column.dtype.is_float():
+            is_missing = is_missing | column.is_nan()
+        missing.append(is_missing)
+    mask = functools.reduce(operator.or_, missing)
 
     if (not drop) and mask.any():
+        positions = [i for i, is_missing in enumerate(mask.to_list()) if is_missing]
         raise ValueError(
-            f"Incomplete measurements identified by NaN were found in the input, "
-            f"but are not supported. Bad input in the rows with these "
-            f"indices: {data.index[mask].tolist()}"
+            "Incomplete measurements with missing values were found in the input, "
+            f"but are not supported. Invalid row positions (zero-based): {positions}."
         )
 
-    return data.loc[~mask]
+    return data_nw.filter(~mask).to_native()
 
 
 def normalize_input_dtypes(

@@ -342,7 +342,7 @@ def test_allow_measured_flag(campaign_for_flag_test: Campaign):
             campaign.recommend(1)
             assert mock_recommend.call_count == i + 1
 
-        add_fake_measurements(rec, campaign.targets)
+        rec = add_fake_measurements(rec, campaign.targets)
         campaign.add_measurements(rec)
 
 

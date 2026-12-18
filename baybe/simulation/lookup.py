@@ -4,33 +4,35 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Collection
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
+from narwhals.stable.v2.dependencies import is_into_dataframe
 
 from baybe.simulation._imputation import impute_target_values
 from baybe.targets.base import Target
-from baybe.utils.dataframe import add_fake_measurements
+from baybe.utils.dataframe import _df_with_backend, add_fake_measurements
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
 _logger = logging.getLogger(__name__)
 
 
 def look_up_targets(
-    queries: pd.DataFrame,
+    queries: IntoDataFrameT,
     targets: Collection[Target],
-    lookup: pd.DataFrame | Callable[[pd.DataFrame], pd.DataFrame] | None,
+    lookup: IntoDataFrameT | Callable[[IntoDataFrameT], IntoDataFrameT] | None,
     impute_mode: Literal[
         "error", "worst", "best", "mean", "random", "ignore"
     ] = "error",
-) -> None:
+) -> IntoDataFrameT:
     """Add/fill target values in a dataframe using a lookup mechanism.
 
-    Note:
-        This does not create a new dataframe but modifies ``queries`` in-place.
-
     Args:
-        queries: The dataframe to be modified. Its content must be compatible with the
+        queries: The query dataframe. Its content must be compatible with the
             chosen lookup mechanism.
         targets: The targets whose values are to be looked up.
         lookup: The lookup mechanism. Can be one of the following choices:
@@ -49,6 +51,9 @@ def look_up_targets(
             - ``"mean"``: Imputes the mean value for each target.
             - ``"random"``: A random row will be used for the lookup.
 
+    Returns:
+        A new dataframe containing the query and target values.
+
     Raises:
         ValueError: If an unsupported lookup mechanism is provided.
 
@@ -60,29 +65,37 @@ def look_up_targets(
         >>> targets = [NumericalTarget("target")]
         >>> df = pd.DataFrame({"x": [1, 2, 3]})
         >>> lookup_df = pd.DataFrame({"x": [1, 2], "target": [10, 20]})
-        >>> look_up_targets(df, targets, lookup_df, impute_mode="mean")
+        >>> df = look_up_targets(df, targets, lookup_df, impute_mode="mean")
         >>> print(df)
            x  target
         0  1    10.0
         1  2    20.0
         2  3    15.0
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    queries_nw = nw.from_native(queries, eager_only=True).clone()
+    if isinstance(lookup, Callable):
+        result = nw.from_native(lookup(queries_nw.to_native()), eager_only=True)
+    queries = queries_nw.to_pandas()  # type: ignore[assignment]
+    assert isinstance(queries, pd.DataFrame)
+    if is_into_dataframe(lookup):
+        lookup = nw.from_native(lookup, eager_only=True).to_pandas()
+
     if lookup is None:
-        add_fake_measurements(queries, targets)
-    elif isinstance(lookup, Callable):
-        _look_up_targets_from_callable(queries, lookup)
-    elif isinstance(lookup, pd.DataFrame):
-        _look_up_targets_from_dataframe(queries, targets, lookup, impute_mode)
+        queries = add_fake_measurements(queries, targets)
     else:
-        raise ValueError("Unsupported lookup mechanism.")
-
-
-def _look_up_targets_from_callable(
-    queries: pd.DataFrame, lookup: Callable[[pd.DataFrame], pd.DataFrame]
-) -> None:
-    """Look up target values by querying a callable."""
-    df_targets = lookup(queries)
-    queries[df_targets.columns] = df_targets
+        queries = queries.copy()
+        if isinstance(lookup, Callable):
+            df_targets = result.to_pandas()
+            queries[df_targets.columns] = df_targets
+        elif isinstance(lookup, pd.DataFrame):
+            _look_up_targets_from_dataframe(queries, targets, lookup, impute_mode)
+        else:
+            raise ValueError("Unsupported lookup mechanism.")
+    return _df_with_backend(
+        nw.from_native(queries, eager_only=True), nw.get_native_namespace(queries_nw)
+    ).to_native()
 
 
 def _look_up_targets_from_dataframe(

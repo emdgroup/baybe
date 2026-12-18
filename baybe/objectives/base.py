@@ -17,7 +17,6 @@ from baybe.targets.numerical import NumericalTarget
 from baybe.utils.basic import is_all_instance
 from baybe.utils.dataframe import (
     _copy_index,
-    _df_with_backend,
     get_transform_objects,
     to_tensor,
 )
@@ -130,16 +129,10 @@ class Objective(ABC, SerialMixin):
         """
         # TODO: The logic should be reworked. Currently, the returned dataframes contain
         #    all original columns, even those not related to the modeled quantities.
-        measurements_nw = nw.from_native(measurements, eager_only=True)
-        measurements_pd = measurements_nw.to_pandas()
-        cleaned: dict[str, IntoDataFrameT] = {}
-        for quantity, target_names in self._model_quantities_to_target_names.items():
-            data_pd = df_handle_missing_values(measurements_pd, target_names, drop=True)
-            cleaned[quantity] = _df_with_backend(
-                nw.from_native(data_pd, eager_only=True), measurements_nw.implementation
-            ).to_native()
-
-        return cleaned
+        return {
+            quantity: df_handle_missing_values(measurements, target_names, drop=True)
+            for quantity, target_names in self._model_quantities_to_target_names.items()
+        }
 
     def to_botorch(self) -> MCAcquisitionObjective:
         """Convert to BoTorch objective."""
@@ -347,7 +340,7 @@ class Objective(ABC, SerialMixin):
             )
 
         nw_df = nw.from_native(configurations, eager_only=True)
-        validate_target_input(nw_df.to_pandas(), self.targets)
+        validate_target_input(configurations, self.targets)
 
         values = to_tensor(self.transform(configurations, allow_extra=True))
 

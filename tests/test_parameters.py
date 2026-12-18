@@ -119,8 +119,11 @@ def test_categorical_parameter_rejects_mixed_string_and_boolean_values():
             CustomDiscreteParameter(
                 name="mol",
                 data=pd.DataFrame(
-                    {"d1": [1.0, 2.0, 3.0], "d2": [4.0, 5.0, 6.0]},
-                    index=["A", "B", "C"],
+                    {
+                        "mol": ["A", "B", "C"],
+                        "d1": [1.0, 2.0, 3.0],
+                        "d2": [4.0, 5.0, 6.0],
+                    },
                 ),
                 decorrelate=False,
                 active_values=["A"],
@@ -249,8 +252,11 @@ def test_transform_preserves_input_order(series_factory):
             CustomDiscreteParameter(
                 name="mol",
                 data=pd.DataFrame(
-                    {"d1": [1.0, 2.0, 3.0], "d2": [4.0, 5.0, 6.0]},
-                    index=["A", "B", "C"],
+                    {
+                        "mol": ["A", "B", "C"],
+                        "d1": [1.0, 2.0, 3.0],
+                        "d2": [4.0, 5.0, 6.0],
+                    },
                 ),
                 decorrelate=False,
             ),
@@ -290,8 +296,12 @@ def test_decorrelation_custom():
     """CustomDiscreteParameter encoding drops correlated columns when decorrelate=True."""  # noqa: E501
     data = pd.DataFrame(
         # d2 = 2*d1 (perfectly correlated with d1), d3 independent
-        {"d1": [1.0, 2.0, 3.0], "d2": [2.0, 4.0, 6.0], "d3": [1.0, 4.0, 2.0]},
-        index=["A", "B", "C"],
+        {
+            "mol": ["A", "B", "C"],
+            "d1": [1.0, 2.0, 3.0],
+            "d2": [2.0, 4.0, 6.0],
+            "d3": [1.0, 4.0, 2.0],
+        },
     )
     p = CustomDiscreteParameter(name="mol", data=data, decorrelate=True)
     assert tuple(p.transform().columns) == ("mol_d1", "mol_d3")

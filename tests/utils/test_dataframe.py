@@ -171,7 +171,7 @@ def test_degenerate_rows():
     df.iloc[:, -1] = 50.0  # Make last column constant to test the edge case
 
     # Add noise
-    add_noise_to_perturb_degenerate_rows(df)
+    df = add_noise_to_perturb_degenerate_rows(df)
 
     # Assert that the utility fixed the degenerate rows
     assert not df.duplicated().any(), "Degenerate rows were not fixed by the utility."
@@ -343,9 +343,7 @@ def test_measurement_singletons():
     ]
 
     # Test NaN block
-    with pytest.raises(
-        ValueError, match=r"Bad input in the rows with these indices: \[123, 5\]"
-    ):
+    with pytest.raises(ValueError, match=r"row positions \(zero-based\): \[0, 4\]"):
         handle_missing_values(df, [t.name for t in targets])
 
     # Test NaN removal

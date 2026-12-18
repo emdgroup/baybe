@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import warnings
 from collections.abc import Collection, Iterator, Sequence
+from copy import deepcopy
 from math import prod
 from typing import TYPE_CHECKING, Any, Self, cast
 
@@ -41,7 +42,6 @@ from baybe.searchspace.candidates import (
 from baybe.searchspace.utils import _make_filtered_cartesian_product
 from baybe.searchspace.validation import validate_parameters
 from baybe.serialization import SerialMixin, converter, select_constructor_hook
-from baybe.serialization.core import _CONSTRUCTOR_FIELD
 from baybe.settings import active_settings
 from baybe.utils.basic import (
     UNSPECIFIED,
@@ -938,75 +938,18 @@ class SubspaceDiscrete(SerialMixin):
         return tuple(by_name[n] for n in names)
 
 
-def validate_simplex_subspace_from_config(specs: dict, _) -> None:
-    """Validate the discrete space while skipping costly creation steps."""
-    # Validate product inputs without constructing it
-    if specs.get(_CONSTRUCTOR_FIELD, None) == SubspaceDiscrete.from_product.__name__:
-        parameters = converter.structure(specs["parameters"], list[DiscreteParameter])
-        validate_parameters(parameters, allow_empty=True)
-
-        # Support both the current `constraints` key (deprecated) and
-        # the new `batch_constraints` key for forward/backward compatibility
-        constraints_raw = specs.get("constraints", []) or specs.get(
-            "batch_constraints", []
-        )
-        if constraints_raw:
-            constraints = converter.structure(constraints_raw, list[DiscreteConstraint])
-            validate_constraints(constraints, parameters)
-
-    # Validate simplex inputs without constructing it
-    elif specs.get(_CONSTRUCTOR_FIELD, None) == SubspaceDiscrete.from_simplex.__name__:
-        simplex_parameters = converter.structure(
-            specs["simplex_parameters"], list[NumericalDiscreteParameter]
-        )
-
-        simplex_coefficients = specs.get("simplex_coefficients", None)
-        if simplex_coefficients is not None:
-            try:
-                simplex_coefficients = converter.structure(
-                    simplex_coefficients, list[float]
-                )
-            except (IterableValidationError, TypeError, ValueError) as exc:
-                raise ValueError(
-                    "'simplex_coefficients' must be a list of numeric values."
-                ) from exc
-
-            if len(simplex_coefficients) != len(simplex_parameters):
-                raise ValueError(
-                    f"'simplex_coefficients' must have one entry per "
-                    f"'simplex_parameters' entry, but got "
-                    f"{len(simplex_coefficients)} coefficient(s) for "
-                    f"{len(simplex_parameters)} parameter(s)."
-                )
-
-            if any(c == 0.0 for c in simplex_coefficients):
-                raise ValueError(
-                    "All entries in 'simplex_coefficients' must be non-zero."
-                )
-
-        product_parameters = specs.get("product_parameters", [])
-        if product_parameters:
-            product_parameters = converter.structure(
-                specs["product_parameters"], list[DiscreteParameter]
-            )
-
-        validate_parameters(simplex_parameters + product_parameters)
-
-        # Support both the current `constraints` key (deprecated) and
-        # the new `batch_constraints` key for forward/backward compatibility
-        constraints_raw = specs.get("constraints", []) or specs.get(
-            "batch_constraints", []
-        )
-        if constraints_raw:
-            constraints = converter.structure(constraints_raw, list[DiscreteConstraint])
-            validate_constraints(constraints, simplex_parameters + product_parameters)
-
-    # For all other types, validate by construction
-    else:
-        converter.structure(specs, SubspaceDiscrete)
-
-
 # >>>>>>>>>> Deprecation
+def validate_simplex_subspace_from_config(specs: dict, _: object) -> None:
+    """Deprecated! Use :meth:`SubspaceDiscrete.from_dict` instead."""  # noqa: D401
+    warnings.warn(
+        "'validate_simplex_subspace_from_config' is deprecated and will be removed "
+        "in a future version. Use 'SubspaceDiscrete.from_dict' instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    SubspaceDiscrete.from_dict(deepcopy(specs))
+
+
 def _deprecate_argument(arg: str, *, error: bool, stacklevel: int) -> None:
     """Raise a ``DeprecationError`` or emit a ``DeprecationWarning`` for a dropped argument."""  # noqa: E501
     msg = (

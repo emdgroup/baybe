@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, ClassVar
 import narwhals.stable.v2 as nw
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 from attr.converters import optional as optional_c
 from attr.validators import optional as optional_v
 from attrs import AttrsInstance, define, field, fields
@@ -105,13 +104,13 @@ class qNegIntegratedPosteriorVariance(AcquisitionFunction):
         """
         # TODO: Move the core logic to `SearchSpace` and ``Subspace*`` classes
 
-        sampled_parts: list[pd.DataFrame] = []
+        sampled_parts: list[nw.DataFrame] = []
         n_candidates: int | None = None
 
         # Discrete part
         if not searchspace.discrete.is_empty:
             candidates_discrete = searchspace.discrete.transform(
-                searchspace.discrete._get_candidates_nw().collect().to_pandas()
+                searchspace.discrete._get_candidates_nw().collect()
             )
             n_candidates = self.sampling_n_points or math.ceil(
                 self.sampling_fraction * len(candidates_discrete)  # type: ignore[operator]
@@ -121,7 +120,7 @@ class qNegIntegratedPosteriorVariance(AcquisitionFunction):
                 candidates_discrete, n_candidates, method=self.sampling_method
             )
 
-            sampled_parts.append(sampled_disc)
+            sampled_parts.append(nw.from_native(sampled_disc, eager_only=True))
 
         # Continuous part
         if not searchspace.continuous.is_empty:
@@ -133,19 +132,20 @@ class qNegIntegratedPosteriorVariance(AcquisitionFunction):
                     f"provided for '{self.__class__.__name__}' when sampling purely "
                     f"continuous search spaces."
                 )
-            sampled_conti = searchspace.continuous.sample_uniform(n_candidates)
+            sampled_parts.append(
+                nw.from_native(
+                    searchspace.continuous.sample_uniform(n_candidates),
+                    eager_only=True,
+                )
+            )
 
-            # Align indices if discrete part is present
-            if len(sampled_parts) > 0:
-                sampled_conti.index = sampled_parts[0].index
-            sampled_parts.append(sampled_conti)
-
-        # Combine different search space parts
-        result = pd.concat(sampled_parts, axis=1)
-
-        return _df_with_backend(
-            nw.from_native(result, eager_only=True),
-            active_settings.default_dataframe_backend,
+        # Combine different search space parts. The discrete candidates may come in a
+        # different backend than the configured one (e.g. user-provided tables), and
+        # narwhals does not convert between backends during concatenation.
+        backend = active_settings.default_dataframe_backend
+        return nw.concat(
+            [_df_with_backend(part, backend) for part in sampled_parts],
+            how="horizontal",
         ).to_native()
 
 

@@ -1,16 +1,25 @@
 """Utilities related to data augmentation."""
 
+from __future__ import annotations
+
 from collections.abc import Collection, Sequence
 from itertools import permutations, product
+from typing import TYPE_CHECKING
 
+import narwhals.stable.v2 as nw
 import pandas as pd
+
+from baybe.utils.dataframe import _df_with_backend
+
+if TYPE_CHECKING:
+    from narwhals.stable.v2.typing import IntoDataFrameT
 
 
 def df_apply_permutation_augmentation(
-    df: pd.DataFrame,
+    df: IntoDataFrameT,
     /,
     permutation_groups: Sequence[Sequence[str]],
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Augment a dataframe if permutation invariant columns are present.
 
     Each group in ``permutation_groups`` contains the names of columns that are
@@ -58,6 +67,12 @@ def df_apply_permutation_augmentation(
         1   2   4   6   8
         1   4   2   8   6
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    df_nw = nw.from_native(df, eager_only=True)
+    df = df_nw.to_pandas()  # type: ignore[assignment]
+    assert isinstance(df, pd.DataFrame)
+
     # Validation
     if len(permutation_groups) < 1:
         raise ValueError("Permutation augmentation requires at least one group.")
@@ -96,16 +111,18 @@ def df_apply_permutation_augmentation(
             pd.DataFrame(to_add, columns=df.columns, index=[row.name] * len(to_add))
         )
 
-    return pd.concat(new_rows)
+    return _df_with_backend(
+        nw.from_native(pd.concat(new_rows)), nw.get_native_namespace(df_nw)
+    ).to_native()
 
 
 def df_apply_mirror_augmentation(
-    df: pd.DataFrame,
+    df: IntoDataFrameT,
     /,
     column: str,
     *,
     mirror_point: float = 0.0,
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Augment a dataframe for a mirror invariant column.
 
     Args:
@@ -144,6 +161,12 @@ def df_apply_mirror_augmentation(
         2 -2  5
         2  4  5
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    df_nw = nw.from_native(df, eager_only=True)
+    df = df_nw.to_pandas()  # type: ignore[assignment]
+    assert isinstance(df, pd.DataFrame)
+
     new_rows: list[pd.DataFrame] = []
     for _, row in df.iterrows():
         to_add = [row]  # Always keep original row
@@ -160,15 +183,17 @@ def df_apply_mirror_augmentation(
             pd.DataFrame(to_add, columns=df.columns, index=[row.name] * len(to_add))
         )
 
-    return pd.concat(new_rows)
+    return _df_with_backend(
+        nw.from_native(pd.concat(new_rows)), nw.get_native_namespace(df_nw)
+    ).to_native()
 
 
 def df_apply_dependency_augmentation(
-    df: pd.DataFrame,
+    df: IntoDataFrameT,
     /,
     causing: tuple[str, Sequence],
     affected: Collection[tuple[str, Sequence]],
-) -> pd.DataFrame:
+) -> IntoDataFrameT:
     """Augment a dataframe if dependency invariant columns are present.
 
     This works with the concept of column-values pairs for causing and affected column.
@@ -233,6 +258,12 @@ def df_apply_dependency_augmentation(
         0  0  3  6  6
         1  1  3  5  7
     """
+    # TODO[narwhalify]: replace pandas shims
+
+    df_nw = nw.from_native(df, eager_only=True)
+    df = df_nw.to_pandas()  # type: ignore[assignment]
+    assert isinstance(df, pd.DataFrame)
+
     new_rows: list[pd.DataFrame] = []
     col_causing, vals_causing = causing
     affected_cols, affected_inv_vals = zip(*affected)
@@ -257,4 +288,6 @@ def df_apply_dependency_augmentation(
             pd.DataFrame(to_add, columns=df.columns, index=[row.name] * len(to_add))
         )
 
-    return pd.concat(new_rows)
+    return _df_with_backend(
+        nw.from_native(pd.concat(new_rows)), nw.get_native_namespace(df_nw)
+    ).to_native()

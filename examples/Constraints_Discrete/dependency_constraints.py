@@ -104,5 +104,5 @@ for kIter in range(N_ITERATIONS):
     )
 
     rec = campaign.recommend(batch_size=BATCH_SIZE)
-    add_fake_measurements(rec, campaign.targets)
+    rec = add_fake_measurements(rec, campaign.targets)
     campaign.add_measurements(rec)

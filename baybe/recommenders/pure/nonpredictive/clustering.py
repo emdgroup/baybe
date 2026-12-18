@@ -18,7 +18,6 @@ from baybe.utils.conversion import to_string
 from baybe.utils.dataframe import _df_with_backend
 
 if TYPE_CHECKING:
-    import pandas as pd
     from narwhals.stable.v2.typing import IntoDataFrame
     from sklearn.base import ClusterMixin
 
@@ -59,7 +58,7 @@ class SKLearnClusteringRecommender(NonPredictiveRecommender, ABC):
     def _make_selection_default(
         self,
         model: ClusterMixin,
-        candidates_scaled: pd.DataFrame | np.ndarray,
+        candidates_scaled: np.ndarray,
     ) -> list[int]:
         """Select one candidate from each cluster uniformly at random.
 
@@ -82,7 +81,7 @@ class SKLearnClusteringRecommender(NonPredictiveRecommender, ABC):
     def _make_selection_custom(
         self,
         model: ClusterMixin,
-        candidates_scaled: pd.DataFrame | np.ndarray,
+        candidates_scaled: np.ndarray,
     ) -> list[int]:
         """Select candidates from the computed clustering.
 
@@ -184,7 +183,7 @@ class PAMClusteringRecommender(SKLearnClusteringRecommender):
     def _make_selection_custom(
         self,
         model: ClusterMixin,
-        candidates_scaled: pd.DataFrame | np.ndarray,
+        candidates_scaled: np.ndarray,
     ) -> list[int]:
         """Select candidates from the computed clustering.
 
@@ -233,7 +232,7 @@ class KMeansClusteringRecommender(SKLearnClusteringRecommender):
     def _make_selection_custom(
         self,
         model: ClusterMixin,
-        candidates_scaled: pd.DataFrame | np.ndarray,
+        candidates_scaled: np.ndarray,
     ) -> list[int]:
         """Select candidates from the computed clustering.
 
@@ -280,7 +279,7 @@ class GaussianMixtureClusteringRecommender(SKLearnClusteringRecommender):
     def _make_selection_custom(
         self,
         model: ClusterMixin,
-        candidates_scaled: pd.DataFrame | np.ndarray,
+        candidates_scaled: np.ndarray,
     ) -> list[int]:
         """Select candidates from the computed clustering.
 

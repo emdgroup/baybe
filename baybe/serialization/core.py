@@ -27,6 +27,7 @@ from baybe.serialization.utils import (
     _structure_nw_dataframe,
     _unstructure_nw_dataframe,
     deserialize_dataframe,
+    serialize_dataframe,
 )
 from baybe.utils._types import _NarwhalsFrame
 from baybe.utils.basic import find_subclass, refers_to
@@ -284,6 +285,7 @@ converter.register_structure_hook(
 converter.register_structure_hook(
     IntoDataFrame, lambda obj, _: deserialize_dataframe(obj)
 )
+converter.register_unstructure_hook(IntoDataFrame, serialize_dataframe)
 converter.register_unstructure_hook(_NarwhalsFrame, _unstructure_nw_frame)
 converter.register_structure_hook(
     _NarwhalsFrame, lambda obj, _: _structure_nw_dataframe(obj)

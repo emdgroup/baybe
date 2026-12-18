@@ -74,7 +74,7 @@ _categorical = partial(CategoricalParameter, "x", ("a", "b", "c"))
 _custom = partial(
     CustomDiscreteParameter,
     "x",
-    pd.DataFrame({"d1": [1.0, 2.0], "d2": [3.0, 1.0]}, index=["a", "b"]),
+    pd.DataFrame({"x": ["a", "b"], "d1": [1.0, 2.0], "d2": [3.0, 1.0]}),
 )
 
 
