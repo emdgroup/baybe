@@ -236,6 +236,11 @@ mask = objective.identify_non_dominated_configurations(configurations)
 assert mask.equals(pd.Series([False, True, False, True]))
 ```
 
+Configurations with missing target values are by default judged by their available
+values only (`handle_missing_targets="optimistic"`), where ties do not count as
+domination. With `handle_missing_targets="pessimistic"`, they are always considered
+dominated.
+
 ## Metadata
 
 Objectives accept optional metadata for descriptions and other user-defined

@@ -4,6 +4,7 @@ import contextlib
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 from pytest import param
 
@@ -161,3 +162,83 @@ def test_identify_non_dominated_configurations_logic(objective, idx_non_dominate
 
     non_dominated = objective.identify_non_dominated_configurations(df)
     assert set(np.where(non_dominated)[0]) == set(idx_non_dominated)
+
+
+@pytest.mark.parametrize(
+    ("values", "strategy", "expected"),
+    [
+        pytest.param(
+            {"a": [10.0, np.nan, 0.0], "b": [10.0, 0.0, np.nan]},
+            "pessimistic",
+            [True, False, False],
+            id="missing-targets-after-complete-point",
+        ),
+        pytest.param(
+            {"a": [np.nan, 10.0, 0.0], "b": [0.0, 10.0, np.nan]},
+            "pessimistic",
+            [False, True, False],
+            id="missing-targets-before-complete-point",
+        ),
+        pytest.param(
+            {"a": [np.nan, 2.0, 32.0], "b": [100.0, 12.0, 11.0]},
+            "pessimistic",
+            [False, True, True],
+            id="promising-pessimistic",
+        ),
+        pytest.param(
+            {"a": [np.nan, 2.0, 32.0], "b": [100.0, 12.0, 11.0]},
+            "optimistic",
+            [True, True, True],
+            id="promising-optimistic",
+        ),
+        pytest.param(
+            {"a": [np.nan, 2.0], "b": [100.0, 100.0]},
+            "optimistic",
+            [True, True],
+            id="tie-optimistic",
+        ),
+        pytest.param(
+            {"a": [np.nan, 2.0], "b": [100.0, 101.0]},
+            "optimistic",
+            [False, True],
+            id="dominated-optimistic",
+        ),
+        pytest.param(
+            {"a": [np.nan, np.nan], "b": [np.nan, np.nan]},
+            "optimistic",
+            [False, False],
+            id="all-missing-optimistic",
+        ),
+    ],
+)
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_identify_non_dominated_configurations_with_missing_targets(
+    values, strategy, expected, backend
+):
+    """Missing target values are handled according to the chosen strategy."""
+    objective = ParetoObjective([NumericalTarget("a"), NumericalTarget("b")])
+    configurations = pd.DataFrame(values)
+    if backend == "polars":
+        # Polars represents missing values as nulls
+        configurations = pl.from_pandas(configurations)
+    non_dominated = objective.identify_non_dominated_configurations(
+        configurations, handle_missing_targets=strategy
+    )
+    assert list(non_dominated) == expected
+
+    campaign = Campaign(NumericalContinuousParameter("p", (0, 1)), objective)
+    non_dominated = campaign.identify_non_dominated_configurations(
+        configurations,
+        consider_campaign_measurements=False,
+        handle_missing_targets=strategy,
+    )
+    assert list(non_dominated) == expected
+
+
+def test_invalid_missing_target_strategy():
+    """An unknown strategy for handling missing targets is rejected."""
+    objective = ParetoObjective([NumericalTarget("a"), NumericalTarget("b")])
+    with pytest.raises(ValueError, match="Unknown strategy 'invalid'"):
+        objective.identify_non_dominated_configurations(
+            pd.DataFrame({"a": [1.0], "b": [1.0]}), handle_missing_targets="invalid"
+        )
