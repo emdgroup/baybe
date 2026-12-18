@@ -464,12 +464,20 @@ def test_power_transformation_values(transformation, inputs, expected):
     _assert_transformation_values(transformation, inputs, expected)
 
 
-def test_power_transformation_rejects_negative_input_for_non_integer_exponent():
+@pytest.mark.parametrize(
+    "inputs", [param([-0.25, 1.0], id="1d"), param(-0.25, id="0d")]
+)
+def test_power_transformation_rejects_negative_input_for_non_integer_exponent(inputs):
     """Non-integer power transformations reject negative inputs."""
     transformation = PowerTransformation(exponent=1.5)
 
     with pytest.raises(RuntimeError, match="must contain non-negative elements"):
-        transformation(to_tensor(np.array([-0.25, 1.0])))
+        transformation(to_tensor(np.array(inputs)))
+
+
+def test_power_transformation_accepts_0d_input_for_non_integer_exponent():
+    """Non-integer power transformations can be applied to 0-d tensors."""
+    _assert_transformation_values(PowerTransformation(exponent=1.5), 4.0, 8.0)
 
 
 @pytest.mark.parametrize("chained_first", [True, False])
@@ -663,6 +671,11 @@ sig_dec = SigmoidTransformation(center=2, slope=-1)
 sig_const = SigmoidTransformation(slope=0)
 pow_even = PowerTransformation(exponent=2)
 pow_odd = PowerTransformation(exponent=3)
+pow_frac = PowerTransformation(exponent=1.5)
+pow_sqrt = PowerTransformation(exponent=0.5)
+pow_zero = PowerTransformation(exponent=0)
+pow_inv = PowerTransformation(exponent=-1)
+pow_inv_sq = PowerTransformation(exponent=-2)
 chain = ChainedTransformation([abs, clamp, aff])
 
 # Transformed values
@@ -728,6 +741,16 @@ sig_dec_3 = sig_dec(to_tensor(3))
         param(pow_odd, (None, -1), (None, -1), id="pow_odd_open_left"),
         param(pow_odd, (-2, 3), (-8, 27), id="pow_odd_with_center"),
         param(pow_odd, (1, 3), (1, 27), id="pow_odd_without_center"),
+        param(pow_frac, (0, 4), (0, 8), id="pow_frac_finite"),
+        param(pow_frac, (-4, 4), (0, 8), id="pow_frac_clamped"),
+        param(pow_sqrt, (None, None), (0, None), id="pow_sqrt_open"),
+        param(pow_zero, (-1, 1), (1, 1), id="pow_zero_with_center"),
+        param(pow_inv, (None, None), (None, None), id="pow_inv_open"),
+        param(pow_inv, (-1, 1), (None, None), id="pow_inv_with_center"),
+        param(pow_inv, (1, 2), (0.5, 1), id="pow_inv_without_center"),
+        param(pow_inv, (-1, 0), (None, -1), id="pow_inv_zero_right"),
+        param(pow_inv, (0, 1), (1, None), id="pow_inv_zero_left"),
+        param(pow_inv_sq, (-1, 2), (0.25, None), id="pow_inv_sq_with_center"),
         param(chain, (-0.1, 3), (5, 7), id="chain"),
     ],
 )

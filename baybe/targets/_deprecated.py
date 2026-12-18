@@ -5,7 +5,7 @@ import warnings
 from collections.abc import Callable, Sequence
 from enum import Enum
 from functools import partial
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -187,13 +187,7 @@ class LegacyTarget(Target, SerialMixin):
 
         # When a transformation is specified, apply it
         if self.transformation is not None:
-            func = _get_target_transformation(
-                # TODO[typing]: For bounded targets (see if clause), the attrs default
-                #   ensures there is always a transformation specified.
-                #   Use function overloads to make this explicit.
-                self.mode,
-                cast(TargetTransformation, self.transformation),
-            )
+            func = _get_target_transformation(self.mode, self.transformation)
             transformed = pd.Series(
                 func(series, *self.bounds.to_tuple()),
                 index=series.index,

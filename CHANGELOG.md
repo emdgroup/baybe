@@ -265,6 +265,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Missing validators and converters were added to several parameter fields
 - `validate_parameter_input` no longer uses row-by-row iteration, fixing a significant
   performance problem for large candidate sets
+- `PowerTransformation` with non-integer exponents no longer raises a `TypeError` when
+  applied to 0-d tensors, which broke its codomain computation
+- `PowerTransformation` now computes correct codomains for negative exponents on
+  intervals containing zero and clamps intervals to non-negative values for non-integer
+  exponents
+- `PowerTransformation` no longer truncates non-integer exponents during
+  deserialization
+- Type hints for exponents of `PowerTransformation`, `NumericalTarget.power` and
+  `NumericalTarget.match_power` now accept floats
 
 ### Removed
 - Support for Python 3.10

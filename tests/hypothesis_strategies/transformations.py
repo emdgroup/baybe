@@ -95,7 +95,7 @@ def triangular_transformations(draw: st.DrawFn) -> TriangularTransformation:  # 
 @st.composite
 def power_transformations(draw: st.DrawFn) -> PowerTransformation:
     """Generate :class:`baybe.transformations.basic.PowerTransformation`."""
-    exponent = draw(st.integers(min_value=2))
+    exponent = draw(finite_floats(min_value=-10, max_value=10))
     return PowerTransformation(exponent=exponent)
 
 

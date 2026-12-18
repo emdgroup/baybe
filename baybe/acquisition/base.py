@@ -171,6 +171,7 @@ def _get_botorch_acqf_class(
 ) -> type[BotorchAcquisitionFunction]:
     """Extract the BoTorch acquisition class for the given BayBE acquisition class."""
     import botorch
+    import botorch.acquisition.multi_objective.parego
 
     for cls in baybe_acqf_cls.mro():
         if (

@@ -65,7 +65,7 @@ def temporary_seed(seed: int):  # noqa: DOC402
             message="Using 'set_random_seed' is deprecated",
             category=DeprecationWarning,
         )
-        set_random_seed(seed)
+        set_random_seed(seed)  # pyrefly: ignore[deprecated]
 
     # Run the context-specific code
     try:

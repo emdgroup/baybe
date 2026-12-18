@@ -149,7 +149,7 @@ mypy = [
 
 typecheck = [
     "baybe[mypy]",
-    "pyrefly>=1.4.0,<2",
+    "pyrefly==1.5.3", # see DEV TOOLS NOTE
 ]
 
 simulation = [
@@ -201,7 +201,7 @@ project-excludes = [
     "baybe/utils/dataframe.py",
     "baybe/utils/clustering_algorithms/third_party/kmedoids.py",
 ]
-replace-imports-with-any = ["sklearn.*", "shap"]
+replace-imports-with-any = ["sklearn.*", "scipy.*", "shap"]
 
 [tool.pyrefly.errors]
 unused-ignore = "error"
