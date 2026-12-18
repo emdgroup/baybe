@@ -233,7 +233,7 @@ for kIter in range(N_ITERATIONS):
     )
 
     rec = campaign.recommend(batch_size=BATCH_SIZE)
-    add_fake_measurements(rec, campaign.targets)
+    rec = add_fake_measurements(rec, campaign.targets)
     campaign.add_measurements(rec)
 ```
 
@@ -255,7 +255,7 @@ for kIter in range(N_ITERATIONS):
     Number of entries with 5,6-sum unequal to 100:  0
 
 
-    /home/runner/work/baybe/baybe/baybe/utils/chemistry.py:108: DeprecationWarning:
+    /home/runner/work/baybe/baybe/baybe/utils/chemistry.py:114: DeprecationWarning:
 Substance encoding 'RDKIT' is deprecated and will be disabled in a future version. Use
 'RDKIT2DDESCRIPTORS' instead.
       warnings.warn(

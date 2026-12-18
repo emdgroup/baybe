@@ -41,16 +41,14 @@ campaign = Campaign(
 ```
 
 ### Creation From a JSON Config
-Instead of using the default constructor, it is also possible to create a `Campaign` 
-from a JSON configuration string via 
-[`Campaign.from_config`](baybe.campaign.Campaign.from_config).
-Herein, the expected JSON schema of the string should mirror the class
-hierarchy of the objects nested in the corresponding campaign object.
-The string can be easily validated using
-[Campaign.validate_config](baybe.campaign.Campaign.validate_config) without
-instantiating the object, which skips the potentially costly search space creation step.
-For more details and a full exemplary config, we refer to the corresponding
-[example](./../../examples/Serialization/create_from_config).
+The construction route shown above is not the only way to instantiate a campaign.
+Like most BayBE objects, campaigns support JSON (de-)serialization.
+For instance, a `Campaign` can be created from a JSON configuration string via
+[`Campaign.from_json`](baybe.campaign.Campaign.from_json). The JSON structure mirrors
+the class hierarchy of the objects nested in the campaign.
+See the {doc}`serialization guide </concepts/serialization>` for details and
+[here](./../../examples/Serialization/create_from_config) for an example campaign
+configuration.
 
 ## Getting Recommendations
 

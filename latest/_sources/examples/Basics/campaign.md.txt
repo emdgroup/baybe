@@ -119,9 +119,13 @@ print(recommendation)
     
     
     Recommended measurements with batch_size = 2: 
-                  Base  Concentration     Ligand        Solvent  Temperature
-    0   Cesium acetate          0.057  BrettPhos  Butyornitrile        120.0
-    1  Cesium pivalate          0.153  BrettPhos       p-Xylene        120.0
+                    Base  Concentration                        Ligand  \
+    0  Potassium acetate            0.1                 (t-Bu)PhCPhos   
+    1    Cesium pivalate            0.1  Di-tert-butylphenylphosphine   
+    
+             Solvent  Temperature  
+    0  Butyornitrile        120.0  
+    1           DMAc        120.0  
 
 
 Adding target values is done by creating a new column in the `recommendation`
@@ -131,7 +135,7 @@ We then update the campaign by adding the measurements.
 
 
 ```python
-add_fake_measurements(recommendation, campaign.targets)
+recommendation = add_fake_measurements(recommendation, campaign.targets)
 print("\n\nRecommended experiments with fake measured values: ")
 print(recommendation)
 ```
@@ -139,13 +143,13 @@ print(recommendation)
     
     
     Recommended experiments with fake measured values: 
-                  Base  Concentration     Ligand        Solvent  Temperature  \
-    0   Cesium acetate          0.057  BrettPhos  Butyornitrile        120.0   
-    1  Cesium pivalate          0.153  BrettPhos       p-Xylene        120.0   
+                    Base  Concentration                        Ligand  \
+    0  Potassium acetate            0.1                 (t-Bu)PhCPhos   
+    1    Cesium pivalate            0.1  Di-tert-butylphenylphosphine   
     
-           yield  
-    0  53.254264  
-    1 -66.780607  
+             Solvent  Temperature      yield  
+    0  Butyornitrile        120.0 -99.527615  
+    1           DMAc        120.0  42.671379  
 
 
 

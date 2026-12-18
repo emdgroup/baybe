@@ -49,6 +49,7 @@ CustomDiscreteParameter
       ~CustomDiscreteParameter.active_values
       ~CustomDiscreteParameter.comp_df
       ~CustomDiscreteParameter.comp_rep_columns
+      ~CustomDiscreteParameter.data
       ~CustomDiscreteParameter.description
       ~CustomDiscreteParameter.is_continuous
       ~CustomDiscreteParameter.is_discrete
@@ -57,7 +58,6 @@ CustomDiscreteParameter
       ~CustomDiscreteParameter.override_kernel
       ~CustomDiscreteParameter.unit
       ~CustomDiscreteParameter.values
-      ~CustomDiscreteParameter.data
       ~CustomDiscreteParameter.decorrelate
       ~CustomDiscreteParameter.name
       ~CustomDiscreteParameter.metadata

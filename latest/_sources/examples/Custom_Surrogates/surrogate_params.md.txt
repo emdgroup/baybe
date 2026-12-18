@@ -141,13 +141,13 @@ print(recommendation)
 
     Recommendation from campaign:
       Granularity  Pressure[bar]    Solvent  Temperature[degree_C]
-    0        fine            5.0  Solvent B             155.555556
+    0      medium            1.0  Solvent A             144.444444
 
 
 
 ```python
 # Add some fake results
-add_fake_measurements(recommendation, campaign.targets)
+recommendation = add_fake_measurements(recommendation, campaign.targets)
 campaign.add_measurements(recommendation)
 ```
 

@@ -136,5 +136,5 @@ recommendation = recommender.recommend(batch_size=3, searchspace=searchspace)
     Search space parameters: ['Concentration', 'Temperature']
 
 
-    Consumed time of RandomRecommender: 2.39007909099999
+    Consumed time of RandomRecommender: 1.4733057089999875
 

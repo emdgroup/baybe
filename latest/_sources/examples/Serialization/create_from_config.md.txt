@@ -100,7 +100,7 @@ campaign. If the config is invalid an exception will be thrown.
 
 
 ```python
-campaign = Campaign.from_config(CONFIG)
+campaign = Campaign.from_json(CONFIG)
 ```
 
 We now perform a recommendation as usual and print it.
@@ -112,7 +112,7 @@ print(recommendation)
 ```
 
       Granularity  Pressure[bar]    Solvent
-    0      coarse           10.0  Solvent B
-    1  ultra-fine            1.0  Solvent A
-    2        fine            5.0  Solvent D
+    0        fine            1.0  Solvent D
+    1  ultra-fine           10.0  Solvent B
+    2      coarse           10.0  Solvent A
 

@@ -248,20 +248,20 @@ print(recommendation)
     
     
     Recommended experiments: 
-                     Base  Concentration                        Ligand  \
-    0      Cesium acetate          0.153                     BrettPhos   
-    1     Cesium pivalate          0.057                 (t-Bu)PhCPhos   
-    2  Potassium pivalate          0.100  Di-tert-butylphenylphosphine   
+                    Base  Concentration                        Ligand  \
+    0  Potassium acetate          0.153                     BrettPhos   
+    1    Cesium pivalate          0.153  Di-tert-butylphenylphosphine   
+    2    Cesium pivalate          0.100                     BrettPhos   
     
-             Solvent  Temperature  
-    0  Butyornitrile        120.0  
-    1           DMAc         90.0  
-    2  Butyornitrile        120.0  
+           Solvent  Temperature  
+    0         DMAc        105.0  
+    1  Butyl Ester         90.0  
+    2         DMAc        105.0  
 
 
 
 ```python
-add_fake_measurements(recommendation, campaign.targets)
+recommendation = add_fake_measurements(recommendation, campaign.targets)
 print("\n\nRecommended experiments with fake measured values: ")
 print(recommendation)
 ```
@@ -269,15 +269,15 @@ print(recommendation)
     
     
     Recommended experiments with fake measured values: 
-                     Base  Concentration                        Ligand  \
-    0      Cesium acetate          0.153                     BrettPhos   
-    1     Cesium pivalate          0.057                 (t-Bu)PhCPhos   
-    2  Potassium pivalate          0.100  Di-tert-butylphenylphosphine   
+                    Base  Concentration                        Ligand  \
+    0  Potassium acetate          0.153                     BrettPhos   
+    1    Cesium pivalate          0.153  Di-tert-butylphenylphosphine   
+    2    Cesium pivalate          0.100                     BrettPhos   
     
-             Solvent  Temperature      yield  
-    0  Butyornitrile        120.0  45.352420  
-    1           DMAc         90.0 -21.085787  
-    2  Butyornitrile        120.0  49.920038  
+           Solvent  Temperature      yield  
+    0         DMAc        105.0 -13.490491  
+    1  Butyl Ester         90.0  54.877238  
+    2         DMAc        105.0  52.192741  
 
 
 
