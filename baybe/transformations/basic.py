@@ -464,12 +464,20 @@ class PowerTransformation(Transformation):
     @override
     def get_codomain(self, interval: Interval | None = None, /) -> Interval:
         interval = Interval.create(interval)
-        image_lower = self(to_tensor(interval.lower)).item()
-        image_upper = self(to_tensor(interval.upper)).item()
-        if self.exponent % 2 == 0 and interval.contains(0.0):
-            return Interval(0, max(image_lower, image_upper))
-        else:
-            return Interval(*sorted([image_lower, image_upper]))
+
+        # Negative inputs are outside the domain of non-integer powers
+        if not (int(self.exponent) == self.exponent):
+            interval = interval.clamp(min=0.0)
+
+        # The power is monotonic on either side of zero, so the extreme values are
+        # attained at the interval ends or approached at zero. Zero is evaluated as
+        # signed zero to obtain the correct one-sided limits for negative exponents.
+        lower, upper = interval.to_tuple()
+        points = [0.0 if lower == 0 else lower, -0.0 if upper == 0 else upper]
+        if lower < 0 < upper:
+            points += [-0.0, 0.0]
+        values = [self(to_tensor(p)).item() for p in points]
+        return Interval(min(values), max(values))
 
     @override
     def __call__(self, x: Tensor, /) -> Tensor:
