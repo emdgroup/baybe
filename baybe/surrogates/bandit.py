@@ -102,8 +102,7 @@ class BetaBernoulliMultiArmedBanditSurrogate(Surrogate):
             @override
             def forward(self, posterior: Posterior) -> Tensor:
                 """Sample the posterior."""
-                # FIXME[typing]: https://github.com/meta-pytorch/botorch/issues/3061
-                with Settings(random_seed=int(self.seed)):
+                with Settings(random_seed=self.seed):
                     samples = posterior.rsample(self.sample_shape)
                 return samples
 
