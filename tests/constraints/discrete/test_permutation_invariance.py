@@ -33,22 +33,91 @@ def test_invalid_dependencies_rejected():
         DiscretePermutationInvarianceConstraint(["a", "b"], dependencies="invalid")
 
 
-@pytest.mark.parametrize("with_dependencies", [False, True], ids=["plain", "linked"])
-def test_permutation_to_symmetry(with_dependencies):
-    """Conversion preserves the primary and linked permutation groups."""
-    dependencies = (
-        DiscreteDependenciesConstraint(
+@pytest.mark.parametrize(
+    ("parameters", "causing", "affected", "match"),
+    [
+        param(
+            ["a", "b"],
+            ["amount_a"],
+            [["a"]],
+            "one dependency per parameter",
+            id="only-some-parameters",
+        ),
+        param(
+            ["a", "b", "c"],
+            ["switch"],
+            [["a", "b"]],
+            "one dependency per parameter",
+            id="shared-by-some-parameters",
+        ),
+        param(
+            ["a", "b", "c"],
+            ["switch", "amount_c"],
+            [["a", "b"], ["c"]],
+            "one dependency per parameter",
+            id="shared-and-individual",
+        ),
+        param(
+            ["a", "b"],
+            ["amount_a", "amount_b", "switch"],
+            [["a"], ["b"], ["other"]],
+            "one dependency per parameter",
+            id="unrelated-dependency",
+        ),
+        param(
+            ["a", "b"],
             ["amount_a", "amount_b"],
-            [ThresholdCondition(0, ">"), ThresholdCondition(0, ">")],
+            [["a", "temp_a"], ["b"]],
+            "same number of parameters",
+            id="unequal-affected",
+        ),
+    ],
+)
+def test_invalid_dependency_structure_rejected(parameters, causing, affected, match):
+    """Dependencies must be given per parameter or once for all parameters."""
+    dependencies = DiscreteDependenciesConstraint(
+        causing, [ThresholdCondition(0, ">")] * len(causing), affected
+    )
+    with pytest.raises(ValueError, match=match):
+        DiscretePermutationInvarianceConstraint(parameters, dependencies)
+
+
+@pytest.mark.parametrize(
+    ("parameters", "causing", "affected", "groups"),
+    [
+        param(["a", "b"], None, None, [["a", "b"]], id="no-dependencies"),
+        param(
+            ["a", "b"],
+            ["amount_a", "amount_b"],
             [["a"], ["b"]],
+            [["a", "b"], ["amount_a", "amount_b"]],
+            id="per-parameter",
+        ),
+        param(
+            ["a", "b", "c"],
+            ["amount_b", "amount_c", "amount_a"],
+            [["b"], ["c"], ["a"]],
+            [["a", "b", "c"], ["amount_a", "amount_b", "amount_c"]],
+            id="other-dependency-order",
+        ),
+        param(
+            ["a", "b"],
+            ["amount_a", "amount_b"],
+            [["a", "temp_a"], ["b", "temp_b"]],
+            [["a", "b"], ["amount_a", "amount_b"], ["temp_a", "temp_b"]],
+            id="several-affected",
+        ),
+        param(["a", "b"], ["switch"], [["a", "b"]], [["a", "b"]], id="shared"),
+    ],
+)
+def test_permutation_to_symmetry(parameters, causing, affected, groups):
+    """Conversion groups the causing and affected parameters by name."""
+    dependencies = None
+    if causing is not None:
+        dependencies = DiscreteDependenciesConstraint(
+            causing, [ThresholdCondition(0, ">")] * len(causing), affected
         )
-        if with_dependencies
-        else None
-    )
-    constraint = DiscretePermutationInvarianceConstraint(["a", "b"], dependencies)
-    groups = (
-        [["a", "b"], ["amount_a", "amount_b"]] if with_dependencies else [["a", "b"]]
-    )
+    constraint = DiscretePermutationInvarianceConstraint(parameters, dependencies)
     assert constraint.to_symmetry() == PermutationSymmetry(groups)
 
 
@@ -127,9 +196,10 @@ def test_permutation_with_dependencies_lexicographic_order(a_values, exclude, ba
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
 @pytest.mark.parametrize("n_slots", [2, 3], ids=["two", "three"])
 def test_permutation_with_dependencies(exclude, n_slots, backend):
-    """Apply dependency deduplication after permutation, without mutation."""
+    """Permute labels in lockstep with their amounts, without mutation."""
     # With three slots, rows 4 and 5 share the same active label/amount pairs but not
-    # their counts.
+    # their counts. Rows 5 and 6 share the same labels and amounts but assign the
+    # active amount to different labels.
     data = [
         {"a": "x", "b": "y", "c": "x", "amt_a": 0.0, "amt_b": 1.0, "amt_c": 0.0},
         {"a": "z", "b": "y", "c": "x", "amt_a": 0.0, "amt_b": 1.0, "amt_c": 0.0},
@@ -137,6 +207,7 @@ def test_permutation_with_dependencies(exclude, n_slots, backend):
         {"a": "y", "b": "x", "c": "x", "amt_a": 1.0, "amt_b": 0.0, "amt_c": 0.0},
         {"a": "x", "b": "x", "c": "y", "amt_a": 2.0, "amt_b": 2.0, "amt_c": 0.0},
         {"a": "x", "b": "y", "c": "y", "amt_a": 2.0, "amt_b": 0.0, "amt_c": 0.0},
+        {"a": "y", "b": "x", "c": "y", "amt_a": 2.0, "amt_b": 0.0, "amt_c": 0.0},
     ]
     if n_slots == 2:
         data = [
@@ -152,7 +223,7 @@ def test_permutation_with_dependencies(exclude, n_slots, backend):
     constraint = DiscretePermutationInvarianceConstraint(
         labels, dependencies, exclude=exclude
     )
-    expected = [data[1], data[3]] if exclude else [data[i] for i in (0, 2, 4, 5)]
+    expected = [data[1], data[3]] if exclude else [data[i] for i in (0, 2, 4, 5, 6)]
     assert_filter(constraint, data, expected, backend)
     assert dependencies.to_dict() == before
 
@@ -178,71 +249,6 @@ def test_permutation_with_multi_member_dependency_group(exclude, backend):
     assert_filter(constraint, data, expected, backend)
 
 
-@pytest.mark.parametrize(
-    ("second_switch", "expected"),
-    [("on", [True, True]), ("off", [True, False])],
-    ids=["condition-met", "condition-unmet"],
-)
-def test_affected_parameter_follows_its_own_causing_condition(
-    second_switch, expected, backend
-):
-    """An affected parameter only matters while its own causing condition is met."""
-    # `amount` is caused by `second_switch`, not by `first_switch`. Hence, only
-    # `second_switch` decides whether the `amount` values distinguish the two rows:
-    # with the condition met, both rows are distinct; otherwise they collapse into
-    # the same equivalence class and only the first is kept.
-    data = [
-        {"first_switch": "off", "second_switch": second_switch, "amount": 1.0},
-        {"first_switch": "off", "second_switch": second_switch, "amount": 2.0},
-    ]
-    dependencies = DiscreteDependenciesConstraint(
-        ["first_switch", "second_switch"],
-        [SubSelectionCondition(["on"]), SubSelectionCondition(["on"])],
-        [[], ["amount"]],
-    )
-    mask = dependencies._make_permutation_matching_mask(
-        nw.from_dicts(data, backend=backend)
-    )
-
-    assert mask.to_list() == expected
-
-
-@pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
-@pytest.mark.parametrize(
-    "kept_indices",
-    [
-        param((0,), id="legacy-label-permutation"),
-        param(
-            (0, 1),
-            id="lockstep-permutation",
-            marks=pytest.mark.xfail(
-                raises=AssertionError,
-                reason="Legacy permutation filtering does not permute in lockstep.",
-                strict=True,
-            ),
-        ),
-    ],
-)
-def test_permutation_with_dependencies_lockstep(kept_indices, exclude, backend):
-    """Capture legacy and intended permutation behavior for dependent values."""
-    data = [
-        {"a": "x", "b": "y", "amount_a": 1.0, "amount_b": 0.0},
-        {"a": "y", "b": "x", "amount_a": 1.0, "amount_b": 0.0},
-        {"a": "y", "b": "x", "amount_a": 0.0, "amount_b": 1.0},
-    ]
-    dependencies = DiscreteDependenciesConstraint(
-        ["amount_a", "amount_b"],
-        [ThresholdCondition(0, ">"), ThresholdCondition(0, ">")],
-        [["a"], ["b"]],
-    )
-    constraint = DiscretePermutationInvarianceConstraint(
-        ["a", "b"], dependencies, exclude=exclude
-    )
-    # TODO: Permute dependent parameters in lockstep with their labels.
-    expected = [row for i, row in enumerate(data) if (i in kept_indices) != exclude]
-    assert_filter(constraint, data, expected, backend)
-
-
 def test_permutation_partial_accepted(backend):
     """Non-inverted permutations without dependencies allow safe partial filtering."""
     constraint = DiscretePermutationInvarianceConstraint(["a", "b", "c"])
@@ -254,7 +260,9 @@ def test_permutation_partial_accepted(backend):
 def test_permutation_with_dependencies_partial_rejected(exclude, backend):
     """Partial filtering is unsafe when connected dependencies are incomplete."""
     dependencies = DiscreteDependenciesConstraint(
-        ["amount"], [ThresholdCondition(0, ">")], [["a"]]
+        ["amount_a", "amount_b"],
+        [ThresholdCondition(0, ">"), ThresholdCondition(0, ">")],
+        [["a"], ["b"]],
     )
     constraint = DiscretePermutationInvarianceConstraint(
         ["a", "b"], dependencies, exclude=exclude

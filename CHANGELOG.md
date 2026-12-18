@@ -219,6 +219,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DiscretePermutationInvarianceConstraint` no longer erroneously treats rows with the
   same values but different counts, e.g. `(x, x, y)` and `(x, y, y)`, as permutations
   of each other
+- `DiscretePermutationInvarianceConstraint` now permutes the causing parameters of
+  its `dependencies` in lockstep with the invariant parameters
+- `DiscretePermutationInvarianceConstraint` now rejects `dependencies` whose structure
+  has no well-defined permutation: either each invariant parameter needs its own
+  dependency, all affecting the same number of parameters, or a single dependency must
+  affect all invariant parameters
 - Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
   number of required models instead of the number of transform outputs
 - `SigmoidTransformation` no longer produces NaN gradients for inputs far from its

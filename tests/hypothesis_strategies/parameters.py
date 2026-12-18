@@ -122,6 +122,7 @@ def numerical_discrete_parameters(
     draw: st.DrawFn,
     min_value: float | None = None,
     max_value: float | None = None,
+    max_n_values: int | None = None,
 ):
     """Generate :class:`baybe.parameters.numerical.NumericalDiscreteParameter`."""
     name = draw(parameter_names)
@@ -132,6 +133,7 @@ def numerical_discrete_parameters(
                 max_value=max_value,
             ),
             min_size=2,
+            max_size=max_n_values,
             unique=True,
         )
     )
