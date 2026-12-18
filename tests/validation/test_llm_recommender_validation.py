@@ -86,6 +86,8 @@ def test_llm_recommender_accepts_arbitrary_litellm_arg_values():
         "openaiApiToken",
         "HF_TOKEN",
         "aws_session_token",
+        "vertex_credentials",
+        "credentials",
     ],
 )
 def test_llm_recommender_warns_about_sensitive_litellm_args(key):
