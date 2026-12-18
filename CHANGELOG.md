@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   consistently
 
 ### Fixed
+- Targets without any measurements in multi-target settings now cause a clear
+  `IncompleteMeasurementsError` instead of an obscure error during surrogate fitting
 - `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
   own affected parameters
 - Serialization of nested pure recommenders no longer silently drops

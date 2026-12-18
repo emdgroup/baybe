@@ -1,6 +1,7 @@
 """Surrogate tests."""
 
 import os
+import re
 from contextlib import nullcontext
 from unittest.mock import patch
 
@@ -8,7 +9,11 @@ import pandas as pd
 import pytest
 from pytest import param
 
-from baybe.exceptions import IncompatibleSurrogateError, UnusedObjectWarning
+from baybe.exceptions import (
+    IncompatibleSurrogateError,
+    IncompleteMeasurementsError,
+    UnusedObjectWarning,
+)
 from baybe.kernels import RBFKernel
 from baybe.objectives.base import Objective
 from baybe.objectives.desirability import DesirabilityObjective
@@ -119,6 +124,96 @@ def test_composite_surrogates(surrogate):
     BotorchRecommender(surrogate_model=surrogate).recommend(
         2, searchspace, objective, measurements
     )
+
+
+_OBSERVED = NumericalTarget("observed")
+_MISSING_1 = NumericalTarget("missing_1")
+_MISSING_2 = NumericalTarget("missing_2")
+_NAN = float("nan")
+_INDEPENDENT = "Each of these targets requires"
+_JOINT = "modeled jointly"
+
+
+@pytest.mark.parametrize(
+    ("objective", "missing_1", "missing_2", "reported", "hint"),
+    [
+        param(
+            SingleTargetObjective(_MISSING_1),
+            _NAN,
+            _NAN,
+            ["missing_1"],
+            _INDEPENDENT,
+            id="single",
+        ),
+        param(
+            DesirabilityObjective(
+                [_OBSERVED, _MISSING_1, _MISSING_2],
+                scalarizer="MEAN",
+                require_normalization=False,
+            ),
+            _NAN,
+            _NAN,
+            ["missing_1", "missing_2"],
+            _INDEPENDENT,
+            id="desirability",
+        ),
+        param(
+            DesirabilityObjective(
+                [_OBSERVED, _MISSING_1, _MISSING_2],
+                scalarizer="MEAN",
+                require_normalization=False,
+                as_pre_transformation=True,
+            ),
+            _NAN,
+            _NAN,
+            ["missing_1", "missing_2"],
+            _JOINT,
+            id="desirability-pre",
+        ),
+        param(
+            DesirabilityObjective(
+                [_OBSERVED, _MISSING_1, _MISSING_2],
+                scalarizer="MEAN",
+                require_normalization=False,
+                as_pre_transformation=True,
+            ),
+            [1.0, _NAN, _NAN],
+            [_NAN, 2.0, 3.0],
+            ["observed", "missing_1", "missing_2"],
+            _JOINT,
+            id="desirability-pre-scattered",
+        ),
+        param(
+            ParetoObjective([_OBSERVED, _MISSING_1, _MISSING_2]),
+            _NAN,
+            _NAN,
+            ["missing_1", "missing_2"],
+            _INDEPENDENT,
+            id="pareto",
+        ),
+    ],
+)
+def test_composite_surrogate_requires_measurements_for_each_modeled_quantity(
+    objective: Objective, missing_1, missing_2, reported: list[str], hint: str
+):
+    """Fitting fails before any model training and names the responsible targets."""
+    searchspace = NumericalDiscreteParameter("p", [0, 1]).to_searchspace()
+    measurements = pd.DataFrame(
+        {
+            "p": [0, 1, 0],
+            "observed": [1.0, 2.0, 3.0],
+            "missing_1": missing_1,
+            "missing_2": missing_2,
+        }
+    )
+
+    surrogate = GaussianProcessSurrogate().replicate()
+    with patch.object(GaussianProcessSurrogate, "_fit") as fit:
+        with pytest.raises(
+            IncompleteMeasurementsError, match=re.escape(str(reported)) + ".*" + hint
+        ):
+            surrogate.fit(searchspace, objective, measurements)
+        fit.assert_not_called()
 
 
 @pytest.mark.parametrize(
