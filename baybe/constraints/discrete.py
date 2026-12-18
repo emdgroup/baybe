@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from functools import reduce
@@ -899,7 +900,7 @@ class DiscreteDependenciesConstraint(DiscreteFilteringConstraint):
                     )
                     for affected, causing, condition_position in pairs
                 )
-                yield (*(row[i] for i in other), frozenset(indicators))
+                yield (*(row[i] for i in other), frozenset(Counter(indicators).items()))
 
         return _make_first_occurrence_mask(df, keys())
 
@@ -1038,15 +1039,15 @@ class DiscretePermutationInvarianceConstraint(DiscreteFilteringConstraint):
         params_idx = [columns.index(name) for name in params]
         other_idx = [i for i, name in enumerate(columns) if name not in params]
 
-        # Sorted-list expressions are another option, but pandas cannot deduplicate
-        # list-valued keys, benchmarks showed they are slower on Polars, and they can
-        # coerce mixed parameter types. Python frozensets work consistently.
+        # Key on values with their counts, so (x, x, y) != (x, y, y). Unlike sorting,
+        # this works for incomparable values such as None, and avoids list-valued keys,
+        # which pandas cannot deduplicate and which are slower on Polars.
         def keys() -> Iterator[Hashable]:
             """Build order-insensitive keys without mutating the input."""
             for row in df.iter_rows():
                 yield (
                     *(row[i] for i in other_idx),
-                    frozenset(row[i] for i in params_idx),
+                    frozenset(Counter(row[i] for i in params_idx).items()),
                 )
 
         matching = _make_first_occurrence_mask(df, keys())

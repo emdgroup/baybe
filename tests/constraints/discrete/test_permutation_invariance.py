@@ -56,17 +56,23 @@ def test_permutation_to_symmetry(with_dependencies):
 
 
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
-def test_permutation_invariance(exclude, backend):
-    """Keep one equivalent row, respecting unrelated columns and inversion."""
+@pytest.mark.parametrize("n_parameters", [2, 3], ids=["two", "three"])
+def test_permutation_invariance(exclude, n_parameters, backend):
+    """Keep one equivalent row, respecting unrelated columns, counts, and inversion."""
+    # With three parameters, rows 0 and 4 share the same values but not their counts.
     data = [
-        {"a": "x", "b": "y", "group": "one"},
-        {"a": "y", "b": "x", "group": "one"},
-        {"a": "y", "b": "x", "group": "two"},
-        {"a": "x", "b": "x", "group": "one"},
-        {"a": "y", "b": "y", "group": "one"},
-        {"a": "x", "b": "x", "group": "one"},
+        {"a": "x", "b": "y", "c": "x", "group": "one"},
+        {"a": "y", "b": "x", "c": "x", "group": "one"},
+        {"a": "y", "b": "x", "c": "x", "group": "two"},
+        {"a": "x", "b": "x", "c": "x", "group": "one"},
+        {"a": "y", "b": "y", "c": "x", "group": "one"},
+        {"a": "x", "b": "x", "c": "x", "group": "one"},
     ]
-    constraint = DiscretePermutationInvarianceConstraint(["a", "b"], exclude=exclude)
+    if n_parameters == 2:
+        data = [{k: v for k, v in row.items() if k != "c"} for row in data]
+    constraint = DiscretePermutationInvarianceConstraint(
+        ["a", "b", "c"][:n_parameters], exclude=exclude
+    )
     expected = [data[1], data[5]] if exclude else [data[i] for i in (0, 2, 3, 4)]
     assert_filter(constraint, data, expected, backend)
 
@@ -118,54 +124,35 @@ def test_permutation_with_dependencies_lexicographic_order(a_values, exclude, ba
     assert_filter(constraint, data, expected, backend)
 
 
-@pytest.mark.parametrize(
-    "expected_indices",
-    [
-        param((0,), id="legacy-set-semantics"),
-        param(
-            (0, 1),
-            id="permutation-semantics",
-            marks=pytest.mark.xfail(
-                raises=AssertionError,
-                reason="Legacy permutation filtering ignores value multiplicities.",
-                strict=True,
-            ),
-        ),
-    ],
-)
-def test_permutation_legacy_repetition_semantics(expected_indices, backend):
-    """Capture the legacy and intended behavior for repeated values."""
-    data = [
-        {"a": "x", "b": "x", "c": "y"},
-        {"a": "x", "b": "y", "c": "y"},
-    ]
-    assert_filter(
-        DiscretePermutationInvarianceConstraint(["a", "b", "c"]),
-        data,
-        [data[i] for i in expected_indices],
-        backend,
-    )
-
-
 @pytest.mark.parametrize("exclude", [False, True], ids=["keep", "exclude"])
-def test_permutation_with_dependencies(exclude, backend):
+@pytest.mark.parametrize("n_slots", [2, 3], ids=["two", "three"])
+def test_permutation_with_dependencies(exclude, n_slots, backend):
     """Apply dependency deduplication after permutation, without mutation."""
+    # With three slots, rows 4 and 5 share the same active label/amount pairs but not
+    # their counts.
     data = [
-        {"a": "x", "b": "y", "amount_a": 0.0, "amount_b": 1.0},
-        {"a": "z", "b": "y", "amount_a": 0.0, "amount_b": 1.0},
-        {"a": "x", "b": "y", "amount_a": 1.0, "amount_b": 0.0},
-        {"a": "y", "b": "x", "amount_a": 1.0, "amount_b": 0.0},
+        {"a": "x", "b": "y", "c": "x", "amt_a": 0.0, "amt_b": 1.0, "amt_c": 0.0},
+        {"a": "z", "b": "y", "c": "x", "amt_a": 0.0, "amt_b": 1.0, "amt_c": 0.0},
+        {"a": "x", "b": "y", "c": "x", "amt_a": 1.0, "amt_b": 0.0, "amt_c": 0.0},
+        {"a": "y", "b": "x", "c": "x", "amt_a": 1.0, "amt_b": 0.0, "amt_c": 0.0},
+        {"a": "x", "b": "x", "c": "y", "amt_a": 2.0, "amt_b": 2.0, "amt_c": 0.0},
+        {"a": "x", "b": "y", "c": "y", "amt_a": 2.0, "amt_b": 0.0, "amt_c": 0.0},
     ]
+    if n_slots == 2:
+        data = [
+            {k: v for k, v in row.items() if k not in ("c", "amt_c")} for row in data
+        ]
+    labels = ["a", "b", "c"][:n_slots]
     dependencies = DiscreteDependenciesConstraint(
-        ["amount_a", "amount_b"],
-        [ThresholdCondition(0, ">"), ThresholdCondition(0, ">")],
-        [["a"], ["b"]],
+        [f"amt_{label}" for label in labels],
+        [ThresholdCondition(0, ">")] * n_slots,
+        [[label] for label in labels],
     )
     before = dependencies.to_dict()
     constraint = DiscretePermutationInvarianceConstraint(
-        ["a", "b"], dependencies, exclude=exclude
+        labels, dependencies, exclude=exclude
     )
-    expected = [data[1], data[3]] if exclude else [data[0], data[2]]
+    expected = [data[1], data[3]] if exclude else [data[i] for i in (0, 2, 4, 5)]
     assert_filter(constraint, data, expected, backend)
     assert dependencies.to_dict() == before
 
