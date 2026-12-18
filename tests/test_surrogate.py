@@ -130,16 +130,19 @@ _OBSERVED = NumericalTarget("observed")
 _MISSING_1 = NumericalTarget("missing_1")
 _MISSING_2 = NumericalTarget("missing_2")
 _NAN = float("nan")
+_INDEPENDENT = "Each of these targets requires"
+_JOINT = "modeled jointly"
 
 
 @pytest.mark.parametrize(
-    ("objective", "missing_1", "missing_2", "reported"),
+    ("objective", "missing_1", "missing_2", "reported", "hint"),
     [
         param(
             SingleTargetObjective(_MISSING_1),
             _NAN,
             _NAN,
             ["missing_1"],
+            _INDEPENDENT,
             id="single",
         ),
         param(
@@ -151,6 +154,7 @@ _NAN = float("nan")
             _NAN,
             _NAN,
             ["missing_1", "missing_2"],
+            _INDEPENDENT,
             id="desirability",
         ),
         param(
@@ -163,6 +167,7 @@ _NAN = float("nan")
             _NAN,
             _NAN,
             ["missing_1", "missing_2"],
+            _JOINT,
             id="desirability-pre",
         ),
         param(
@@ -175,6 +180,7 @@ _NAN = float("nan")
             [1.0, _NAN, _NAN],
             [_NAN, 2.0, 3.0],
             ["observed", "missing_1", "missing_2"],
+            _JOINT,
             id="desirability-pre-scattered",
         ),
         param(
@@ -182,12 +188,13 @@ _NAN = float("nan")
             _NAN,
             _NAN,
             ["missing_1", "missing_2"],
+            _INDEPENDENT,
             id="pareto",
         ),
     ],
 )
 def test_composite_surrogate_requires_measurements_for_each_modeled_quantity(
-    objective: Objective, missing_1, missing_2, reported: list[str]
+    objective: Objective, missing_1, missing_2, reported: list[str], hint: str
 ):
     """Fitting fails before any model training and names the responsible targets."""
     searchspace = NumericalDiscreteParameter("p", [0, 1]).to_searchspace()
@@ -202,7 +209,9 @@ def test_composite_surrogate_requires_measurements_for_each_modeled_quantity(
 
     surrogate = GaussianProcessSurrogate().replicate()
     with patch.object(GaussianProcessSurrogate, "_fit") as fit:
-        with pytest.raises(IncompleteMeasurementsError, match=re.escape(str(reported))):
+        with pytest.raises(
+            IncompleteMeasurementsError, match=re.escape(str(reported)) + ".*" + hint
+        ):
             surrogate.fit(searchspace, objective, measurements)
         fit.assert_not_called()
 

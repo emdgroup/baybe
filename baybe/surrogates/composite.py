@@ -108,23 +108,33 @@ class CompositeSurrogate(SerialMixin, SurrogateProtocol):
         # Validate all modeled quantities before any (potentially expensive) fitting
         training_data = objective._handle_missing_values(measurements)
         quantities_to_targets = objective._model_quantities_to_target_names
-        affected = [
-            t
+        empty = [
+            name
             for name, data in training_data.items()
             if nw.from_native(data, eager_only=True).is_empty()
-            for t in quantities_to_targets[name]
         ]
-        if affected:
+        if empty:
+            affected = [t for name in empty for t in quantities_to_targets[name]]
+
             # Targets without any values are the actual cause. If there are none,
             # the missing values are scattered across the targets of a quantity.
             # NOTE: Missing values are identified on pandas level, consistent with
             #   the logic of `Objective._handle_missing_values`.
             measurements_pd = nw.from_native(measurements, eager_only=True).to_pandas()
             unmeasured = [t for t in affected if measurements_pd[t].isna().all()]
+
+            # Targets entering the same model are only usable if measured jointly
+            if any(len(quantities_to_targets[name]) > 1 for name in empty):
+                hint = (
+                    "Targets that are modeled jointly require at least one "
+                    "measurement in which all of them have values."
+                )
+            else:
+                hint = "Each of these targets requires at least one measurement."
+
             raise IncompleteMeasurementsError(
                 f"No usable measurements are available for the targets "
-                f"{unmeasured or affected}. Fitting requires at least one measurement "
-                f"in which these targets have no missing values."
+                f"{unmeasured or affected}. {hint}"
             )
 
         for name, data in training_data.items():
