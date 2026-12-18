@@ -248,15 +248,10 @@ print(recommendation)
     
     
     Recommended experiments: 
-                     Base  Concentration                        Ligand  \
-    0  Potassium pivalate          0.057                     BrettPhos   
-    1   Potassium acetate          0.100                 (t-Bu)PhCPhos   
-    2  Potassium pivalate          0.057  Di-tert-butylphenylphosphine   
-    
-           Solvent  Temperature  
-    0  Butyl Ester         90.0  
-    1     p-Xylene        105.0  
-    2     p-Xylene         90.0  
+                     Base  Concentration         Ligand Solvent  Temperature
+    0   Potassium acetate          0.100      BrettPhos    DMAc         90.0
+    1  Potassium pivalate          0.057  (t-Bu)PhCPhos    DMAc         90.0
+    2  Potassium pivalate          0.057      BrettPhos    DMAc         90.0
 
 
 
@@ -269,15 +264,15 @@ print(recommendation)
     
     
     Recommended experiments with fake measured values: 
-                     Base  Concentration                        Ligand  \
-    0  Potassium pivalate          0.057                     BrettPhos   
-    1   Potassium acetate          0.100                 (t-Bu)PhCPhos   
-    2  Potassium pivalate          0.057  Di-tert-butylphenylphosphine   
+                     Base  Concentration         Ligand Solvent  Temperature  \
+    0   Potassium acetate          0.100      BrettPhos    DMAc         90.0   
+    1  Potassium pivalate          0.057  (t-Bu)PhCPhos    DMAc         90.0   
+    2  Potassium pivalate          0.057      BrettPhos    DMAc         90.0   
     
-           Solvent  Temperature      yield  
-    0  Butyl Ester         90.0  97.808747  
-    1     p-Xylene        105.0 -73.884296  
-    2     p-Xylene         90.0  24.683098  
+           yield  
+    0   8.810520  
+    1  95.908826  
+    2 -92.586129  
 
 
 

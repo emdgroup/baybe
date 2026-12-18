@@ -231,40 +231,40 @@ print(
 ```
 
         Slot1_Amount Slot1_Label  Slot2_Amount Slot2_Label  Slot3_Amount Slot3_Label
-    0            0.0     acetone           0.0     ethanol         100.0    methanol
-    1            0.0     acetone          25.0     ethanol          75.0    methanol
-    2            0.0     acetone          50.0     ethanol          50.0    methanol
-    3            0.0     acetone          75.0     ethanol          25.0    methanol
-    4            0.0     acetone         100.0     ethanol           0.0    methanol
-    5           25.0     acetone           0.0     ethanol          75.0    methanol
-    6           25.0     acetone          25.0     ethanol          50.0    methanol
-    7           25.0     acetone          50.0     ethanol          25.0    methanol
-    8           25.0     acetone          75.0     ethanol           0.0    methanol
-    9           50.0     acetone           0.0     ethanol          50.0    methanol
-    10          50.0     acetone          25.0     ethanol          25.0    methanol
-    11          50.0     acetone          50.0     ethanol           0.0    methanol
-    12          75.0     acetone           0.0     ethanol          25.0    methanol
-    13          75.0     acetone          25.0     ethanol           0.0    methanol
-    14         100.0     acetone           0.0     ethanol           0.0    methanol
-    15           0.0     acetone           0.0     ethanol         100.0       water
-    16           0.0     acetone          25.0     ethanol          75.0       water
-    17           0.0     acetone          50.0     ethanol          50.0       water
-    18           0.0     acetone          75.0     ethanol          25.0       water
-    19          25.0     acetone           0.0     ethanol          75.0       water
-    20          25.0     acetone          25.0     ethanol          50.0       water
-    21          25.0     acetone          50.0     ethanol          25.0       water
-    22          50.0     acetone           0.0     ethanol          50.0       water
-    23          50.0     acetone          25.0     ethanol          25.0       water
-    24          75.0     acetone           0.0     ethanol          25.0       water
-    25           0.0     acetone          25.0    methanol          75.0       water
-    26           0.0     acetone          50.0    methanol          50.0       water
-    27           0.0     acetone          75.0    methanol          25.0       water
-    28          25.0     acetone          25.0    methanol          50.0       water
-    29          25.0     acetone          50.0    methanol          25.0       water
-    30          50.0     acetone          25.0    methanol          25.0       water
-    31          25.0     ethanol          25.0    methanol          50.0       water
-    32          25.0     ethanol          50.0    methanol          25.0       water
-    33          50.0     ethanol          25.0    methanol          25.0       water
+    0            0.0     ethanol          25.0     acetone          75.0    methanol
+    1            0.0     ethanol          50.0     acetone          50.0    methanol
+    2            0.0     ethanol          25.0     acetone          75.0       water
+    3            0.0     ethanol          50.0     acetone          50.0       water
+    4            0.0    methanol          25.0     acetone          75.0     ethanol
+    5            0.0    methanol          50.0     acetone          50.0     ethanol
+    6            0.0     acetone           0.0     ethanol         100.0    methanol
+    7            0.0     acetone          25.0     ethanol          75.0    methanol
+    8            0.0     acetone          50.0     ethanol          50.0    methanol
+    9           25.0     acetone          25.0     ethanol          50.0    methanol
+    10           0.0     acetone           0.0     ethanol         100.0       water
+    11           0.0     acetone          25.0     ethanol          75.0       water
+    12           0.0     acetone          50.0     ethanol          50.0       water
+    13          25.0     acetone          25.0     ethanol          50.0       water
+    14           0.0    methanol          25.0     ethanol          75.0     acetone
+    15           0.0     acetone           0.0    methanol         100.0     ethanol
+    16           0.0     acetone          25.0    methanol          75.0     ethanol
+    17          25.0     acetone          25.0    methanol          50.0     ethanol
+    18           0.0     acetone          25.0    methanol          75.0       water
+    19           0.0     acetone          50.0    methanol          50.0       water
+    20          25.0     acetone          25.0    methanol          50.0       water
+    21           0.0     ethanol           0.0    methanol         100.0     acetone
+    22           0.0     ethanol          25.0    methanol          75.0     acetone
+    23          25.0     ethanol          25.0    methanol          50.0     acetone
+    24          25.0     ethanol          25.0    methanol          50.0       water
+    25           0.0     acetone          25.0       water          75.0     ethanol
+    26          25.0     acetone          25.0       water          50.0     ethanol
+    27           0.0     acetone          25.0       water          75.0    methanol
+    28          25.0     acetone          25.0       water          50.0    methanol
+    29           0.0     ethanol          25.0       water          75.0     acetone
+    30          25.0     ethanol          25.0       water          50.0     acetone
+    31          25.0     ethanol          25.0       water          50.0    methanol
+    32          25.0    methanol          25.0       water          50.0     acetone
+    33          25.0    methanol          25.0       water          50.0     ethanol
 
 
 ````{admonition} Simplex Construction

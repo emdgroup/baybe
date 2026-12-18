@@ -243,8 +243,6 @@ for acqf in ACQFS:
     Mean squared error (last iteration): 0.18916667064031026
     
     
-
-
     PosteriorStandardDeviation
     --------------------------
     Optimal win rate: 0.8
