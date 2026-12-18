@@ -458,7 +458,7 @@ class PowerTransformation(Transformation):
     otherwise raising ``RuntimeError``.
     """
 
-    exponent: int = field(converter=float, validator=finite_float)
+    exponent: float = field(converter=float, validator=finite_float)
     """The finite exponent; integer and non-integer values are supported."""
 
     @override
@@ -466,7 +466,7 @@ class PowerTransformation(Transformation):
         interval = Interval.create(interval)
 
         # Negative inputs are outside the domain of non-integer powers
-        if not (int(self.exponent) == self.exponent):
+        if not self.exponent.is_integer():
             interval = interval.clamp(min=0.0)
 
         # The power is monotonic on either side of zero, so the extreme values are
@@ -481,7 +481,7 @@ class PowerTransformation(Transformation):
 
     @override
     def __call__(self, x: Tensor, /) -> Tensor:
-        if not (int(self.exponent) == self.exponent) and (x < 0).any():
+        if not self.exponent.is_integer() and (x < 0).any():
             raise RuntimeError(
                 "For non-integer exponents, the provided input tensor must contain "
                 "non-negative elements only."

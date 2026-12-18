@@ -396,7 +396,7 @@ class NumericalTarget(Target, SerialMixin):
         cls,
         name: str,
         match_value: float,
-        exponent: int,
+        exponent: float,
         *,
         mismatch_instead: bool = False,
         match_mode: MatchMode | str = MatchMode.EQ,
@@ -711,7 +711,7 @@ class NumericalTarget(Target, SerialMixin):
         """
         return self._append_transformation(ExponentialTransformation())
 
-    def power(self, exponent: int) -> Self:
+    def power(self, exponent: float) -> Self:
         """Apply a power transformation to the target.
 
         Args:
