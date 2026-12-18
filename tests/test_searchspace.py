@@ -960,3 +960,25 @@ def test_get_invalid_configurations_flags_invalid(
     """Configurations outside the search space are reported as invalid."""
     invalid = searchspace._get_invalid_configurations(pd.DataFrame(configurations))
     assert len(invalid) == n_invalid
+
+
+@pytest.mark.parametrize(
+    "parameter_names",
+    [
+        pytest.param(["Categorical_1", "Num_disc_1", "Custom_1"], id="discrete"),
+        pytest.param(["Categorical_1", "Num_disc_1", "Conti_finite1"], id="hybrid"),
+    ],
+)
+def test_transforming_dataframe_without_rows(searchspace):
+    """Transforming a dataframe without rows yields all comp rep columns."""
+    # Take a valid configuration and strip its rows to get properly typed columns
+    df = searchspace.discrete.get_candidates().head(1)
+    for p in searchspace.continuous.parameters:
+        df = df.assign(**{p.name: p.bounds.lower})
+    df = df.iloc[:0]
+
+    comp_rep = searchspace.transform(df)
+
+    assert len(comp_rep) == 0
+    assert tuple(comp_rep.columns) == searchspace.comp_rep_columns
+    assert all(pd.api.types.is_float_dtype(dtype) for dtype in comp_rep.dtypes)
