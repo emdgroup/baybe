@@ -4,8 +4,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.16.0] - 2026-12-18
 ### Breaking Changes
+- For pandas users: series/dataframe indices are no longer used as information carriers
+  anywhere. In particular, recommendation dataframes no longer reflect discrete subspace
+  locations via their index. Similarly, `_recommend_discrete` and kin now return a
+  dataframe-based subselection instead of a `pd.Index`
+- The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
+  former default (`steepness=1`) was decreasing. Code or configurations relying on
+  the default must now explicitly set `slope=-0.25` to preserve the old behavior
+- Parameter and target names can no longer be empty, contain control or surrogate
+  characters (such as the NUL character, tabs or newlines), be `*`, or both start with
+  `^` and end with `$`, because dataframe backends cannot handle such column labels
+  consistently
 - `CustomDiscreteParameter.data` now contains labels in a column named after the
   parameter instead of a pandas index
 - `look_up_targets`, `add_fake_measurements`, `add_parameter_noise` and
@@ -18,12 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argument or pass an empty sequence instead
 - `SubspaceDiscrete.from_simplex` no longer accepts `None` for `product_parameters` or
   `constraints`; omit the argument or pass an empty sequence instead
-- For pandas users: series/dataframe indices are no longer used as information carriers
-  anywhere. In particular, recommendation dataframes no longer reflect discrete subspace
-  locations via their index. Similarly, `_recommend_discrete` and kin now return a
-  dataframe-based subselection instead of a `pd.Index`.
 - `Objective.handle_missing_values` is now private (`_handle_missing_values`)
-- All optional arguments of `SubspaceDiscrete.from_simplex` after `simplex_parameters` 
+- All optional arguments of `SubspaceDiscrete.from_simplex` after `simplex_parameters`
   are now keyword-only
 - `Campaign.measurements` no longer contains `FitNr` or `BatchNr` metadata columns
 - `validate_parameter_names`, `validate_cardinality_constraints_are_nonoverlapping`
@@ -42,29 +49,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Condition` objects are now immutable
 - `SubSelectionCondition` rejects selection entries of different types
 - Discrete subset counts and iteration now include only non-empty subsets
-- `SequentialMetaRecommender.recommenders` is now a `tuple` instead of a `list`, making
-  the attribute immutable. Serialization is unaffected
-- The default `SigmoidTransformation` is now increasing (`slope=0.25`), whereas the
-  former default (`steepness=1`) was decreasing. Code or configurations relying on
-  the default must now explicitly set `slope=-0.25` to preserve the old behavior
 - `get_parameters_by_name` of search spaces and subspaces now raises an error for
   names that do not belong to them instead of silently skipping them
-- Parameter and target names can no longer be empty, contain control or surrogate
-  characters (such as the NUL character, tabs or newlines), be `*`, or both start with
-  `^` and end with `$`, because dataframe backends cannot handle such column labels
-  consistently
 
 ### Fixed
 - Targets without any measurements in multi-target settings now cause a clear
   `IncompleteMeasurementsError` instead of an obscure error during surrogate fitting
-- `DiscreteDependenciesConstraint` now rejects causing parameters that are among their
-  own affected parameters
+- `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
+  which previously produced order-dependent filtering results: each affected parameter
+  may appear in only one group and must differ from the causing `parameters`
+- `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
+  values of invariant points are degenerate
+- `DiscretePermutationInvarianceConstraint` no longer erroneously treats rows with the
+  same values but different counts, e.g. `(x, x, y)` and `(x, y, y)`, as permutations
+  of each other
+- `DiscretePermutationInvarianceConstraint` now permutes the causing parameters of
+  its `dependencies` in lockstep with the invariant parameters
+- `DiscretePermutationInvarianceConstraint` now rejects `dependencies` whose structure
+  has no well-defined permutation: either each invariant parameter needs its own
+  dependency, all affecting the same number of parameters, or a single dependency must
+  affect all invariant parameters
 - Serialization of nested pure recommenders no longer silently drops
   subclass-specific settings when the enclosing field is annotated with an abstract
   recommender base. This also affected campaign serialization for configurations
-  containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
-- `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
-  values of invariant points are degenerate
+  containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders
 - Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
   number of required models instead of the number of transform outputs
 - `SigmoidTransformation` no longer produces NaN gradients for inputs far from its
@@ -73,7 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constraint filtering
 - `SigmoidTransformation` now uses `slope` instead of `steepness`, where `slope`
   denotes the actual slope of the curve at its center. This fixes the inverted sign
-  convention so that positive slopes produce increasing transformations.
+  convention so that positive slopes produce increasing transformations
 - `SigmoidTransformation.from_anchors` now raises an error for anchor points sharing
   an x- or a y-coordinate instead of silently creating an invalid transformation
 - `get_parameters_by_name` now rejects a single string instead of matching parameter
@@ -82,22 +90,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `identify_non_dominated_configurations` no longer unconditionally reports
   configurations with missing target values as non-dominated, and its result no longer
   depends on the number of passed configurations
+- Campaign measurements no longer share dataframe storage with caller-provided data when
+  adding or replacing measurements, preventing subsequent edits from changing stored
+  measurements
+- `SubspaceContinuous` rejects unsupported continuous constraint types instead of
+  silently ignoring them
+- `CategoricalParameter` now rejects domains mixing strings and Booleans during
+  construction instead of failing later during candidate generation
+- `ThresholdCondition` now rejects Boolean data instead of treating it as numerical
+- `SubSelectionCondition` now supports Boolean selection entries for both pandas and
+  Polars backends; previously, they were coerced to floats, which broke Polars filtering
+- `SubSelectionCondition` now raises a descriptive error when applied to data of an
+  incompatible dtype, instead of behaving differently depending on the dataframe backend
+- Pending experiments containing extra columns or duplicate column names are now
+  rejected before recommendation
+- Subset sampling without replacement no longer relies on a duplicate-rejection
+  mechanism that could raise `InfeasibilityError` for larger numbers of requested
+  configurations
+- Deserialization with constructor selection now correctly respects converter settings
+- Missing validators and converters were added to several parameter fields
+- `validate_parameter_input` no longer uses row-by-row iteration, fixing a significant
+  performance problem for large candidate sets
+- `PowerTransformation` with non-integer exponents no longer raises a `TypeError` when
+  applied to 0-d tensors, which broke its codomain computation
+- `PowerTransformation` now computes correct codomains for negative exponents on
+  intervals containing zero and clamps intervals to non-negative values for non-integer
+  exponents
+- `PowerTransformation` no longer truncates non-integer exponents during
+  deserialization
+- Type hints for exponents of `PowerTransformation`, `NumericalTarget.power` and
+  `NumericalTarget.match_power` now accept floats
 
 ### Added
-- Support for multiple dataframe backends through narwhals
-- `Settings.use_single_precision_dataframes` to control float precision of dataframes
-- Direct (de-)serialization support for pure recommenders via `SerialMixin`
-- `symmetries` attribute to `GaussianProcessSurrogate` (also accepted by
-  `GaussianProcessSurrogate.from_preset`) for enforcing symmetries via invariant
-  kernels, making the model predictions exactly invariant
 - `TransferLearningMode.RGPE`, a rank-weighted Gaussian process ensemble for transfer
   learning, selectable via `override_transfer_learning_mode="RGPE"` on a `TaskParameter`
 - `TransferLearningMode.NAIVE`, which pools all tasks into a single-task model
-- `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
-  weighted simplex sum constraints
+- Support for multiple dataframe backends through narwhals
 - `CandidatesProtocol` as an interface for candidates generation
 - `NullCandidates`, `TableCandidates` and `ProductCandidates` classes implementing
   `CandidatesProtocol`
+- `Settings.use_single_precision_dataframes` to control float precision of dataframes
+- `Symmetry` concept for expressing symmetries of the optimization problem, including
+  `PermutationSymmetry`, `MirrorSymmetry`, `DependencySymmetry` classes, which trigger
+  automatic data augmentation when assigned to the `symmetries` attribute of a
+  `BayesianRecommender`
+- `symmetries` attribute to `GaussianProcessSurrogate` (also accepted by
+  `GaussianProcessSurrogate.from_preset`) for enforcing symmetries via invariant
+  kernels, making the model predictions exactly invariant
+- `LLMRecommender` for LLM-based experimental design via LiteLLM,
+  available through the optional `llm` dependency group
+- `TwoPhaseMetaRecommender.with_llm_initial_recommender` and
+  `SequentialMetaRecommender.with_alternating_llm_recommender` convenience constructors
+  built on top of `LLMRecommender`: the former warm-starts a campaign with the LLM and
+  then switches to another recommender, the latter alternates between the two
+- Public `baybe.llm` utilities for direct LLM interaction via LiteLLM:
+  `query_model`, `query_model_with_recovery`, `extract_payload`, and a consolidated
+  LLM exception and warning hierarchy
+- `simplex_coefficients` keyword argument to `SubspaceDiscrete.from_simplex` for
+  weighted simplex sum constraints
 - `DiscreteParameter.is_finite` property
 - `SubspaceDiscrete.batch_constraints` field for storing batch-level constraints
 - `SubspaceDiscrete.iter_subsets` for lazy iteration over filtered candidate subspaces
@@ -107,10 +157,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SubspaceDiscrete.from_dataframe` now accepts `batch_constraints`
 - `validate_parameter_input` now accepts an `allow_empty` flag to permit zero-row input
 - `Settings.default_dataframe_backend` attribute for convenient dataframe backend choice
-- `Symmetry` concept for expressing symmetries of the optimization problem, including
-  `PermutationSymmetry`, `MirrorSymmetry`, `DependencySymmetry` classes, which trigger
-  automatic data augmentation when assigned to the `symmetries` attribute of a
-  `BayesianRecommender`
 - `Parameter.is_equivalent` method for structural parameter comparison
 - `posterior_mean_function` method to `GaussianProcessSurrogate`
 - `exclude` keyword-only flag available on all discrete filtering constraints,
@@ -135,19 +181,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `filter` method to `SubspaceDiscrete` and `CandidatesProtocol`
 - Discrete Cartesian product spaces can now be filtered using arbitrary `Filter`
   objects in addition to constraint-based filtering
+- Direct (de-)serialization support for pure recommenders via `SerialMixin`
 - `Campaign.toggle_discrete_candidates` now supports the new `Filter` mechanism,
   provided via positional filter arguments
 - Parameter-specific kernel overrides for conveniently composing Gaussian process
   kernels on individual parameter dimensions
-- `LLMRecommender` for LLM-based experimental design via LiteLLM,
-  available through the optional `llm` dependency group
-- `TwoPhaseMetaRecommender.with_llm_initial_recommender` and
-  `SequentialMetaRecommender.with_alternating_llm_recommender` convenience constructors
-  built on top of `LLMRecommender`: the former warm-starts a campaign with the LLM and
-  then switches to another recommender, the latter alternates between the two
-- Public `baybe.llm` utilities for direct LLM interaction via LiteLLM:
-  `query_model`, `query_model_with_recovery`, `extract_payload`, and a consolidated
-  LLM exception and warning hierarchy
 - `DataFrameBackendError` exception class
 - `InvalidRowsError` exception class for reporting invalid dataframe rows
 - Keyword-only `handle_missing_targets` argument to
@@ -158,7 +196,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   domination, whereas `"pessimistic"` always considers them dominated
 
 ### Changed
-- The full factorial of an empty continuous subspace now contains one empty configuration
+- `SubspaceDiscrete` has been refactored from the ground up: it now holds a `candidates`
+  attribute of type `CandidatesProtocol` instead of raw `parameters` and `exp_rep`
+  attributes, and `parameters` is now a read-only property delegating to it. The
+  associated constructor calls and all related legacy attributes have been deprecated
+- Internal `Campaign` state model simplified: recommended experiments and excluded
+  discrete candidates are now stored as dataframes instead of metadata flags
+- `SubspaceContinuous` now offers a simpler interface for passing constraints,
+  no longer requiring users to manually group constraints according to their type
+- The full factorial of an empty continuous subspace now contains one empty
+  configuration
 - `df_drop_string_columns` now checks column dtypes instead of individual values
 - Errors for incomplete measurements now report zero-based row positions instead of
   pandas index labels
@@ -167,17 +214,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returning dataframes in the backend configured by the user
 - Row-wise constraints are now applied before other constraints. Order is preserved
   within each group, except during incremental Cartesian-product construction, which may
-  commute row-wise constraints.
+  commute row-wise constraints
 - Dependency and permutation constraints now select the lexicographically smallest
   available row in each group of equivalent configurations, rather than the first row
-- `SubspaceDiscrete` has been refactored from the ground up: it now holds a `candidates`
-  attribute of type `CandidatesProtocol` instead of raw `parameters` and `exp_rep`
-  attributes, and `parameters` is now a read-only property delegating to it. The
-  associated constructor calls and all related legacy attributes have been deprecated. 
-- Internal `Campaign` state model simplified: recommended experiments and excluded
-  discrete candidates are now stored as dataframes instead of metadata flags
-- `SubspaceContinuous` now offers a simpler interface for passing constraints,
-  no longer requiring users to manually group constraints according to their type
 - Parameter and constraint validation has been streamlined, using `validate_parameters`
   and `validate_constraints` as the only remaining public entry points
 - `SubspaceDiscrete.from_product` and `SubspaceDiscrete.from_simplex` now split
@@ -195,13 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `BOTORCH` GP preset now requires BoTorch `>= 0.18.0` and raises an
   `IncompatibilityError` if an older version is installed
 - `ContinuousLinearConstraint` and `SubspaceDiscrete.from_simplex`
-   now forbid 0 as coefficients
+  now forbid 0 as coefficients
 - `SubspaceDiscrete.from_simplex` no longer requires non-negative parameter values
 - Bumped cattrs to `>=26.1.0`
 - The factory fields of `GaussianProcessSurrogate` (`kernel_factory`,
   `mean_factory`, `likelihood_factory`, `fit_criterion_factory`) now default to
   `None`, meaning "auto-select based on context at fit time". Accessing a field
-  before fitting may return `None` instead of a concrete factory.
+  before fitting may return `None` instead of a concrete factory
 - Discrete filtering constraints now uniformly define what is **kept** in the search
   space; set `exclude=True` to invert and keep the complement instead
 - Renamed `exclusion_constraints` example to `selection_constraints`
@@ -219,61 +258,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception instead of reporting only the first invalid row
 - `get_parameters_by_name` of search spaces and subspaces now returns the parameters
   in the order of the given names instead of the order of the search space
-
-### Fixed
-- Campaign measurements no longer share dataframe storage with caller-provided data when
-  adding or replacing measurements, preventing subsequent edits from changing stored
-  measurements
-- `SubspaceContinuous` rejects unsupported continuous constraint types instead of
-  silently ignoring them
-- `CategoricalParameter` now rejects domains mixing strings and Booleans during
-  construction instead of failing later during candidate generation
-- Serialization of nested pure recommenders no longer silently drops
-  subclass-specific settings when the enclosing field is annotated with an abstract
-  recommender base. This also affected campaign serialization for configurations
-  containing a `NaiveHybridSpaceRecommender` with non-default nested recommenders.
-- `DiscreteDependenciesConstraint` now rejects overlapping and chained dependencies,
-  which previously produced order-dependent filtering results: each affected parameter
-  may appear in only one group and must differ from the causing `parameters`
-- `DiscretePermutationInvarianceConstraint` no longer erroneously removes points where
-  values of invariant points are degenerate
-- `DiscretePermutationInvarianceConstraint` no longer erroneously treats rows with the
-  same values but different counts, e.g. `(x, x, y)` and `(x, y, y)`, as permutations
-  of each other
-- `DiscretePermutationInvarianceConstraint` now permutes the causing parameters of
-  its `dependencies` in lockstep with the invariant parameters
-- `DiscretePermutationInvarianceConstraint` now rejects `dependencies` whose structure
-  has no well-defined permutation: either each invariant parameter needs its own
-  dependency, all affecting the same number of parameters, or a single dependency must
-  affect all invariant parameters
-- Multi-output surrogate compatibility check in `Surrogate.fit` now correctly uses the
-  number of required models instead of the number of transform outputs
-- `SigmoidTransformation` no longer produces NaN gradients for inputs far from its
-  center, which caused `OptimizationGradientError` during recommendation
-- `ThresholdCondition` with the `!=` operator no longer fails when Polars is used for
-  constraint filtering
-- `ThresholdCondition` now rejects Boolean data instead of treating it as numerical
-- `SubSelectionCondition` now supports Boolean selection entries for both pandas and
-  Polars backends; previously, they were coerced to floats, which broke Polars filtering
-- `SubSelectionCondition` now raises a descriptive error when applied to data of an
-  incompatible dtype, instead of behaving differently depending on the dataframe backend
-- Pending experiments containing extra columns or duplicate column names are now
-  rejected before recommendation
-- Subset sampling without replacement no longer relies on a duplicate-rejection mechanism
-  that could raise `InfeasibilityError` for larger numbers of requested configurations
-- Deserialization with constructor selection now correctly respects converter settings
-- Missing validators and converters were added to several parameter fields
-- `validate_parameter_input` no longer uses row-by-row iteration, fixing a significant
-  performance problem for large candidate sets
-- `PowerTransformation` with non-integer exponents no longer raises a `TypeError` when
-  applied to 0-d tensors, which broke its codomain computation
-- `PowerTransformation` now computes correct codomains for negative exponents on
-  intervals containing zero and clamps intervals to non-negative values for non-integer
-  exponents
-- `PowerTransformation` no longer truncates non-integer exponents during
-  deserialization
-- Type hints for exponents of `PowerTransformation`, `NumericalTarget.power` and
-  `NumericalTarget.match_power` now accept floats
 
 ### Removed
 - Support for Python 3.10
@@ -304,11 +288,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   construction can validate the input without separate validation functionality.
   Accordingly, `Campaign.validate_config`, `Campaign.from_config`,
   `validate_searchspace_from_config`, and `validate_simplex_subspace_from_config` are
-  deprecated.
+  deprecated
 - `Settings.use_polars_for_constraints` and its corresponding
   `BAYBE_USE_POLARS_FOR_CONSTRAINTS` environment variable. Discrete constraints now use
   the active dataframe backend. Use `Settings.default_dataframe_backend` to choose the
-  default backend.
+  default backend
 - `Campaign.toggle_discrete_candidates` calls passing filter criteria via the
   `constraints` argument (use positional `Filter` arguments instead)
 - `DiscreteParameter.comp_df` property (use `transform()` instead)
@@ -324,7 +308,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when working with filtered candidate set representations. In this specific case, they
   can still be accessed via `ProductCandidates.filters`. Discrete batch constraints can
   be retrieved via `SubspaceDiscrete.batch_constraints`. For continuous constraints,
-  use `SubspaceContinuous.constraints`.
+  use `SubspaceContinuous.constraints`
 - `SubspaceDiscrete.constraints_batch` property (use `batch_constraints` instead)
 - `SubspaceDiscrete.exp_rep` attribute (use `get_candidates()` instead)
 - `SubspaceDiscrete.comp_rep` attribute (use `transform(get_candidates())` instead)
@@ -340,7 +324,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DiscreteProductConstraint(operator=..., rhs=...)`
 - (De)serialization of dataframes hardcoded against the pandas backend. New
   serialization calls internally route via narwhals/parquet and produce
-  different serialization strings.
+  different serialization strings
 - `deserialize_dataframe` dictionary input specifying a pandas-only constructor
   (e.g. `from_records`) in favor of `narwhals.DataFrame`'s constructors
   (e.g. `from_dict`, `from_dicts`)
