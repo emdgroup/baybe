@@ -6,7 +6,7 @@ import gc
 import json
 import warnings
 from collections.abc import Collection, Sequence
-from typing import TYPE_CHECKING, Any, NoReturn, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, cast, overload
 
 import cattrs
 import narwhals.stable.v2 as nw
@@ -1097,6 +1097,7 @@ class Campaign(SerialMixin):
         /,
         *,
         consider_campaign_measurements: bool = True,
+        handle_missing_targets: Literal["optimistic", "pessimistic"] = "optimistic",
     ) -> IntoSeries: ...
 
     @overload
@@ -1106,6 +1107,7 @@ class Campaign(SerialMixin):
         /,
         *,
         consider_campaign_measurements: bool = True,
+        handle_missing_targets: Literal["optimistic", "pessimistic"] = "optimistic",
     ) -> pd.Series: ...
 
     @overload
@@ -1115,6 +1117,7 @@ class Campaign(SerialMixin):
         /,
         *,
         consider_campaign_measurements: bool = True,
+        handle_missing_targets: Literal["optimistic", "pessimistic"] = "optimistic",
     ) -> pl.Series: ...
 
     def identify_non_dominated_configurations(
@@ -1123,6 +1126,7 @@ class Campaign(SerialMixin):
         /,
         *,
         consider_campaign_measurements: bool = True,
+        handle_missing_targets: Literal["optimistic", "pessimistic"] = "optimistic",
     ) -> IntoSeries:
         """Create a Boolean mask indicating non-dominated configurations.
 
@@ -1132,6 +1136,9 @@ class Campaign(SerialMixin):
             consider_campaign_measurements: If ``True``, the campaign's measurements are
                 considered for identifying the non-dominated configurations, but will
                 not be reflected in the returned mask themselves.
+            handle_missing_targets: The strategy for handling configurations with
+                missing target values. For details, see
+                :meth:`baybe.objectives.base.Objective.identify_non_dominated_configurations`.
 
         Raises:
             IncompatibilityError: If no objective is defined for the campaign.
@@ -1180,7 +1187,7 @@ class Campaign(SerialMixin):
             )
 
         non_dominated = self.objective.identify_non_dominated_configurations(  # type: ignore[call-overload]
-            configurations_nw.to_native()
+            configurations_nw.to_native(), handle_missing_targets=handle_missing_targets
         )
 
         if consider_campaign_measurements and self._measurements:

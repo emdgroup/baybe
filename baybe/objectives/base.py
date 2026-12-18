@@ -5,7 +5,7 @@ from __future__ import annotations
 import gc
 import warnings
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, ClassVar, overload
+from typing import TYPE_CHECKING, ClassVar, Literal, overload
 
 import narwhals.stable.v2 as nw
 import pandas as pd
@@ -280,16 +280,28 @@ class Objective(ABC, SerialMixin):
 
     @overload
     def identify_non_dominated_configurations(
-        self, configurations: pd.DataFrame, /
+        self,
+        configurations: pd.DataFrame,
+        /,
+        *,
+        handle_missing_targets: Literal["optimistic", "pessimistic"] = "optimistic",
     ) -> pd.Series: ...
 
     @overload
     def identify_non_dominated_configurations(
-        self, configurations: pl.DataFrame, /
+        self,
+        configurations: pl.DataFrame,
+        /,
+        *,
+        handle_missing_targets: Literal["optimistic", "pessimistic"] = "optimistic",
     ) -> pl.Series: ...
 
     def identify_non_dominated_configurations(
-        self, configurations: IntoDataFrameT, /
+        self,
+        configurations: IntoDataFrameT,
+        /,
+        *,
+        handle_missing_targets: Literal["optimistic", "pessimistic"] = "optimistic",
     ) -> IntoSeries:
         """Create a Boolean mask indicating non-dominated target configurations.
 
@@ -306,17 +318,54 @@ class Objective(ABC, SerialMixin):
         Args:
             configurations: The target configurations for which the non-dominated subset
                 is identified.
+            handle_missing_targets: The strategy for handling configurations whose
+                objective values cannot be fully computed because of missing target
+                values:
+
+                * ``"optimistic"``: Incomplete configurations are judged by their
+                  available objective values only, i.e. they are considered
+                  non-dominated unless another configuration is at least as good in
+                  all of these values and strictly better in at least one.
+                  Incomplete configurations never dominate complete ones, and
+                  configurations without any objective value are always dominated.
+                * ``"pessimistic"``: Incomplete configurations are always considered
+                  dominated and are ignored when assessing the other configurations.
+
+        Raises:
+            ValueError: If an unknown strategy for handling missing targets is given.
 
         Returns:
             A Boolean series indicating which configurations are non-dominated.
         """
+        import torch
         from botorch.utils.multi_objective.pareto import is_non_dominated
+
+        if handle_missing_targets not in (options := ("optimistic", "pessimistic")):
+            raise ValueError(
+                f"Unknown strategy '{handle_missing_targets}' for handling missing "
+                f"targets. Available options: {options}."
+            )
 
         nw_df = nw.from_native(configurations, eager_only=True)
         validate_target_input(nw_df.to_pandas(), self.targets)
 
-        targets = self.transform(configurations, allow_extra=True)
-        non_dominated = is_non_dominated(Y=to_tensor(targets), deduplicate=False)
+        values = to_tensor(self.transform(configurations, allow_extra=True))
+
+        # NOTE: Missing values must not enter the BoTorch call, see
+        #   https://github.com/meta-pytorch/botorch/issues/3565
+        available = ~values.isnan()
+        values = values.where(available, -torch.inf)
+        if handle_missing_targets == "pessimistic":
+            available &= available.all(dim=-1, keepdim=True)
+
+        non_dominated = torch.zeros(len(values), dtype=torch.bool)
+        # Each group of configurations with the same available objective values is
+        # assessed on these values only, with missing values of other configurations
+        # counting as worst possible (since all values are to be maximized)
+        for pattern in available[available.any(dim=-1)].unique(dim=0):
+            rows = (available == pattern).all(dim=-1)
+            mask = is_non_dominated(values[:, pattern], deduplicate=False)
+            non_dominated[rows] = mask[rows]
 
         backend = nw.get_native_namespace(nw_df)
         return _copy_index(
