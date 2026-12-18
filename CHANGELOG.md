@@ -221,6 +221,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the order of the given names instead of the order of the search space
 
 ### Fixed
+- `LLMSensitiveArgumentWarning` is now also raised for LiteLLM arguments whose name
+  contains the plural `credentials`, such as `vertex_credentials`
 - Campaign measurements no longer share dataframe storage with caller-provided data when
   adding or replacing measurements, preventing subsequent edits from changing stored
   measurements
