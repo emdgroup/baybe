@@ -73,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an x- or a y-coordinate instead of silently creating an invalid transformation
 - `get_parameters_by_name` now rejects a single string instead of matching parameter
   names by substring
+- Transformations now preserve NaN inputs
+- `identify_non_dominated_configurations` no longer unconditionally reports
+  configurations with missing target values as non-dominated, and its result no longer
+  depends on the number of passed configurations
 
 ### Added
 - Support for multiple dataframe backends through narwhals
@@ -141,6 +145,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   LLM exception and warning hierarchy
 - `DataFrameBackendError` exception class
 - `InvalidRowsError` exception class for reporting invalid dataframe rows
+- Keyword-only `handle_missing_targets` argument to
+  `Objective.identify_non_dominated_configurations` and
+  `Campaign.identify_non_dominated_configurations` for choosing how configurations with
+  missing target values are treated. With the new default `"optimistic"`, such
+  configurations are judged by their available values, where ties do not count as
+  domination, whereas `"pessimistic"` always considers them dominated
 
 ### Changed
 - Polars 2 is now a required dependency
