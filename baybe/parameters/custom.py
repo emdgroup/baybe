@@ -5,17 +5,20 @@ from __future__ import annotations
 import gc
 import warnings
 from functools import cached_property
-from typing import Any
+from typing import Any, cast
 
 import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
-from attrs import Converter, cmp_using, define, evolve, field
+from attrs import Converter, cmp_using, define, evolve, field, fields
+from cattrs.gen import make_dict_unstructure_fn
+from cattrs.gen import override as cattrs_override
 from narwhals.stable.v2.typing import IntoDataFrame
 from typing_extensions import override
 
 from baybe.parameters.base import _JOIN_KEY, Parameter, _EncodedDiscreteParameter
 from baybe.parameters.validation import validate_decorrelation
+from baybe.serialization import converter
 from baybe.settings import active_settings
 from baybe.utils.dataframe import (
     _df_equals,
@@ -23,6 +26,9 @@ from baybe.utils.dataframe import (
     _to_narwhals_frame,
     df_uncorrelated_features,
 )
+
+_NAME_KEY = "__name__"
+"""Internal placeholder for the parameter name."""
 
 
 def _encoding_table_from_comp_df(
@@ -59,11 +65,25 @@ def _encoding_table_from_comp_df(
 def _convert_custom_data(
     data: IntoDataFrame, parameter: CustomDiscreteParameter
 ) -> IntoDataFrame:
-    """Convert legacy indexed pandas data to the native column-based representation."""
+    """Convert the provided data into the internal, name-independent format.
+
+    Args:
+        data: The labels and their numerical encodings, with the labels provided in a
+            column named after the parameter or under the internal placeholder.
+        parameter: The parameter the data belongs to.
+
+    Returns:
+        The data with the labels stored under the internal placeholder.
+
+    Raises:
+        ValueError: If the dataframe contains no label column.
+        ValueError: If the dataframe contains both a label and a placeholder column.
+    """
     # >>>>>>>>>> Deprecation
     if (
         isinstance(data, pd.DataFrame)
         and parameter.name not in data.columns
+        and _NAME_KEY not in data.columns
         and not isinstance(data.index, pd.RangeIndex)
     ):
         warnings.warn(
@@ -75,7 +95,22 @@ def _convert_custom_data(
         )
         data = data.rename(columns=str).rename_axis(parameter.name).reset_index()
     # <<<<<<<<<< Deprecation
-    return _to_narwhals_frame(data).to_native()
+    df = _to_narwhals_frame(data)
+    has_name, has_key = parameter.name in df.columns, _NAME_KEY in df.columns
+    if has_name and has_key:
+        raise ValueError(
+            f"The custom dataframe for parameter {parameter.name} contains both a "
+            f"'{parameter.name}' and a '{_NAME_KEY}' column. Provide the labels in "
+            f"the '{parameter.name}' column only."
+        )
+    if not (has_name or has_key):
+        raise ValueError(
+            f"The custom dataframe for parameter {parameter.name} must contain a "
+            f"'{parameter.name}' column with parameter labels."
+        )
+    if has_name:
+        df = df.rename({parameter.name: _NAME_KEY})
+    return df.to_native()
 
 
 @define(frozen=True, slots=False)
@@ -87,12 +122,12 @@ class CustomDiscreteParameter(_EncodedDiscreteParameter):
     parameter holding its labels; the remaining columns contain numeric descriptors.
     """
 
-    # object variables
-    data: IntoDataFrame = field(
+    _data: IntoDataFrame = field(
+        alias="data",
         converter=Converter(_convert_custom_data, takes_self=True),  # type: ignore[misc, call-overload]
         eq=cmp_using(eq=lambda x, y: _df_equals(nw.from_native(x), nw.from_native(y))),
     )
-    """The labels and their numerical encodings."""
+    """The labels and their numerical encodings, independent of the parameter name."""
 
     decorrelate: bool | float = field(
         default=True, validator=validate_decorrelation, kw_only=True
@@ -104,7 +139,7 @@ class CustomDiscreteParameter(_EncodedDiscreteParameter):
         - float in (0, 1): The encoding is decorrelated using the specified threshold.
     """
 
-    @data.validator
+    @_data.validator
     def _validate_custom_data(  # noqa: DOC101, DOC103, DOC503
         self, _: Any, value: IntoDataFrame
     ) -> None:
@@ -118,19 +153,13 @@ class CustomDiscreteParameter(_EncodedDiscreteParameter):
             ValueError: If the labels contain duplicates.
             ValueError: If a descriptor column contains only one unique value.
             ValueError: If there are no descriptors or their rows are duplicated.
-            ValueError: If the label column is missing.
             ValueError: If the dataframe has fewer than two rows.
         """
         value = nw.from_native(value, eager_only=True)
-        if self.name not in value.columns:
-            raise ValueError(
-                f"The custom dataframe for parameter {self.name} must contain a "
-                f"'{self.name}' column with parameter labels."
-            )
         if len(value) < 2:
             raise ValueError("The custom dataframe must contain at least two rows.")
-        labels = value[self.name].to_list()
-        features = value.drop(self.name)
+        labels = value[_NAME_KEY].to_list()
+        features = value.drop(_NAME_KEY)
         if any(not dtype.is_numeric() for dtype in features.schema.values()):
             raise ValueError(
                 f"The custom dataframe for parameter {self.name} contains "
@@ -171,6 +200,18 @@ class CustomDiscreteParameter(_EncodedDiscreteParameter):
                 f"representations of candidate points. Please ensure all labels have a "
                 f"unique numerical representation."
             )
+
+    @property
+    def data(self) -> IntoDataFrame:
+        """The labels (in a column named after the parameter) and their encodings."""
+        # NOTE: A copy is returned so that in-place edits cannot alter the stored
+        #   data, keeping it consistent with the cached encoding
+        return (
+            nw.from_native(self._data, eager_only=True)
+            .rename({_NAME_KEY: self.name})
+            .clone()
+            .to_native()
+        )
 
     @override
     @property
@@ -237,6 +278,26 @@ class CustomDiscreteParameter(_EncodedDiscreteParameter):
         aligned = evolve(self, name=other.name, data=data.to_native())
         return super(CustomDiscreteParameter, aligned).is_equivalent(other)
 
+
+# Serialize the data with the labels in a column named after the parameter
+_unstructure_custom_parameter_fields = make_dict_unstructure_fn(
+    CustomDiscreteParameter, converter, _data=cattrs_override(omit=True)
+)
+
+
+def _unstructure_custom_parameter(parameter: CustomDiscreteParameter) -> dict:
+    """Unstructure a custom parameter, serializing its data in the public format."""
+    dct = _unstructure_custom_parameter_fields(parameter)
+    # TODO[typing]: attrs resolves all aliases during class creation, see
+    #   https://github.com/python-attrs/attrs/issues/1540
+    alias = cast(str, fields(CustomDiscreteParameter)._data.alias)
+    dct[alias] = converter.unstructure(parameter.data, IntoDataFrame)
+    return dct
+
+
+converter.register_unstructure_hook(
+    CustomDiscreteParameter, _unstructure_custom_parameter
+)
 
 # Collect leftover original slotted classes processed by `attrs.define`
 gc.collect()
