@@ -140,7 +140,10 @@ class OptionalImportError(ImportError):
         super().__init__(*args, name=name, path=path)
 
         # If no message has been explicitly set, create it from the context
-        if self.msg is None and name is not None:
+        # NOTE: `ImportError` only sets `msg` when exactly one positional argument is
+        #   passed. Checking `msg` directly is not possible since the type stubs
+        #   declare it as `str`, rendering the `None` check unreachable.
+        if len(args) != 1 and name is not None:
             group_str = f"`pip install 'baybe[{group}]'` or " if group else ""
             self.msg = (
                 f"The requested functionality requires the optional "
