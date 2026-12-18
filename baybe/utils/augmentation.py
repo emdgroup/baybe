@@ -93,7 +93,8 @@ def df_apply_permutation_augmentation(
     n_positions = len(permutation_groups[0])
     new_rows: list[pd.DataFrame] = []
     idx_permutation = list(permutations(range(n_positions)))
-    for _, row in df.iterrows():
+    for i in range(len(df)):
+        row = df.iloc[i]
         # For each row in the original df, collect all its permutations
         to_add = []
         for perm in idx_permutation:
@@ -168,7 +169,8 @@ def df_apply_mirror_augmentation(
     assert isinstance(df, pd.DataFrame)
 
     new_rows: list[pd.DataFrame] = []
-    for _, row in df.iterrows():
+    for i in range(len(df)):
+        row = df.iloc[i]
         to_add = [row]  # Always keep original row
 
         # Create the augmented row by mirroring the point at the mirror point.
@@ -270,7 +272,8 @@ def df_apply_dependency_augmentation(
     affected_inv_vals_combinations = list(product(*affected_inv_vals))
 
     # Iterate through all rows that have a causing value in the respective column.
-    for _, row in df.iterrows():
+    for i in range(len(df)):
+        row = df.iloc[i]
         to_add = []
         if row[col_causing] not in vals_causing:
             # Just keep unaffected rows without augmentation
