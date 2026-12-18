@@ -21,7 +21,9 @@ if TYPE_CHECKING:
 
 from baybe.acquisition.base import AcquisitionFunction
 from baybe.searchspace import SearchSpace
+from baybe.settings import active_settings
 from baybe.utils.basic import classproperty, convert_to_float
+from baybe.utils.dataframe import _df_with_backend
 from baybe.utils.sampling_algorithms import DiscreteSamplingMethod, sample_numerical_df
 from baybe.utils.validation import finite_float
 
@@ -137,8 +139,14 @@ class qNegIntegratedPosteriorVariance(AcquisitionFunction):
                 )
             )
 
-        # Combine different search space parts
-        return nw.concat(sampled_parts, how="horizontal").to_native()
+        # Combine different search space parts. The discrete candidates may come in a
+        # different backend than the configured one (e.g. user-provided tables), and
+        # narwhals does not convert between backends during concatenation.
+        backend = active_settings.default_dataframe_backend
+        return nw.concat(
+            [_df_with_backend(part, backend) for part in sampled_parts],
+            how="horizontal",
+        ).to_native()
 
 
 ########################################################################################

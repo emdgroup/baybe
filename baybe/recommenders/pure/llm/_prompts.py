@@ -16,6 +16,7 @@ from baybe.llm.exceptions import LLMResponseError
 from baybe.recommenders.pure.llm._schema import _response_format
 from baybe.searchspace import SearchSpace
 from baybe.searchspace.candidates import NullCandidates, ProductCandidates
+from baybe.settings import active_settings
 from baybe.transformations.base import Transformation
 from baybe.utils.basic import get_subclasses
 from baybe.utils.dataframe import _df_with_backend, _filter_by_dataframe
@@ -353,7 +354,13 @@ def _sample_example_configurations(searchspace: SearchSpace, /) -> IntoDataFrame
     continuous = nw.from_native(
         searchspace.continuous.sample_uniform(len(discrete)), eager_only=True
     )
-    return nw.concat([discrete, continuous], how="horizontal").to_native()
+    # The discrete candidates may use a different backend than the configured one,
+    # and narwhals does not convert between backends during concatenation
+    backend = active_settings.default_dataframe_backend
+    return nw.concat(
+        [_df_with_backend(part, backend) for part in (discrete, continuous)],
+        how="horizontal",
+    ).to_native()
 
 
 def make_prompt(
