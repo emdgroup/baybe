@@ -115,18 +115,40 @@ def test_discrete_searchspace_creation_from_degenerate_dataframe():
     assert subspace._get_candidates_nw().collect().is_empty()
 
 
+def _max_n_values(n_parameters: int) -> int:
+    """Interpolate the maximum number of values per parameter linearly.
+
+    The runtime grows with the product of the value counts, so the limit decreases
+    with the number of parameters, from 50 values for 2 parameters to 10 values for
+    5 parameters, e.g. 23 values for 4 parameters.
+
+    Args:
+        n_parameters: The number of drawn parameters.
+
+    Returns:
+        The maximum number of values per parameter.
+    """
+    return round(50 + (10 - 50) * (n_parameters - 2) / (5 - 2))
+
+
 @Settings(default_dataframe_backend="pandas")
 @pytest.mark.parametrize("boundary_only", (False, True))
-@given(
-    parameters=st.lists(
-        numerical_discrete_parameters(min_value=-1.0, max_value=1.0),
-        min_size=2,
-        max_size=5,
-        unique_by=lambda x: x.name,
-    )
-)
-def test_discrete_space_creation_from_simplex_inner(parameters, boundary_only):
+@given(data=st.data())
+def test_discrete_space_creation_from_simplex_inner(data, boundary_only):
     """Candidates from a simplex space satisfy the simplex constraint."""
+    n_parameters = data.draw(st.integers(min_value=2, max_value=5))
+    parameters = data.draw(
+        st.lists(
+            numerical_discrete_parameters(
+                min_value=-1.0,
+                max_value=1.0,
+                max_n_values=_max_n_values(n_parameters),
+            ),
+            min_size=n_parameters,
+            max_size=n_parameters,
+            unique_by=lambda p: p.name,
+        )
+    )
     tolerance = 1e-6
     max_possible = sum(max(p.values) for p in parameters)
     min_possible = sum(min(p.values) for p in parameters)
