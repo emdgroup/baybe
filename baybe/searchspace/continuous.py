@@ -726,6 +726,14 @@ class SubspaceContinuous(SerialMixin):
             # Randomly set some parameters inactive
             inactive_params_sample = self._sample_inactive_parameters(1)[0]
 
+            # Linear constraints involving only inactive parameters are removed when
+            # dropping the parameters below. Since inactive parameters are zero, such
+            # a configuration is only feasible if zero fulfills these constraints.
+            if not self._are_dropped_constraints_fulfilled(inactive_params_sample):
+                n_fails += 1
+                self._check_cardinality_sampling_attempts(n_fails)
+                continue
+
             # Remove the inactive parameters from the search space. In the first
             # step, the active parameters get activated and inactive parameters are
             # fixed to zero. The first step helps ensure active parameters stay
@@ -748,14 +756,7 @@ class SubspaceContinuous(SerialMixin):
             except InfeasibilityError:
                 n_fails += 1
 
-            # Avoid infinite loop
-            if n_fails >= _MAX_CARDINALITY_SAMPLING_ATTEMPTS:
-                raise RuntimeError(
-                    f"The number of failed sampling attempts has exceeded the limit "
-                    f"of {_MAX_CARDINALITY_SAMPLING_ATTEMPTS}. "
-                    f"It appears that the feasible region of the search space is very "
-                    f"small. Please review the search space constraints."
-                )
+            self._check_cardinality_sampling_attempts(n_fails)
 
         # Combine the samples and fill in inactive parameters
         parameter_names = [p.name for p in self.parameters]
@@ -768,6 +769,44 @@ class SubspaceContinuous(SerialMixin):
             nw.from_native(result, eager_only=True),
             active_settings.default_dataframe_backend,
         ).to_native()
+
+    def _are_dropped_constraints_fulfilled(
+        self, inactive_parameter_names: Collection[str]
+    ) -> bool:
+        """Check the linear constraints that involve only inactive parameters.
+
+        Args:
+            inactive_parameter_names: The names of the parameters fixed to zero.
+
+        Returns:
+            ``True`` if all intrapoint linear constraints whose parameters are all
+            inactive are fulfilled when these parameters are zero.
+        """
+        inactive_names = set(inactive_parameter_names)
+        for c in self.constraints_lin_eq + self.constraints_lin_ineq:
+            if c.is_interpoint or not set(c.parameters).issubset(inactive_names):
+                continue
+            # With all parameters at zero, the left-hand side of the constraint is zero
+            if c.operator == "=":
+                fulfilled = c.rhs == 0.0
+            elif c.operator == ">=":
+                fulfilled = c.rhs <= 0.0
+            else:
+                fulfilled = c.rhs >= 0.0
+            if not fulfilled:
+                return False
+        return True
+
+    @staticmethod
+    def _check_cardinality_sampling_attempts(n_fails: int) -> None:
+        """Raise an error if too many cardinality sampling attempts have failed."""
+        if n_fails >= _MAX_CARDINALITY_SAMPLING_ATTEMPTS:
+            raise RuntimeError(
+                f"The number of failed sampling attempts has exceeded the limit "
+                f"of {_MAX_CARDINALITY_SAMPLING_ATTEMPTS}. "
+                f"It appears that the feasible region of the search space is very "
+                f"small. Please review the search space constraints."
+            )
 
     def _sample_inactive_parameters(self, batch_size: int = 1) -> list[frozenset[str]]:
         """Sample inactive parameter configurations from the cardinality constraints."""

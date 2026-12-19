@@ -318,3 +318,40 @@ def test_cardinality_constraint(recommender, batch_size):
     _validate_cardinality_constrained_batch(
         recommendation, searchspace.continuous, batch_size, w
     )
+
+
+@pytest.mark.parametrize(
+    ("operator", "coefficient", "rhs"),
+    [
+        param(">=", 1.0, 1.0, id="geq"),
+        param("<=", -1.0, -1.0, id="leq"),
+        param("=", 1.0, 1.0, id="eq"),
+    ],
+)
+def test_sampling_respects_constraints_on_inactive_parameters(
+    operator: str, coefficient: float, rhs: float
+):
+    """Sampling does not set a parameter inactive when zero violates a linear
+    constraint on that parameter alone."""  # noqa
+
+    subspace = SubspaceContinuous.from_product(
+        [
+            NumericalContinuousParameter("x", (0, 2)),
+            NumericalContinuousParameter("y", (0, 2)),
+        ],
+        [
+            ContinuousCardinalityConstraint(
+                ["x", "y"], min_cardinality=1, max_cardinality=1
+            ),
+            ContinuousLinearConstraint(
+                ["x"], operator=operator, coefficients=[coefficient], rhs=rhs
+            ),
+        ],
+    )
+    samples = nw.from_native(subspace.sample_uniform(20), eager_only=True)
+
+    x = samples["x"].to_numpy()
+    assert np.all(x >= 1.0 - 1e-6)
+    if operator == "=":
+        assert np.allclose(x, 1.0)
+    assert np.all(samples["y"].to_numpy() == 0.0)
