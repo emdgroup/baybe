@@ -11,6 +11,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 
@@ -26,6 +27,7 @@ from baybe.multistep.acquisition.kgfn import direct as multistep_direct
 from baybe.multistep.acquisition.kgfn.gain import compute_pkgfn_gain
 from baybe.multistep.data import _ExecutablePlan
 from baybe.parameters.categorical import CategoricalParameter
+from baybe.parameters.custom import CustomDiscreteParameter
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
     NumericalDiscreteParameter,
@@ -225,6 +227,49 @@ def test_action_search_space_lists_all_categorical_levels():
     space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
 
     assert space.cat_dims == {0: [0.0, 1.0, 2.0]}
+
+
+def test_custom_discrete_parameter_is_supported_by_direct_pkgfn():
+    """Use categorical action codes while preserving custom model features."""
+    features = pd.DataFrame(
+        {"PC1": [0.0, 1.0, 0.5], "PC2": [1.0, 0.0, 0.5]},
+        index=["molecule-a", "molecule-b", "molecule-c"],
+    )
+    parameter = CustomDiscreteParameter(
+        "molecule_id", data=features, decorrelate=False
+    )
+    node = MultiStepNode(name="leaf", output="energy", inputs=(parameter,))
+    dag = MultiStepDAG(
+        nodes=(node,),
+        objective=NumericalTarget("energy").to_objective(),
+    )
+
+    DirectPartialKnowledgeGradientFN().validate_context(
+        dag, MultiStepData.empty(), batch_size=1
+    )
+    space = multistep_direct._ActionSearchSpace.from_layout(
+        node._own_parameter_layout
+    )
+    assert space.cat_dims == {0: [0.0, 1.0, 2.0]}
+    assert not space.discrete_dims
+
+    codes = torch.arange(3, dtype=torch.double).unsqueeze(-1)
+    assert space.decode_inputs(codes, {}) == [
+        {"molecule_id": "molecule-a"},
+        {"molecule_id": "molecule-b"},
+        {"molecule_id": "molecule-c"},
+    ]
+    comp_rep = multistep_direct._action_comp_rep_batch(
+        _ActionModel(node),
+        node,
+        _ExecutablePlan(experiment_id="exp-1", node="leaf", is_new=True),
+        space,
+        codes,
+    )
+    torch.testing.assert_close(
+        comp_rep,
+        torch.as_tensor(features.to_numpy(copy=True), dtype=torch.double),
+    )
 
 
 def test_decode_inputs_clamps_continuous_values_to_bounds():
