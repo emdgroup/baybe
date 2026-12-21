@@ -448,6 +448,38 @@ def _output_probability_features(
     return {name: _interval_probability(node, name, posterior) for name in output_names}
 
 
+def _make_complete_row_node_frames(
+    dag: MultiStepDAG,
+    measurements: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """Project complete DAG measurement rows onto every node's local frame.
+
+    Args:
+        dag: The DAG defining the nodes and configured history features.
+        measurements: Complete DAG measurement rows including all outputs.
+
+    Returns:
+        One local training frame per node, preserving the global row order.
+
+    Raises:
+        IncompatibilityError: If a history source column is missing from the
+            complete measurement frame.
+    """
+    node_frames: dict[str, pd.DataFrame] = {}
+    for node in dag.nodes:
+        frame = measurements[[parameter.name for parameter in node.inputs]].copy()
+        for feature in dag.context._features(node):
+            if feature.source not in measurements:
+                raise IncompatibilityError(
+                    f"Node '{node.name}' history feature '{feature.name}' refers to "
+                    f"missing column '{feature.source}'."
+                )
+            frame[feature.name] = measurements[feature.source]
+        frame[list(node.output_names)] = measurements[list(node.output_names)]
+        node_frames[node.name] = frame
+    return node_frames
+
+
 def _make_regression_training_frames(
     dag: MultiStepDAG,
     node: MultiStepNode,

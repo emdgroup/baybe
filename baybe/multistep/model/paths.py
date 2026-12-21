@@ -52,6 +52,7 @@ def _snapshot_model(model: MultiStepModel) -> MultiStepModel:
         for name, feature_names in model._feasibility_feature_names.items()
     }
     snapshot._dag_feasibility_model = model._dag_feasibility_model
+    snapshot._latent_model = model._latent_model
     return snapshot
 
 
@@ -541,6 +542,32 @@ def _derive_seed(base_seed: int, node_name: str, purpose: str) -> int:
     """
     payload = f"{base_seed}:{node_name}:{purpose}".encode()
     return int.from_bytes(hashlib.sha256(payload).digest()[:4], "big")
+
+
+def _latent_path_noise(
+    path_seeds: Tensor,
+    node_name: str,
+    reference: Tensor,
+) -> Tensor:
+    """Draw fixed standard-normal sidecar noise per path and node seed.
+
+    Args:
+        path_seeds: One local path seed per network path.
+        node_name: The node whose transition noise is drawn.
+        reference: Tensor supplying device and dtype for the noise.
+
+    Returns:
+        One standard-normal noise value per path.
+    """
+    import torch
+
+    rows = []
+    for seed in path_seeds.tolist():
+        generator = torch.Generator().manual_seed(
+            _derive_seed(int(seed), node_name, "latent-state")
+        )
+        rows.append(torch.randn((), generator=generator, dtype=torch.double))
+    return torch.stack(rows).to(dtype=reference.dtype, device=reference.device)
 
 
 def _sample_node_posterior(
@@ -1168,6 +1195,7 @@ def _propagate_network_samples(
     """
     import torch
 
+    latent = model._latent_model
     full_index = model._full_comp_rep_index
     layouts: dict[
         str,
@@ -1217,6 +1245,9 @@ def _propagate_network_samples(
         n_paths = len(path_seeds)
         path_inputs = X.unsqueeze(0).expand(n_paths, *X.shape)
         samples: dict[str, Tensor] = {}
+        standardized_samples: dict[str, Tensor] = {}
+        node_prior_states: dict[str, Tensor] = {}
+        output_prior_means: dict[str, Tensor] = {}
         success_weights = X.new_ones((n_paths, *X.shape[:-1]))
         for node_index, node_name in enumerate(model._node_names):
             node = model.dag.node_by_name[node_name]
@@ -1236,6 +1267,29 @@ def _propagate_network_samples(
                 features[column] = samples[owner_name][
                     ..., output_index : output_index + 1
                 ].to(X)
+            if latent is not None:
+                latent_columns = latent.latent_columns(node_name)
+                noise = (
+                    _latent_path_noise(
+                        path_seeds[:, node_index],
+                        node_name,
+                        X,
+                    )
+                    if latent_columns
+                    else None
+                )
+                state_prior, output_prior, latent_features = latent.make_path_features(
+                    node_name,
+                    features,
+                    node_prior_states,
+                    standardized_samples,
+                    output_prior_means,
+                    path_inputs,
+                    noise,
+                )
+                node_prior_states[node_name] = state_prior
+                output_prior_means[node_name] = output_prior
+                features.update(latent_features)
             if node.loop_block is not None:
                 samples[node_name] = _solve_loop_block_path(
                     model,
@@ -1286,6 +1340,11 @@ def _propagate_network_samples(
                     inputs_include_paths=bool(output_columns),
                     posterior=posterior,
                     _sampling_cache=_sampling_cache,
+                )
+            if latent is not None:
+                standardized_samples[node_name] = latent.normalize_output(
+                    node_name,
+                    samples[node_name][..., 0],
                 )
         paths.append(
             torch.cat([samples[name] for name in model.dag.final_nodes], dim=-1)

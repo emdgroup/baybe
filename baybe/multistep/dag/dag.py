@@ -30,7 +30,7 @@ from baybe.serialization import SerialMixin, converter
 from baybe.targets.base import Target
 from baybe.utils.basic import refers_to, to_tuple
 
-from .._columns import RESERVED_COLUMNS
+from .._columns import LATENT_STATE_COLUMN, RESERVED_COLUMNS
 from .context import MultiStepContext
 from .node import MultiStepNode
 
@@ -133,6 +133,57 @@ class MultiStepDAG(SerialMixin):
     outputs and their order are unchanged; the objective selects its targets via
     :attr:`objective_output_indices`.
     """
+
+    use_latent_state: bool = field(
+        default=False, validator=instance_of(bool), kw_only=True
+    )
+    """Whether to fit one scalar latent state per DAG node.
+
+    When enabled, the DAG must be acyclic, contain scalar-output nodes and at least
+    one parent-child edge, and contain no loop blocks. Feasibility conditions are
+    supported and failed measurements enter training according to each node's
+    ``infeasible_measurement_mode``. Non-root node models receive the inferred state
+    as one causal feature; the default keeps existing behavior unchanged.
+    """
+
+    @use_latent_state.validator
+    def _validate_use_latent_state(self, _attribute: Any, value: bool) -> None:
+        """Validate the opt-in latent-state topology and feature-name collisions."""
+        if not value:
+            return
+        order = self.topological_order
+        if len(order) < 2:
+            raise IncompatibilityError(
+                "Latent states require a DAG with at least two nodes."
+            )
+        if any(node.loop_block is not None for node in self.nodes):
+            raise IncompatibilityError(
+                "Latent states are not supported for DAGs containing loop blocks."
+            )
+        if any(len(node.output_names) != 1 for node in self.nodes):
+            raise IncompatibilityError(
+                "Latent states currently require scalar-output nodes."
+            )
+        if not any(self.parents_of(name) for name in order):
+            raise IncompatibilityError(
+                "Latent states require at least one parent-child edge."
+            )
+        names = (
+            set(self.parameter_by_name)
+            | {output for node in self.nodes for output in node.output_names}
+            | {
+                column
+                for node in self.nodes
+                for column in self.context.input_names(node)
+            }
+            | set(RESERVED_COLUMNS)
+        )
+        collisions = sorted(names & {LATENT_STATE_COLUMN})
+        if collisions:
+            raise IncompatibilityError(
+                "Configured names collide with generated latent-state features: "
+                f"{collisions}."
+            )
 
     @context.validator
     def _validate_context(self, _attribute, value):  # noqa: DOC101, DOC103
@@ -792,6 +843,7 @@ _dag_unstructure_hook = cattrs.gen.make_dict_unstructure_fn(
     MultiStepDAG,
     converter,
     allow_partial_leaf_objective=cattrs.gen.override(omit_if_default=True),
+    use_latent_state=cattrs.gen.override(omit_if_default=True),
 )
 converter.register_unstructure_hook(MultiStepDAG, _dag_unstructure_hook)
 converter.register_structure_hook(MultiStepDAG, _structure_multistep_dag)

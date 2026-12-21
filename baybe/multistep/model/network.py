@@ -36,7 +36,7 @@ from .._columns import (
     FEASIBILITY_LABEL,
     MEASUREMENT_ID,
 )
-from ..dag import MultiStepDAG, MultiStepLoopComponent, MultiStepNode
+from ..dag import MultiStepContext, MultiStepDAG, MultiStepLoopComponent, MultiStepNode
 from ..data import (
     _combine_feasibility_labels,
     _extract_feasibility_values,
@@ -44,6 +44,11 @@ from ..data import (
     _make_local_fit_context,
     _validate_finite_input,
     _validate_node_inputs,
+)
+from ..latent import (
+    _latent_columns_for_node,
+    _LatentStateModel,
+    _prepare_latent_node_frames,
 )
 from ..layout import (
     _ConfigurationSpace,
@@ -55,6 +60,7 @@ from .fitting import (
     _condition_node_model,
     _conditioned_output_names,
     _interval_probability,
+    _make_complete_row_node_frames,
     _make_feasibility_searchspace,
     _make_grouped_folds,
     _make_local_surrogate,
@@ -89,6 +95,20 @@ if TYPE_CHECKING:
 else:
     _ModelBase = object
     _PosteriorBase = object
+
+
+def _make_node_fit_context(
+    context: MultiStepContext,
+    node: MultiStepNode,
+    frame: pd.DataFrame,
+    latent_columns: tuple[str, ...],
+) -> _FitInputContext:
+    """Create a local fit context while keeping legacy three-argument overrides."""
+    if latent_columns:
+        return _make_local_fit_context(
+            context, node, frame, latent_columns=latent_columns
+        )
+    return _make_local_fit_context(context, node, frame)
 
 
 def _make_loop_component_node(
@@ -202,6 +222,9 @@ class _MultiStepModelBase(_ModelBase):
     )
     """Classifier predicting joint feasibility from a complete DAG configuration."""
 
+    _latent_model: _LatentStateModel | None = field(init=False, default=None, eq=False)
+    """Frozen hidden-state sidecar for latent-enabled chain DAGs."""
+
     _node_names: tuple[str, ...] = field(init=False)
     """The node names in topological order."""
 
@@ -250,6 +273,11 @@ class _MultiStepModelBase(_ModelBase):
             num_network_samples=num_network_samples,
             sampling_seed=sampling_seed,
         )
+        if dag.use_latent_state:
+            raise IncompatibilityError(
+                "Latent-enabled DAGs require the multi-step fitting API so that the "
+                "sidecar can be fitted and frozen."
+            )
         if any(node.loop_block is not None for node in dag.nodes):
             raise IncompatibilityError(
                 "Loop blocks require component-specific fitted models; use the "
@@ -271,6 +299,7 @@ class _MultiStepModelBase(_ModelBase):
         feasibility_models: Mapping[str, _MultiStepGPClassifier] | None = None,
         feasibility_feature_names: Mapping[str, Mapping[str, str]] | None = None,
         dag_feasibility_model: _MultiStepGPClassifier | None = None,
+        latent_model: _LatentStateModel | None = None,
     ) -> None:
         """Publish a new fitted-model context atomically.
 
@@ -287,6 +316,7 @@ class _MultiStepModelBase(_ModelBase):
             feasibility_feature_names: Output-probability feature layout for each
                 fitted classifier.
             dag_feasibility_model: Optional classifier for the global success event.
+            latent_model: Optional frozen hidden-state sidecar for the DAG.
 
         Raises:
             IncompatibilityError: If a model or surrogate belongs to an unknown
@@ -416,6 +446,7 @@ class _MultiStepModelBase(_ModelBase):
 
         self._node_models = dict(node_models)
         self._loop_component_models = loop_component_models
+        self._latent_model = latent_model
         self._has_fixed_path_models = False
         self._node_surrogates = {
             name: dict(surrogates) for name, surrogates in node_surrogates.items()
@@ -557,18 +588,7 @@ class _MultiStepModelBase(_ModelBase):
         searchspace = _validate_network_fit_context(self.dag, searchspace, objective)
         validate_network_measurements(self.dag, searchspace, objective, measurements)
 
-        def local_frame(node: MultiStepNode) -> pd.DataFrame:
-            """Project a consistent complete row onto the configured history."""
-            frame = measurements[[parameter.name for parameter in node.inputs]].copy()
-            for feature in self.dag.context._features(node):
-                frame[feature.name] = measurements[feature.source]
-            return frame
-
-        node_frames = {}
-        for node in self.dag.nodes:
-            frame = local_frame(node)
-            frame[list(node.output_names)] = measurements[list(node.output_names)]
-            node_frames[node.name] = frame
+        node_frames = _make_complete_row_node_frames(self.dag, measurements)
         measurement_ids = list(range(len(measurements)))
         experiment_ids = (
             measurements[EXPERIMENT_ID].tolist()
@@ -586,8 +606,7 @@ class _MultiStepModelBase(_ModelBase):
                     if condition.column not in node.output_names
                 )
             )
-            raw = local_frame(node)
-            raw[list(node.output_names)] = measurements[list(node.output_names)]
+            raw = node_frames[node.name].copy()
             for column in auxiliary:
                 raw[column] = measurements[column] if column in measurements else pd.NA
             labels = _extract_feasibility_values(node, raw)
@@ -675,16 +694,22 @@ class _MultiStepModelBase(_ModelBase):
             The independently fitted model copy.
 
         """
-        measurement_columns = tuple(
-            dict.fromkeys((*self.dag.context.input_names(node), label))
-        )
-        measurements = frame[list(measurement_columns)].copy()
         if fit_searchspace is None:
             fit_searchspace = _make_local_fit_context(
                 self.dag.context,
                 node,
-                measurements,
+                frame[list(self.dag.context.input_names(node))],
             )
+        measurement_columns = tuple(
+            dict.fromkeys(
+                (
+                    *self.dag.context.input_names(node),
+                    *fit_searchspace.parameter_names,
+                    label,
+                )
+            )
+        )
+        measurements = frame[list(measurement_columns)].copy()
         return _make_local_surrogate(
             node,
             fit_searchspace,
@@ -822,6 +847,11 @@ class _MultiStepModelBase(_ModelBase):
                     raise IncompatibilityError(
                         f"Node '{node.name}' needs an output model to calculate "
                         "propagated feasibility features."
+                    )
+                if _latent_columns_for_node(self.dag, node.name):
+                    raise IncompatibilityError(
+                        "Propagated feasibility features require latent state inputs "
+                        f"and are not supported for node '{node.name}'."
                     )
                 import torch
 
@@ -1010,10 +1040,13 @@ class _MultiStepModelBase(_ModelBase):
                         template = retained.get(output_name, component.surrogate_model)
                         _validate_layout_surrogate(template, component_layout)
                 continue
-            layouts[node_name] = _make_local_fit_context(
+            input_names = self.dag.context.input_names(node)
+            latent_columns = _latent_columns_for_node(self.dag, node_name)
+            layouts[node_name] = _make_node_fit_context(
                 self.dag.context,
                 node,
-                frame[list(self.dag.context.input_names(node))],
+                frame[[*input_names, *latent_columns]],
+                latent_columns,
             )
         for node_name, frame in feasibility_frames.items():
             if node_name in layouts:
@@ -1155,6 +1188,12 @@ class _MultiStepModelBase(_ModelBase):
             raise ModelNotTrainedError(
                 "No output training data was provided for nodes "
                 f"{sorted(missing_nodes)}."
+            )
+
+        latent_model: _LatentStateModel | None = None
+        if self.dag.use_latent_state:
+            node_frames, latent_model = _prepare_latent_node_frames(
+                self.dag, node_frames
             )
 
         new_models: dict[str, Model] = {}
@@ -1325,7 +1364,10 @@ class _MultiStepModelBase(_ModelBase):
                 n_present = present.sum()
                 if n_present < 1:
                     too_few_outputs.append((output_name, n_present))
-                columns = list(dict.fromkeys((*input_names, output_name)))
+                latent_columns = _latent_columns_for_node(self.dag, node_name)
+                columns = list(
+                    dict.fromkeys((*input_names, *latent_columns, output_name))
+                )
                 per_output_frames[output_name] = frame.loc[present, columns].copy()
             if too_few_outputs and not allow_partial:
                 output_name, count = too_few_outputs[0]
@@ -1337,10 +1379,13 @@ class _MultiStepModelBase(_ModelBase):
                 continue
             output_frames[node_name] = per_output_frames
             if node.loop_block is None:
-                fit_searchspaces[node_name] = _make_local_fit_context(
+                input_names = self.dag.context.input_names(node)
+                latent_columns = _latent_columns_for_node(self.dag, node_name)
+                fit_searchspaces[node_name] = _make_node_fit_context(
                     self.dag.context,
                     node,
-                    frame[list(self.dag.context.input_names(node))],
+                    frame[[*input_names, *latent_columns]],
+                    latent_columns,
                 )
             else:
                 for component in node.loop_block.components:
@@ -1443,6 +1488,7 @@ class _MultiStepModelBase(_ModelBase):
             feasibility_models=new_feasibility,
             feasibility_feature_names=new_feasibility_feature_names,
             dag_feasibility_model=new_dag_feasibility,
+            latent_model=latent_model,
         )
 
     def _fit_node_data_with_priors(
@@ -1564,6 +1610,11 @@ class _MultiStepModelBase(_ModelBase):
             raise ModelNotTrainedError(
                 f"Node '{node_name}' lacks an output model needed to calculate its "
                 "feasibility features."
+            )
+        if _latent_columns_for_node(self.dag, node_name):
+            raise IncompatibilityError(
+                "Feasibility prediction from local inputs without latent state "
+                f"features is not supported for node '{node_name}'."
             )
         fit_context = self._get_node_surrogate_searchspace(node_name)
         if fit_context is None:
@@ -1769,7 +1820,17 @@ class _MultiStepModelBase(_ModelBase):
             for column in fit_context.comp_rep_columns
             if column not in feature_names.values()
         )
-        if len(base_columns) != inputs_comp.shape[-1]:
+        source_columns = (
+            self.get_node_model_columns(node_name)
+            if node_name in self._node_models
+            else base_columns
+        )
+        if not set(base_columns).issubset(source_columns):
+            raise IncompatibilityError(
+                f"The fitted input columns for node '{node_name}' do not match its "
+                "classifier feature layout."
+            )
+        if len(source_columns) != inputs_comp.shape[-1]:
             raise IncompatibilityError(
                 f"The fitted input layout for node '{node_name}' is incompatible with "
                 f"candidate shape {tuple(inputs_comp.shape)}."
@@ -1791,22 +1852,7 @@ class _MultiStepModelBase(_ModelBase):
                     f"Could not calculate output-posterior feasibility features for "
                     f"node '{node_name}': {ex}"
                 ) from ex
-            ordered_features = [
-                output_features[output_name] for output_name in feature_names
-            ]
-            classifier_inputs = torch.cat([inputs_comp, *ordered_features], dim=-1)
-
-        source_columns = (
-            self.get_node_model_columns(node_name)
-            if node_name in self._node_models
-            else base_columns
-        )
         source_indices = {column: index for index, column in enumerate(source_columns)}
-        if set(source_indices) != set(base_columns):
-            raise IncompatibilityError(
-                f"The fitted input columns for node '{node_name}' do not match its "
-                "classifier feature layout."
-            )
         feature_to_output = {
             feature_name: output_name
             for output_name, feature_name in feature_names.items()
@@ -2257,6 +2303,11 @@ class _MultiStepModelBase(_ModelBase):
         from botorch.settings import propagate_grads
         from gpytorch.settings import fast_pred_var
 
+        if self._latent_model is not None:
+            raise IncompatibilityError(
+                "Fantasies are not supported together with latent states because "
+                "sampled observations do not update the sidecar state."
+            )
         node_model = self.get_node_model(node.name)
         if not hasattr(node_model, "condition_on_observations"):
             raise IncompatibilityError(
@@ -2340,6 +2391,11 @@ class _MultiStepModelBase(_ModelBase):
         """
         if node_name not in self.dag.node_by_name:
             raise IncompatibilityError(f"Node '{node_name}' is not part of the DAG.")
+        if self._latent_model is not None:
+            raise IncompatibilityError(
+                "Pending node observations are not supported together with latent "
+                "states."
+            )
         if inputs.dim() != 3 or inputs.shape[-2] != 1:
             raise IncompatibilityError(
                 f"Pending inputs of node '{node_name}' must have shape "
@@ -2400,6 +2456,11 @@ class _MultiStepModelBase(_ModelBase):
         """
         if not observations:
             return self
+        if self._latent_model is not None:
+            raise IncompatibilityError(
+                "Conditioning on hypothetical node observations is not supported "
+                "together with latent states."
+            )
 
         node_models = dict(self._node_models)
         for name, (inputs, outputs) in observations.items():
@@ -2488,6 +2549,10 @@ class _MultiStepModelBase(_ModelBase):
         """
         if not pending:
             return (self,)
+        if getattr(self, "_latent_model", None) is not None:
+            raise IncompatibilityError(
+                "Pending actions are not supported together with latent states."
+            )
 
         grouped: dict[str, list[_PendingAction]] = {}
         for action in pending:
@@ -2591,6 +2656,11 @@ class _MultiStepModelBase(_ModelBase):
             IncompatibilityError: If the fitted surrogate is unavailable or the
                 transformed inputs are inconsistent with the node model.
         """
+        if self._latent_model is not None:
+            raise IncompatibilityError(
+                "Local inputs without latent state features cannot be transformed "
+                "for a latent-enabled network."
+            )
         node_model = self.get_node_model(node_name)
         fit_context = self._get_node_surrogate_searchspace(node_name)
         if fit_context is None:

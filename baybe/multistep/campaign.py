@@ -974,7 +974,7 @@ class MultiStepCampaign(SerialMixin):
             )
         return self.register_configuration(configuration)
 
-    def recommend_configuration(
+    def recommend_configuration(  # noqa: DOC502
         self,
         *,
         sampling_seed: int,
@@ -1845,8 +1845,21 @@ class MultiStepCampaign(SerialMixin):
             for node in self.dag.nodes
             if node.feasibility_conditions
         }
+        latent_columns_by_node = {}
+        if self.dag.use_latent_state:
+            from .latent import _latent_columns_for_node
+
+            latent_columns_by_node = {
+                node.name: _latent_columns_for_node(self.dag, node.name)
+                for node in self.dag.nodes
+            }
         input_frames = {
-            node.name: pd.DataFrame(columns=list(self.dag.context.input_names(node)))
+            node.name: pd.DataFrame(
+                columns=[
+                    *self.dag.context.input_names(node),
+                    *latent_columns_by_node.get(node.name, ()),
+                ]
+            )
             for node in self.dag.nodes
         }
         model._validate_layout_fit(
@@ -1862,11 +1875,17 @@ class MultiStepCampaign(SerialMixin):
             )
         else:
             propagated_inputs = None
-        model._fit_node_data_with_priors(
-            {
+        if self.dag.use_latent_state:
+            node_frames = self.data.latent_training_frames(
+                self.dag, execution_mode=self.execution_mode
+            )
+        else:
+            node_frames = {
                 node.name: self.data.node_training_data(self.dag, node.name)
                 for node in self.dag.nodes
-            },
+            }
+        model._fit_node_data_with_priors(
+            node_frames,
             feasibility_frames=feasibility_frames,
             propagated_feasibility_inputs=propagated_inputs,
             dag_feasibility_frame=(

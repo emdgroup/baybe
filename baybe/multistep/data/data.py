@@ -1164,29 +1164,15 @@ class MultiStepData(SerialMixin):
                     )
                 seen_pending.append(action)
 
-    def node_training_data(self, dag: MultiStepDAG, node: str) -> pd.DataFrame:
-        """Return the output-regression training view for one node.
-
-        The stored observations are never modified. Failed observations enter the
-        view according to the node's configured
-        :class:`~baybe.recommenders.pure.experimental_feasibility.InfeasibleMeasurementMode`.
-
-        Args:
-            dag: The DAG topology.
-            node: The node name.
-
-        Returns:
-            One row per accepted training observation with columns for the node's
-            own parameters, configured history, and the observed or imputed output.
-
-        Raises:
-            IncompatibilityError: If ``DUMMY`` lacks a value or ``PREDICTED_MEAN``
-                cannot be computed from the successful observations.
-        """
+    def _node_training_records(
+        self, dag: MultiStepDAG, node: str
+    ) -> list[tuple[int, dict[str, Any]]]:
+        """Return mode-adjusted training rows paired with measurement indices."""
         node_object = _get_node(dag, node)
-        columns = [*dag.context.input_names(node_object), *node_object.output_names]
-        records: list[tuple[dict[str, Any], bool | Any, dict[str, float | None]]] = []
-        for measurement in self.measurements:
+        records: list[
+            tuple[int, dict[str, Any], bool | Any, dict[str, float | None]]
+        ] = []
+        for index, measurement in enumerate(self.measurements):
             if measurement.node != node:
                 continue
             values = {
@@ -1199,39 +1185,41 @@ class MultiStepData(SerialMixin):
                 successful = pd.NA
             records.append(
                 (
+                    index,
                     dict(measurement.inputs),
                     successful,
                     _get_output_values(node_object, measurement),
                 )
             )
         if not records:
-            return pd.DataFrame(columns=columns)
+            return []
 
         mode = node_object.infeasible_measurement_mode
         successes = [
-            (inputs, outputs)
-            for inputs, successful, outputs in records
+            (index, inputs, outputs)
+            for index, inputs, successful, outputs in records
             if successful is True
         ]
         failures = [
-            (inputs, outputs)
-            for inputs, successful, outputs in records
+            (index, inputs, outputs)
+            for index, inputs, successful, outputs in records
             if successful is False
         ]
         unknowns = [
-            (inputs, outputs)
-            for inputs, successful, outputs in records
+            (index, inputs, outputs)
+            for index, inputs, successful, outputs in records
             if pd.isna(successful)
         ]
 
         if mode is InfeasibleMeasurementMode.OBSERVED:
-            rows = [
-                {**inputs, **outputs}
-                for inputs, outputs in (*successes, *unknowns, *failures)
+            selected = [
+                (index, {**inputs, **outputs})
+                for index, inputs, outputs in (*successes, *unknowns, *failures)
             ]
         elif mode is InfeasibleMeasurementMode.EXCLUDE:
-            rows = [
-                {**inputs, **outputs} for inputs, outputs in (*successes, *unknowns)
+            selected = [
+                (index, {**inputs, **outputs})
+                for index, inputs, outputs in (*successes, *unknowns)
             ]
         elif mode is InfeasibleMeasurementMode.DUMMY:
             dummy = node_object.infeasible_dummy_value
@@ -1246,25 +1234,212 @@ class MultiStepData(SerialMixin):
                 if isinstance(dummy, Mapping)
                 else {node_object.output_names[0]: dummy}
             )
-            rows = [
-                {**inputs, **outputs} for inputs, outputs in (*successes, *unknowns)
-            ] + [{**inputs, **dummy_values} for inputs, _ in failures]
+            selected = [
+                (index, {**inputs, **outputs})
+                for index, inputs, outputs in (*successes, *unknowns)
+            ] + [(index, {**inputs, **dummy_values}) for index, inputs, _ in failures]
         else:
             assert mode is InfeasibleMeasurementMode.PREDICTED_MEAN
-            rows = [
-                {**inputs, **outputs} for inputs, outputs in (*successes, *unknowns)
+            selected = [
+                (index, {**inputs, **outputs})
+                for index, inputs, outputs in (*successes, *unknowns)
             ]
             if failures:
-                rows.extend(
-                    _predicted_mean_rows(
-                        dag,
-                        node_object,
-                        successes,
-                        [inputs for inputs, _ in failures],
-                    )
+                predicted = _predicted_mean_rows(
+                    dag,
+                    node_object,
+                    [(inputs, outputs) for _, inputs, outputs in successes],
+                    [inputs for _, inputs, _ in failures],
                 )
+                selected.extend(
+                    (index, row) for (index, _, _), row in zip(failures, predicted)
+                )
+        return selected
 
+    def node_training_data(self, dag: MultiStepDAG, node: str) -> pd.DataFrame:
+        """Return the output-regression training view for one node.
+
+        The stored observations are never modified. Failed observations enter the
+        view according to the node's configured
+        :class:`~baybe.recommenders.pure.experimental_feasibility.InfeasibleMeasurementMode`.
+
+        Args:
+            dag: The DAG topology.
+            node: The node name.
+
+        Returns:
+            One row per accepted training observation with columns for the node's
+            own parameters, configured history, and the observed or imputed output.
+        """
+        node_object = _get_node(dag, node)
+        columns = [*dag.context.input_names(node_object), *node_object.output_names]
+        rows = [row for _, row in self._node_training_records(dag, node)]
         return pd.DataFrame(rows, columns=columns)
+
+    def latent_training_frames(
+        self,
+        dag: MultiStepDAG,
+        *,
+        execution_mode: ExecutionMode = "process",
+    ) -> dict[str, pd.DataFrame]:
+        """Assemble aligned latent-sidecar training frames from real lineage.
+
+        Each row represents one process experiment or functional trajectory. Node
+        outputs enter the aligned frames according to each node's configured
+        :class:`~baybe.recommenders.pure.experimental_feasibility.InfeasibleMeasurementMode`;
+        excluded, failed-without-output, and unexecuted nodes carry NaN outputs.
+        Missing local inputs of unexecuted nodes are filled with valid placeholders
+        so the aligned frame remains a valid local-model frame.
+
+        Args:
+            dag: The DAG topology.
+            execution_mode: Whether parent relationships are taken from process
+                experiments or composed from real references across experiments.
+
+        Returns:
+            One aligned frame per node, each with the same row order and columns
+            matching the node's local model inputs and outputs.
+
+        Raises:
+            IncompatibilityError: If the execution mode is unknown, a trajectory
+                references an unknown node, or ``DUMMY``/``PREDICTED_MEAN`` cannot
+                supply a configured failure output.
+        """
+        node_names = dag.topological_order
+        node_objects = {name: dag.node_by_name[name] for name in node_names}
+        input_names = {
+            name: dag.context.input_names(node_objects[name]) for name in node_names
+        }
+        columns = {
+            name: [*input_names[name], *node_objects[name].output_names]
+            for name in node_names
+        }
+        mode_rows = {
+            node.name: dict(self._node_training_records(dag, node.name))
+            for node in dag.nodes
+        }
+        bindings_list: list[dict[str, int]] = []
+        base_rows: dict[str, list[dict[str, Any]]] = {name: [] for name in node_names}
+        if execution_mode == "process":
+            experiment_ids = dict.fromkeys(self._contexts)
+            for measurement in self.measurements:
+                if measurement.experiment_id is not None:
+                    experiment_ids.setdefault(measurement.experiment_id, None)
+            for experiment_id in experiment_ids:
+                context = self._contexts.get(experiment_id)
+                bindings = (
+                    dict(context.bindings)
+                    if context is not None
+                    else self.experiment_bindings(experiment_id)
+                )
+                if not bindings:
+                    continue
+                mapping: dict[str, int] = {}
+                for node_name, ref in bindings.items():
+                    self.get_evaluation(dag, ref)
+                    mapping[node_name] = ref.index
+                bindings_list.append(mapping)
+        elif execution_mode == "functional":
+            complete = self.complete_measurement_frame(dag, execution_mode="functional")
+            for _, complete_row in complete.iterrows():
+                for node in dag.nodes:
+                    record: dict[str, Any] = {}
+                    for parameter in node.inputs:
+                        record[parameter.name] = complete_row[parameter.name]
+                    for feature in dag.context._features(node):
+                        if feature.source not in complete:
+                            raise IncompatibilityError(
+                                f"Node '{node.name}' history feature "
+                                f"'{feature.name}' refers to missing column "
+                                f"'{feature.source}'."
+                            )
+                        record[feature.name] = complete_row[feature.source]
+                    for output_name in node.output_names:
+                        record[output_name] = complete_row[output_name]
+                    base_rows[node.name].append(record)
+            seen_bindings: set[tuple[tuple[str, int], ...]] = set()
+            for index, measurement in enumerate(self.measurements):
+                if (
+                    _get_feasibility_label(node_objects[measurement.node], measurement)
+                    is not False
+                ):
+                    continue
+                mapping = {}
+                conflict = False
+
+                def collect(ref: _EvaluationRef) -> None:
+                    """Collect a failed node and its recursively referenced parents."""
+                    nonlocal conflict
+                    referenced = self.get_evaluation(dag, ref)
+                    previous = mapping.get(referenced.node)
+                    if previous is not None and previous != ref.index:
+                        conflict = True
+                        return
+                    mapping[referenced.node] = ref.index
+                    for parent_ref in referenced.parent_refs.values():
+                        collect(parent_ref)
+
+                collect(_EvaluationRef(index=index, node=measurement.node))
+                if conflict:
+                    continue
+                key = tuple(sorted(mapping.items()))
+                if key in seen_bindings:
+                    continue
+                seen_bindings.add(key)
+                bindings_list.append(mapping)
+        else:
+            raise IncompatibilityError(f"Unknown execution mode: {execution_mode!r}.")
+
+        fallback_values: dict[str, dict[str, Any]] = {}
+        for name in node_names:
+            defaults = _default_node_inputs(dag, node_objects[name])
+            for measurement in self.measurements:
+                if measurement.node != name:
+                    continue
+                for column in input_names[name]:
+                    if column in measurement.inputs and not _is_missing_value(
+                        measurement.inputs[column]
+                    ):
+                        defaults[column] = measurement.inputs[column]
+            fallback_values[name] = defaults
+
+        records_by_node: dict[str, list[dict[str, Any]]] = {
+            name: list(base_rows[name]) for name in node_names
+        }
+        for mapping in bindings_list:
+            for name in node_names:
+                node = node_objects[name]
+                row: dict[str, Any] = {}
+                measurement_index = mapping.get(name)
+                if measurement_index is None:
+                    for column in input_names[name]:
+                        row[column] = fallback_values[name][column]
+                    for output_name in node.output_names:
+                        row[output_name] = np.nan
+                else:
+                    measurement = self.measurements[measurement_index]
+                    for column in input_names[name]:
+                        value = measurement.inputs.get(column)
+                        row[column] = (
+                            fallback_values[name][column]
+                            if _is_missing_value(value)
+                            else value
+                        )
+                    mode_row = mode_rows[name].get(measurement_index)
+                    for output_name in node.output_names:
+                        value = None if mode_row is None else mode_row.get(output_name)
+                        row[output_name] = np.nan if _is_missing_value(value) else value
+                records_by_node[name].append(row)
+
+        result: dict[str, pd.DataFrame] = {}
+        for name in node_names:
+            rows = records_by_node[name]
+            result[name] = (
+                pd.DataFrame(rows, columns=columns[name])
+                if rows
+                else pd.DataFrame(columns=columns[name])
+            )
+        return result
 
     def node_feasibility_training_data(
         self, dag: MultiStepDAG, node: str
@@ -2084,36 +2259,67 @@ def _parent_inputs_match(
     return True
 
 
-def _make_local_parameters(
-    context: MultiStepContext, node: MultiStepNode, frame: pd.DataFrame
-) -> list[Parameter]:
-    """Create the local parameter definitions of a node fit context."""
+def _make_local_continuous_parameter(
+    name: str,
+    frame: pd.DataFrame,
+    node: MultiStepNode,
+    *,
+    require_finite: bool = False,
+) -> Parameter:
+    """Create one continuous local feature parameter with padded bounds."""
     from baybe.parameters.numerical import NumericalContinuousParameter
 
-    parent_parameters: list[NumericalContinuousParameter] = []
-    for name in (
-        feature.name for feature in context._features(node) if feature.parameter is None
-    ):
-        if frame.empty:
-            lower, upper = 0.0, 1.0
-        else:
-            values = frame[name].to_numpy(dtype=float)
-            lower = float(np.min(values))
-            upper = float(np.max(values))
-        if lower == upper:
-            delta = max(abs(lower) * 0.5, 1.0)
-            lower -= delta
-            upper += delta
-        parent_parameters.append(
-            NumericalContinuousParameter(name, bounds=(lower, upper))
+    if frame.empty:
+        lower, upper = 0.0, 1.0
+    else:
+        values = frame[name].to_numpy(dtype=float)
+        if require_finite and not np.isfinite(values).all():
+            raise IncompatibilityError(
+                f"Latent feature '{name}' of node '{node.name}' must be finite."
+            )
+        lower = float(np.min(values))
+        upper = float(np.max(values))
+    if lower == upper:
+        delta = max(abs(lower) * 0.5, 1.0)
+        lower -= delta
+        upper += delta
+    return NumericalContinuousParameter(name, bounds=(lower, upper))
+
+
+def _make_local_parameters(
+    context: MultiStepContext,
+    node: MultiStepNode,
+    frame: pd.DataFrame,
+    latent_columns: tuple[str, ...] = (),
+) -> list[Parameter]:
+    """Create the local parameter definitions of a node fit context."""
+    parent_parameters = [
+        _make_local_continuous_parameter(name, frame, node)
+        for name in (
+            feature.name
+            for feature in context._features(node)
+            if feature.parameter is None
         )
-    return [*context._parameters(node), *parent_parameters]
+    ]
+    latent_parameters = []
+    for name in latent_columns:
+        if name not in frame:
+            raise IncompatibilityError(
+                f"Local training data for node '{node.name}' is missing latent "
+                f"feature '{name}'."
+            )
+        latent_parameters.append(
+            _make_local_continuous_parameter(name, frame, node, require_finite=True)
+        )
+    return [*context._parameters(node), *parent_parameters, *latent_parameters]
 
 
 def _make_local_fit_context(
     context: MultiStepContext,
     node: MultiStepNode,
     frame: pd.DataFrame,
+    *,
+    latent_columns: tuple[str, ...] = (),
 ) -> _ConfigurationSpace:
     """Create the synthetic local fit context of a node.
 
@@ -2121,13 +2327,16 @@ def _make_local_fit_context(
         context: The configured history policy.
         node: The node whose model is fitted.
         frame: Local training data containing the configured history.
+        latent_columns: Optional latent feature columns appended to the local model
+            inputs.
 
     Returns:
-        The local input context covering own parameters and historical features.
+        The local input context covering own parameters, historical features, and
+        optional latent features.
     """
     from baybe.multistep.layout import _ConfigurationSpace
 
-    parameters = _make_local_parameters(context, node, frame)
+    parameters = _make_local_parameters(context, node, frame, latent_columns)
     if node.model_feature_columns is None:
         return _ConfigurationSpace.from_parameters(parameters)
 
@@ -2302,6 +2511,41 @@ def _validate_active_action_levels(
                 f"parameter '{parameter.name}', which is not an active level. "
                 f"Active levels: {list(parameter.active_values)}."
             )
+
+
+def _is_missing_value(value: Any) -> bool:
+    """Return whether a scalar input or output value is absent."""
+    if value is None or value is pd.NA:
+        return True
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _default_parameter_value(parameter: Parameter) -> Any:
+    """Return a valid representative raw value for one parameter."""
+    if isinstance(parameter, DiscreteParameter) and parameter.active_values:
+        return parameter.active_values[0]
+    bounds = getattr(parameter, "bounds", None)
+    if bounds is not None and hasattr(bounds, "to_tuple"):
+        lower, upper = bounds.to_tuple()
+        return (float(lower) + float(upper)) / 2.0
+    return 0.0
+
+
+def _default_node_inputs(dag: MultiStepDAG, node: MultiStepNode) -> dict[str, Any]:
+    """Build valid placeholder values for one node's complete local input."""
+    values = {
+        parameter.name: _default_parameter_value(parameter)
+        for parameter in dag.context._parameters(node)
+    }
+    for feature in dag.context._features(node):
+        if feature.parameter is None:
+            values[feature.name] = 0.0
+    for name in dag.context.input_names(node):
+        values.setdefault(name, 0.0)
+    return values
 
 
 def _validate_node_inputs(

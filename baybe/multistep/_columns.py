@@ -20,6 +20,9 @@ EXPERIMENT_GROUP = "__baybe_experiment_group"
 FEASIBILITY_FEATURE_PREFIX = "__baybe_feasibility_probability_"
 """Prefix for collision-free output-posterior features of the node classifier."""
 
+LATENT_STATE_COLUMN = "__baybe_latent_state"
+"""The single scalar latent-state feature supplied to each non-root node model."""
+
 STOCK_CAMPAIGN_COLUMNS = ("BatchNr", "FitNr")
 """Bookkeeping columns written by :class:`~baybe.campaign.Campaign`.
 

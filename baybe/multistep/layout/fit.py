@@ -334,7 +334,7 @@ def _fit_layout_surrogate(
                 ):
                     setattr(surrogate, attribute, None)
                 if hasattr(surrogate, "_model"):
-                    surrogate._model = None
+                    setattr(surrogate, "_model", None)
             raise
         return
     if objective._is_multi_model and not surrogate.supports_multi_output:
