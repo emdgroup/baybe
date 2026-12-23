@@ -691,6 +691,44 @@ def test_optimize_action_is_seeded_and_restores_ambient_torch_rng(monkeypatch):
     assert results[0] == pytest.approx(results[1])
 
 
+def test_optimize_action_limits_continuous_restarts_to_one_per_solve(monkeypatch):
+    import botorch.optim.optimize
+
+    node = MultiStepNode(
+        name="leaf",
+        output="y",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    model = _OptimizationModel(node)
+    context = multistep_direct._GainContext(
+        evaluate=lambda node_arg, inputs: 1.0 - (inputs[..., 0, 0] - 0.3) ** 2,
+        num_branches=1,
+        num_references=1,
+    )
+    original = botorch.optim.optimize.gen_candidates_scipy
+    batches = []
+
+    def record_batch(initial_conditions, *args, **kwargs):
+        batches.append(tuple(initial_conditions.shape))
+        return original(initial_conditions, *args, **kwargs)
+
+    monkeypatch.setattr(botorch.optim.optimize, "gen_candidates_scipy", record_batch)
+    action, _, _ = _optimize_test_action(
+        model,
+        context,
+        profile=TerminalSearchProfile(
+            num_network_samples=1,
+            sampling_seed=0,
+            raw_samples=8,
+            num_restarts=3,
+            tolerance=1e-6,
+        ),
+    )
+
+    assert action.inputs["x"] == pytest.approx(0.3, abs=1e-2)
+    assert batches == [(1, 1, 1), (1, 1, 1), (1, 1, 1)]
+
+
 def test_optimize_action_skips_botorch_without_free_dimensions(monkeypatch):
     import botorch.optim
 

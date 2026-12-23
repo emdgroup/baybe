@@ -733,7 +733,11 @@ def _optimize_action(
                             q=1,
                             num_restarts=profile.num_restarts,
                             raw_samples=profile.raw_samples,
-                            options={"maxiter": 200, "ftol": profile.tolerance},
+                            options={
+                                "maxiter": 200,
+                                "ftol": profile.tolerance,
+                                "batch_limit": 1,
+                            },
                         )
                     except (CandidateGenerationError, UnsupportedError) as ex:
                         raise IncompatibilityError(f"{description} failed.") from ex
