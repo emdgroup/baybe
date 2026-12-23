@@ -24,6 +24,7 @@ _SENSITIVE_KEY_PATTERNS = frozenset(
         "token",
         "password",
         "credential",
+        "credentials",
         "auth",
         "authorization",
         "bearer",
@@ -53,9 +54,10 @@ def find_secret_like_keys(args: Mapping[str, Any], /) -> tuple[str, ...]:
     """Find keys whose names suggest that their values may be sensitive.
 
     Keys are split into lowercase tokens at non-alphanumeric and camelCase boundaries.
-    Credential-like names such as ``api_key``, ``apiKey``, ``x-api-key``, and
-    ``OPENAI_API_TOKEN`` are detected, while plural token-counting arguments such as
-    ``max_tokens`` and words such as ``monkey`` are not.
+    Credential-like names such as ``api_key``, ``apiKey``, ``x-api-key``,
+    ``OPENAI_API_TOKEN``, and ``vertex_credentials`` are detected, while plural
+    token-counting arguments such as ``max_tokens`` and words such as ``monkey`` are
+    not.
 
     Args:
         args: The argument mapping to inspect.
