@@ -138,11 +138,13 @@ class MultiplicativeTransformation(Transformation):
         interval = Interval.create(interval)
         im1 = self.transformations[0].get_codomain(interval)
         im2 = self.transformations[1].get_codomain(interval)
+        # NOTE: A zero bound contributes a zero product even if the other bound is
+        #   infinite (avoiding 0 * inf = NaN), since zero times any finite value of
+        #   the other codomain is zero
         boundary_products = [
-            im1.lower * im2.lower,
-            im1.lower * im2.upper,
-            im1.upper * im2.lower,
-            im1.upper * im2.upper,
+            0.0 if 0.0 in (b1, b2) else b1 * b2
+            for b1 in im1.to_tuple()
+            for b2 in im2.to_tuple()
         ]
         return Interval(min(boundary_products), max(boundary_products))
 

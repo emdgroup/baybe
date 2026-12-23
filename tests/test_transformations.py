@@ -949,3 +949,42 @@ def test_multiplicative_transformation(tensor):
     assert comp1 == comp2
     assert torch.equal(comp1(tensor), expected)
     assert torch.equal(comp2(tensor), expected)
+
+
+@pytest.mark.parametrize(
+    ("t1", "t2", "bounds", "expected"),
+    [
+        param(
+            AbsoluteTransformation(),
+            IdentityTransformation(),
+            (-1, 2),
+            (-2, 4),
+            id="finite",
+        ),
+        param(
+            AbsoluteTransformation(),
+            IdentityTransformation(),
+            (None, None),
+            (None, None),
+            id="zero_times_unbounded",
+        ),
+        param(
+            IdentityTransformation(),
+            BellTransformation(),
+            (None, None),
+            (None, None),
+            id="unbounded_times_zero",
+        ),
+        param(
+            AbsoluteTransformation(),
+            AffineTransformation(factor=-1),
+            (0, None),
+            (None, 0),
+            id="zero_times_half_bounded",
+        ),
+    ],
+)
+def test_multiplicative_transformation_codomain(t1, t2, bounds, expected):
+    """The codomain of a product is computed correctly, also for unbounded factors."""
+    codomain = (t1 * t2).get_codomain(Interval.create(bounds))
+    assert codomain == Interval.create(expected)
