@@ -1120,6 +1120,54 @@ def test_fitted_local_inputs_accept_out_of_range_historical_feature():
     assert transformed[..., feature_index].item() == pytest.approx(100.0)
 
 
+@pytest.mark.parametrize(
+    ("history_values", "expected_history_bounds"),
+    [
+        pytest.param([0.5], (-0.5, 1.5), id="exactly_constant"),
+        pytest.param(
+            [0.5, 0.5000001],
+            (0.50000005 - 1.0, 0.50000005 + 1.0),
+            id="near_constant",
+        ),
+        pytest.param([0.5, 0.50001], (0.5, 0.50001), id="above_tolerance"),
+        pytest.param([], (0.0, 1.0), id="empty"),
+    ],
+)
+def test_local_history_bounds_expand_only_for_near_constant_spans(
+    history_values, expected_history_bounds
+):
+    """Only near-constant derived history spans receive widened local bounds."""
+    from baybe.multistep.data.data import _make_local_parameters
+
+    x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
+    x1 = NumericalContinuousParameter("x1", bounds=(0.0, 1.0))
+    parent = MultiStepNode(name="parent", output="parent_out", inputs=(x0,))
+    child = MultiStepNode(
+        name="child", output="child_out", inputs=(x1,), parents=(parent,)
+    )
+    dag = MultiStepDAG(
+        nodes=(parent, child),
+        objective=SingleTargetObjective(NumericalTarget("child_out")),
+    )
+    frame = pd.DataFrame(
+        {
+            "x1": [0.5] * len(history_values),
+            "parent_out": history_values,
+        }
+    )
+
+    parameters = _make_local_parameters(dag.context, child, frame)
+    by_name = {parameter.name: parameter for parameter in parameters}
+
+    child_bounds = by_name["x1"].bounds
+    assert (child_bounds.lower, child_bounds.upper) == (0.0, 1.0)
+    history_bounds = by_name["parent_out"].bounds
+    assert (
+        history_bounds.lower,
+        history_bounds.upper,
+    ) == pytest.approx(expected_history_bounds)
+
+
 def test_second_product_free_fit_copies_the_retained_surrogate():
     """A refit deep-copies the retained fitted surrogate instead of crashing."""
     from baybe.multistep.model import MultiStepModel

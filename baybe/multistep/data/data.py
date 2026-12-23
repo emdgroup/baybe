@@ -2269,6 +2269,7 @@ def _make_local_continuous_parameter(
     """Create one continuous local feature parameter with padded bounds."""
     from baybe.parameters.numerical import NumericalContinuousParameter
 
+<<<<<<< HEAD
     if frame.empty:
         lower, upper = 0.0, 1.0
     else:
@@ -2299,6 +2300,25 @@ def _make_local_parameters(
             feature.name
             for feature in context._features(node)
             if feature.parameter is None
+=======
+    parent_parameters: list[NumericalContinuousParameter] = []
+    for name in (
+        feature.name for feature in context._features(node) if feature.parameter is None
+    ):
+        if frame.empty:
+            lower, upper = 0.0, 1.0
+        else:
+            values = frame[name].to_numpy(dtype=float)
+            lower = float(np.min(values))
+            upper = float(np.max(values))
+        if abs(upper - lower) <= 1e-8 + 1e-5 * max(abs(lower), abs(upper)):
+            center = (lower + upper) / 2
+            delta = max(abs(center) * 0.5, 1.0)
+            lower = center - delta
+            upper = center + delta
+        parent_parameters.append(
+            NumericalContinuousParameter(name, bounds=(lower, upper))
+>>>>>>> 9d36fc043 (Stabilize near-constant derived history bounds)
         )
     ]
     latent_parameters = []
