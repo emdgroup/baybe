@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import gc
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from copy import deepcopy
 from functools import cached_property
 from itertools import product
@@ -772,9 +772,20 @@ class MultiStepCampaign(SerialMixin):
         return False
 
     def _configuration_continuation(
-        self, experiment_id: str
+        self, experiment_id: str, *, allow_concurrent_contexts: bool = False
     ) -> tuple[_Experiment, dict[str, Any]]:
-        """Validate an idle partial configuration and pin its measured parameters."""
+        """Validate an idle partial configuration and pin measured parameters.
+
+        Args:
+            experiment_id: The configuration to continue.
+            allow_concurrent_contexts: Whether another process context may remain open.
+
+        Returns:
+            The stored context and its already-measured parameter values.
+
+        Raises:
+            IncompatibilityError: If the context is invalid, active, or infeasible.
+        """
         self.data.validate(
             self.dag, numerical_measurements_must_be_within_tolerance=False
         )
@@ -807,7 +818,9 @@ class MultiStepCampaign(SerialMixin):
                     f"Feasibility of node '{node_name}' in configuration "
                     f"'{experiment_id}' is unknown or failed; execution is blocked."
                 )
-        if self._has_open_process_context(exclude_experiment_id=experiment_id):
+        if not allow_concurrent_contexts and self._has_open_process_context(
+            exclude_experiment_id=experiment_id
+        ):
             raise IncompatibilityError(
                 "A configuration cannot be continued while another process "
                 "context is open."
@@ -860,25 +873,37 @@ class MultiStepCampaign(SerialMixin):
             for experiment_id, context in self.data._contexts.items()
         )
 
-    def register_configuration(self, configuration: Mapping[str, Any]) -> pd.DataFrame:
+    def register_configuration(
+        self,
+        configuration: Mapping[str, Any],
+        *,
+        allow_concurrent_contexts: bool = False,
+    ) -> pd.DataFrame:
         """Reserve one complete parameter configuration without a local action.
 
         Args:
             configuration: Exactly the DAG's own parameter names and values.
+            allow_concurrent_contexts: Whether to allow another active process context.
 
         Returns:
             A one-row frame containing the new ``experiment_id`` and all own
             parameters in DAG declaration order.
         """
-        return self._register_configuration_batch((configuration,))
+        return self._register_configuration_batch(
+            (configuration,), allow_concurrent_contexts=allow_concurrent_contexts
+        )
 
     def _register_configuration_batch(
-        self, configurations: Sequence[Mapping[str, Any]]
+        self,
+        configurations: Sequence[Mapping[str, Any]],
+        *,
+        allow_concurrent_contexts: bool = False,
     ) -> pd.DataFrame:
         """Atomically reserve a nonempty batch of complete configurations.
 
         Args:
             configurations: Complete assignments for every DAG-owned parameter.
+            allow_concurrent_contexts: Whether to allow another active process context.
 
         Returns:
             One row per reserved configuration with its new experiment identifier.
@@ -890,7 +915,7 @@ class MultiStepCampaign(SerialMixin):
             ValueError: If the batch is empty.
         """
         self._validate_configuration_prerequisites()
-        if self._has_open_process_context():
+        if not allow_concurrent_contexts and self._has_open_process_context():
             raise IncompatibilityError(
                 "A new full configuration cannot start while another process "
                 "context is open."
@@ -931,7 +956,11 @@ class MultiStepCampaign(SerialMixin):
         return result
 
     def sample_configuration(
-        self, *, sampling_seed: int, experiment_id: str | None = None
+        self,
+        *,
+        sampling_seed: int,
+        experiment_id: str | None = None,
+        allow_concurrent_contexts: bool = False,
     ) -> pd.DataFrame:
         """Uniformly sample a complete configuration or its unmeasured parameters.
 
@@ -939,6 +968,7 @@ class MultiStepCampaign(SerialMixin):
             sampling_seed: Non-negative integer seed for the local sampler.
             experiment_id: Optional partial configuration to continue. Measured
                 parameters remain fixed and the process identity is retained.
+            allow_concurrent_contexts: Whether to allow another active process context.
 
         Returns:
             A one-row frame containing the new ``experiment_id`` and all own
@@ -951,7 +981,11 @@ class MultiStepCampaign(SerialMixin):
             ValueError: If ``sampling_seed`` is negative.
         """
         self._validate_configuration_prerequisites()
-        if experiment_id is None and self._has_open_process_context():
+        if (
+            experiment_id is None
+            and not allow_concurrent_contexts
+            and self._has_open_process_context()
+        ):
             raise IncompatibilityError(
                 "A new full configuration cannot start while another process "
                 "context is open."
@@ -961,7 +995,9 @@ class MultiStepCampaign(SerialMixin):
         context = None
         fixed: dict[str, Any] = {}
         if experiment_id is not None:
-            context, fixed = self._configuration_continuation(experiment_id)
+            context, fixed = self._configuration_continuation(
+                experiment_id, allow_concurrent_contexts=allow_concurrent_contexts
+            )
         configuration = cast(
             dict[str, Any],
             configuration_space.sample(sampling_seed=sampling_seed).iloc[0].to_dict(),
@@ -972,13 +1008,16 @@ class MultiStepCampaign(SerialMixin):
             return self._replace_configuration(
                 experiment_id, context, configuration, fixed
             )
-        return self.register_configuration(configuration)
+        return self.register_configuration(
+            configuration, allow_concurrent_contexts=allow_concurrent_contexts
+        )
 
     def recommend_configuration(  # noqa: DOC502
         self,
         *,
         sampling_seed: int,
         experiment_id: str | None = None,
+        allow_concurrent_contexts: bool = False,
     ) -> pd.DataFrame:
         """Recommend one complete configuration using the campaign's fixed settings.
 
@@ -989,6 +1028,7 @@ class MultiStepCampaign(SerialMixin):
         Args:
             sampling_seed: Nonnegative seed for acquisition and optimizer sampling.
             experiment_id: Existing configuration to continue, if any.
+            allow_concurrent_contexts: Whether to allow another active process context.
 
         Returns:
             One reserved complete configuration.
@@ -1004,6 +1044,7 @@ class MultiStepCampaign(SerialMixin):
         return self._recommend_configuration(
             sampling_seed=sampling_seed,
             experiment_id=experiment_id,
+            allow_concurrent_contexts=allow_concurrent_contexts,
         )
 
     def _recommend_configuration(
@@ -1011,6 +1052,7 @@ class MultiStepCampaign(SerialMixin):
         *,
         sampling_seed: int,
         experiment_id: str | None = None,
+        allow_concurrent_contexts: bool = False,
     ) -> pd.DataFrame:
         """Fit the network and reserve one complete configuration by acquisition.
 
@@ -1024,6 +1066,7 @@ class MultiStepCampaign(SerialMixin):
                 drive acquisition samples and optimizer randomness.
             experiment_id: Optional partial configuration to continue. Measured
                 parameters remain fixed and the process identity is retained.
+            allow_concurrent_contexts: Whether to allow another active process context.
 
         Returns:
             A one-row dataframe with ``experiment_id`` and every owned parameter
@@ -1053,15 +1096,19 @@ class MultiStepCampaign(SerialMixin):
         self._validate_configuration_prerequisites()
         context = None
         fixed: dict[str, Any] = {}
-        if experiment_id is None and (
-            self._has_open_process_context() or self._has_open_configuration()
+        if (
+            experiment_id is None
+            and not allow_concurrent_contexts
+            and (self._has_open_process_context() or self._has_open_configuration())
         ):
             raise IncompatibilityError(
                 "A new complete configuration cannot be recommended while another "
                 "process context is open."
             )
         if experiment_id is not None:
-            context, fixed = self._configuration_continuation(experiment_id)
+            context, fixed = self._configuration_continuation(
+                experiment_id, allow_concurrent_contexts=allow_concurrent_contexts
+            )
         configuration_space = self.dag._configuration_space
         configuration_space.validate_optimization_parameters()
         resolved_acquisition = validate_configuration_optimization_api(
@@ -1136,7 +1183,9 @@ class MultiStepCampaign(SerialMixin):
             return self._replace_configuration(
                 experiment_id, context, configuration, fixed
             )
-        return self.register_configuration(configuration)
+        return self.register_configuration(
+            configuration, allow_concurrent_contexts=allow_concurrent_contexts
+        )
 
     def recommend_configurations(
         self,
@@ -1261,22 +1310,35 @@ class MultiStepCampaign(SerialMixin):
             configuration_space.validate(configuration)
         return self._register_configuration_batch(candidate_configurations)
 
-    def get_next_configuration_action(self, experiment_id: str) -> pd.DataFrame:
+    def get_next_configuration_action(
+        self,
+        experiment_id: str,
+        *,
+        available_nodes: Collection[str] | None = None,
+        unavailable_pairs: Collection[tuple[str, str]] | None = None,
+    ) -> pd.DataFrame:
         """Reserve or return the first executable action for a fixed configuration.
 
         Args:
             experiment_id: The identifier returned when the configuration was
                 registered.
+            available_nodes: Optional node allowlist for this continuation.
+            unavailable_pairs: Experiment/node pairs excluded for this continuation.
 
         Returns:
             A one-row local action, or an empty frame for a completed or failed
-            process.
+            process or when the masks exclude all executable nodes.
 
         Raises:
+            TypeError: If an availability mask has an invalid container or entry type.
+            ValueError: If a mask names an unknown DAG node.
             IncompatibilityError: If the identifier is unknown, the attempt is not a
                 configuration, feasibility is unknown, stored state is inconsistent,
                 or the next node's execution capacity is full.
         """
+        available_nodes, unavailable_pairs = self._validate_availability_masks(
+            available_nodes, unavailable_pairs
+        )
         self.data.validate(
             self.dag, numerical_measurements_must_be_within_tolerance=False
         )
@@ -1323,6 +1385,14 @@ class MultiStepCampaign(SerialMixin):
                 f"Configuration '{experiment_id}' has no executable node but is not "
                 "complete or failed."
             )
+        executable = tuple(
+            (node_name, parent_refs)
+            for node_name, parent_refs in executable
+            if (available_nodes is None or node_name in available_nodes)
+            and (experiment_id, node_name) not in unavailable_pairs
+        )
+        if not executable:
+            return pd.DataFrame()
         node_name, parent_refs = executable[0]
         node = self.dag.node_by_name[node_name]
         inputs = {
@@ -1353,7 +1423,99 @@ class MultiStepCampaign(SerialMixin):
         row.update(action.inputs)
         return pd.DataFrame([row], columns=columns)
 
-    def recommend(self, batch_size: int = 1) -> pd.DataFrame:
+    def _validate_availability_masks(
+        self,
+        available_nodes: Collection[str] | None,
+        unavailable_pairs: Collection[tuple[str, str]] | None,
+    ) -> tuple[frozenset[str] | None, frozenset[tuple[str, str]]]:
+        """Validate availability masks and return immutable copies.
+
+        Args:
+            available_nodes: Optional node allowlist.
+            unavailable_pairs: Optional candidate/node exclusion pairs.
+
+        Returns:
+            Immutable copies of both masks, with an absent node allowlist preserved.
+
+        Raises:
+            TypeError: If either mask has an invalid container or entry type.
+            ValueError: If any mask names an unknown DAG node.
+        """
+        node_names = set(self.dag.node_by_name)
+        normalized_nodes = None
+        if available_nodes is not None:
+            if isinstance(available_nodes, (str, bytes)) or not isinstance(
+                available_nodes, Collection
+            ):
+                raise TypeError("available_nodes must be a collection of node names.")
+            normalized_nodes = frozenset(available_nodes)
+            if any(not isinstance(node, str) for node in normalized_nodes):
+                raise TypeError("available_nodes entries must be node names.")
+            unknown = normalized_nodes - node_names
+            if unknown:
+                raise ValueError(
+                    f"Unknown node(s) in availability masks: {sorted(unknown)}."
+                )
+
+        normalized_pairs: set[tuple[str, str]] = set()
+        if unavailable_pairs is not None:
+            if isinstance(unavailable_pairs, (str, bytes)) or not isinstance(
+                unavailable_pairs, Collection
+            ):
+                raise TypeError(
+                    "unavailable_pairs must be a collection of candidate/node pairs."
+                )
+            for pair in unavailable_pairs:
+                if (
+                    not isinstance(pair, tuple)
+                    or len(pair) != 2
+                    or not isinstance(pair[0], str)
+                    or not isinstance(pair[1], str)
+                ):
+                    raise TypeError(
+                        "Each unavailable_pairs entry must be an "
+                        "(experiment_id, node) tuple."
+                    )
+                normalized_pairs.add(pair)
+            unknown_pairs = {node for _, node in normalized_pairs} - node_names
+            if unknown_pairs:
+                raise ValueError(
+                    f"Unknown node(s) in availability masks: {sorted(unknown_pairs)}."
+                )
+
+        return normalized_nodes, frozenset(normalized_pairs)
+
+    @staticmethod
+    def _filter_executable_plans(
+        plans: Sequence[_ExecutablePlan],
+        *,
+        available_nodes: frozenset[str] | None,
+        unavailable_pairs: frozenset[tuple[str, str]],
+    ) -> tuple[_ExecutablePlan, ...]:
+        """Filter executable plans by node and experiment/node availability.
+
+        Args:
+            plans: Plans generated from the current campaign state.
+            available_nodes: Optional node allowlist.
+            unavailable_pairs: Candidate/node exclusions.
+
+        Returns:
+            Plans accepted by both availability masks, preserving their order.
+        """
+        return tuple(
+            plan
+            for plan in plans
+            if (available_nodes is None or plan.node in available_nodes)
+            and (plan.experiment_id, plan.node) not in unavailable_pairs
+        )
+
+    def recommend(
+        self,
+        batch_size: int = 1,
+        *,
+        available_nodes: Collection[str] | None = None,
+        unavailable_pairs: Collection[tuple[str, str]] | None = None,
+    ) -> pd.DataFrame:
         """Recommend and reserve the next node actions.
 
         Executable actions are derived from the DAG, the real measurements, and the
@@ -1374,6 +1536,8 @@ class MultiStepCampaign(SerialMixin):
 
         Args:
             batch_size: The number of node actions to recommend.
+            available_nodes: Optional node allowlist for this recommendation.
+            unavailable_pairs: Experiment/node pairs excluded from this recommendation.
 
         Returns:
             A dataframe holding ``experiment_id``, ``node``, and the complete
@@ -1382,6 +1546,8 @@ class MultiStepCampaign(SerialMixin):
 
         Raises:
             ValueError: If ``batch_size`` is smaller than 1.
+            TypeError: If an availability mask has an invalid container or entry type.
+            ValueError: If an availability mask names an unknown DAG node.
             IncompatibilityError: If the selected acquisition does not support the
                 DAG, objective, model, or requested batch size, if required
                 acquisition references are unavailable, if node capacities cannot
@@ -1395,6 +1561,9 @@ class MultiStepCampaign(SerialMixin):
                 f"You must at least request one recommendation per batch, but "
                 f"provided {batch_size=}."
             )
+        available_nodes, unavailable_pairs = self._validate_availability_masks(
+            available_nodes, unavailable_pairs
+        )
 
         if self._has_open_configuration():
             raise IncompatibilityError(
@@ -1451,8 +1620,16 @@ class MultiStepCampaign(SerialMixin):
                     batch_size,
                     base_seed=direct_policy.search_profile.sampling_seed,
                     purpose="direct-random",
+                    available_nodes=available_nodes,
+                    unavailable_pairs=unavailable_pairs,
                 )
-            return self._recommend_random(batch_size, base_seed=0, purpose="random")
+            return self._recommend_random(
+                batch_size,
+                base_seed=0,
+                purpose="random",
+                available_nodes=available_nodes,
+                unavailable_pairs=unavailable_pairs,
+            )
 
         graph_aware = isinstance(acquisition_function, GraphAwareAcquisitionProtocol)
         policy: GraphAwareAcquisitionProtocol | None = None
@@ -1516,6 +1693,13 @@ class MultiStepCampaign(SerialMixin):
                 "No executable node action is available in the current campaign "
                 "state and within the configured capacity limits."
             )
+        plans = self._filter_executable_plans(
+            plans,
+            available_nodes=available_nodes,
+            unavailable_pairs=unavailable_pairs,
+        )
+        if not plans:
+            return pd.DataFrame()
         if batch_size > 1:
             _validate_batch_plan_capacity(
                 plans, pending, self.dag, batch_size=batch_size
@@ -1608,6 +1792,8 @@ class MultiStepCampaign(SerialMixin):
         *,
         base_seed: int,
         purpose: str,
+        available_nodes: frozenset[str] | None = None,
+        unavailable_pairs: frozenset[tuple[str, str]] = frozenset(),
     ) -> pd.DataFrame:
         """Sample executable initial actions parameter-wise without a product.
 
@@ -1615,6 +1801,8 @@ class MultiStepCampaign(SerialMixin):
             batch_size: The number of actions requested.
             base_seed: The policy's base sampling seed.
             purpose: The seed domain for the random stage.
+            available_nodes: Optional node allowlist.
+            unavailable_pairs: Candidate/node exclusions.
 
         Returns:
             The sampled, reserved actions in experimental representation.
@@ -1648,6 +1836,18 @@ class MultiStepCampaign(SerialMixin):
             if not plans:
                 raise IncompatibilityError(
                     "The random stage found no executable local action."
+                )
+            plans = self._filter_executable_plans(
+                plans,
+                available_nodes=available_nodes,
+                unavailable_pairs=unavailable_pairs,
+            )
+            if not plans:
+                if not actions:
+                    return pd.DataFrame()
+                raise IncompatibilityError(
+                    "The random stage could not sample a distinct pending "
+                    "action from any executable node."
                 )
             names = sorted({plan.node for plan in plans})
             order = [names[int(index)] for index in generator.permutation(len(names))]

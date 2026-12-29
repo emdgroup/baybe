@@ -561,3 +561,166 @@ def test_old_local_snapshot_without_configuration_remains_loadable(campaign):
     restored = MultiStepData.from_json(json.dumps(state))
 
     assert restored._contexts[experiment_id].configuration is None
+
+
+def test_configuration_action_masks_skip_nodes_and_preserve_pending_actions() -> None:
+    """Skip masked fork branches, but always return an action already in flight."""
+    root_a = MultiStepNode(
+        name="a",
+        output="a_output",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    root_b = MultiStepNode(
+        name="b",
+        output="b_output",
+        inputs=(NumericalContinuousParameter("y", (0.0, 1.0)),),
+    )
+    join = MultiStepNode(
+        name="join",
+        output="utility",
+        inputs=(NumericalContinuousParameter("z", (0.0, 1.0)),),
+        parents=(root_a, root_b),
+    )
+    dag = MultiStepDAG(
+        nodes=(root_a, root_b, join),
+        objective=NumericalTarget("utility").to_objective(),
+    )
+    campaign = MultiStepCampaign.from_dag(dag)
+    experiment_id = campaign.register_configuration(
+        {"x": 0.1, "y": 0.2, "z": 0.3}
+    ).iloc[0]["experiment_id"]
+
+    masked = campaign.get_next_configuration_action(
+        experiment_id, available_nodes=set()
+    )
+    selected = campaign.get_next_configuration_action(
+        experiment_id,
+        available_nodes={"a", "b"},
+        unavailable_pairs={(experiment_id, "a")},
+    )
+    repeated = campaign.get_next_configuration_action(
+        experiment_id,
+        available_nodes=set(),
+        unavailable_pairs={(experiment_id, "b")},
+    )
+
+    assert masked.empty
+    assert selected.loc[0, "node"] == "b"
+    assert selected.loc[0, "experiment_id"] == experiment_id
+    assert_frame_equal(selected, repeated)
+
+
+def test_configuration_action_rejects_unknown_pair_node(
+    campaign: MultiStepCampaign,
+) -> None:
+    """Reject unknown node IDs in configuration action masks."""
+    experiment_id = campaign.register_configuration({"x": 0.25, "z": 0.75}).iloc[0][
+        "experiment_id"
+    ]
+
+    with pytest.raises(ValueError, match="(?i)unknown.*node"):
+        campaign.get_next_configuration_action(
+            experiment_id, unavailable_pairs={(experiment_id, "missing")}
+        )
+
+
+def test_register_configuration_allows_multiple_contexts_only_when_opted_in(
+    campaign: MultiStepCampaign,
+) -> None:
+    """Keep registration single-context by default and allow explicit concurrency."""
+    first = campaign.register_configuration({"x": 0.25, "z": 0.75})
+    first_id = first.iloc[0]["experiment_id"]
+
+    with pytest.raises(IncompatibilityError, match="another process context is open"):
+        campaign.register_configuration({"x": 0.5, "z": 0.25})
+
+    second = campaign.register_configuration(
+        {"x": 0.5, "z": 0.25}, allow_concurrent_contexts=True
+    )
+
+    assert second.iloc[0]["experiment_id"] != first_id
+    assert len(campaign.data._contexts) == 2
+
+
+def test_sample_configuration_allows_concurrent_contexts_and_continuation(
+    campaign: MultiStepCampaign,
+) -> None:
+    """Open and continue sampled contexts only when concurrency is enabled."""
+    first = campaign.sample_configuration(sampling_seed=41)
+    first_id = first.iloc[0]["experiment_id"]
+    action = campaign.get_next_configuration_action(first_id)
+    campaign.add_measurements(_root_measurement(first_id, 3.0, x=action.loc[0, "x"]))
+    second = campaign.sample_configuration(
+        sampling_seed=42, allow_concurrent_contexts=True
+    )
+    second_id = second.iloc[0]["experiment_id"]
+
+    with pytest.raises(IncompatibilityError, match="another process context is open"):
+        campaign.sample_configuration(sampling_seed=43, experiment_id=first_id)
+
+    continued = campaign.sample_configuration(
+        sampling_seed=43,
+        experiment_id=first_id,
+        allow_concurrent_contexts=True,
+    )
+
+    assert action.loc[0, "node"] == "root"
+    assert second_id != first_id
+    assert continued.loc[0, "experiment_id"] == first_id
+    assert continued.loc[0, "x"] == first.loc[0, "x"]
+
+
+def test_recommend_configuration_allows_opted_in_contexts_before_reference_check(
+    campaign: MultiStepCampaign,
+) -> None:
+    """Permit concurrent recommendation but still require completed references."""
+    first = campaign.register_configuration({"x": 0.25, "z": 0.75})
+
+    with pytest.raises(
+        IncompatibilityError,
+        match="cannot be recommended while another process context",
+    ):
+        campaign.recommend_configuration(sampling_seed=7)
+
+    with pytest.raises(
+        IncompatibilityError,
+        match=(
+            "Configuration EI requires at least one complete successful process "
+            "reference"
+        ),
+    ):
+        campaign.recommend_configuration(
+            sampling_seed=7, allow_concurrent_contexts=True
+        )
+
+    assert len(campaign.data._contexts) == 1
+    assert first.iloc[0]["experiment_id"] in campaign.data._contexts
+
+
+def test_recommend_configuration_can_continue_while_another_context_is_open(
+    campaign: MultiStepCampaign,
+) -> None:
+    """Apply the same opt-in when recommending a continuation configuration."""
+    first = campaign.register_configuration({"x": 0.25, "z": 0.75})
+    first_id = first.iloc[0]["experiment_id"]
+    campaign.get_next_configuration_action(first_id)
+    campaign.add_measurements(_root_measurement(first_id, 3.0))
+    campaign.register_configuration(
+        {"x": 0.5, "z": 0.25}, allow_concurrent_contexts=True
+    )
+
+    with pytest.raises(IncompatibilityError, match="another process context is open"):
+        campaign.recommend_configuration(sampling_seed=11, experiment_id=first_id)
+
+    with pytest.raises(
+        IncompatibilityError,
+        match=(
+            "Configuration EI requires at least one complete successful process "
+            "reference"
+        ),
+    ):
+        campaign.recommend_configuration(
+            sampling_seed=11,
+            experiment_id=first_id,
+            allow_concurrent_contexts=True,
+        )

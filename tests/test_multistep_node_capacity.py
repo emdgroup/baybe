@@ -336,6 +336,34 @@ def test_registration_still_rejects_an_identical_pending_action() -> None:
         )
 
 
+def test_pending_experiment_node_pair_cannot_be_registered_twice() -> None:
+    """Keep one in-flight reservation for each experiment/node pair."""
+    dag = _two_root_dag(capacity=2)
+    data = MultiStepData.empty()
+    contexts, counter = register_action(
+        {},
+        0,
+        experiment_id="exp-1",
+        node="limited",
+        inputs={"x": 0.1},
+        parent_refs={},
+        data=data,
+        dag=dag,
+    )
+
+    with pytest.raises(IncompatibilityError, match="already has a pending action"):
+        register_action(
+            contexts,
+            counter,
+            experiment_id="exp-1",
+            node="limited",
+            inputs={"x": 0.2},
+            parent_refs={},
+            data=data,
+            dag=dag,
+        )
+
+
 def test_batch_plan_choices_expand_new_plans_with_remaining_capacity() -> None:
     """Create distinct optimizer plan codes only for available node capacity."""
     dag = _two_root_dag(capacity=2)
@@ -761,6 +789,112 @@ def test_campaign_recommendation_paths_filter_full_nodes(
     assert set(campaign.pending_experiments["node"]) == {"limited", "child"}
     if recommender_path != "random":
         assert {plan.node for plan in received_plans} == {"child"}
+
+
+@pytest.mark.parametrize(
+    "recommender_path",
+    [
+        pytest.param("random", id="random"),
+        pytest.param("direct", id="direct"),
+        pytest.param("graph-aware", id="graph-aware"),
+        pytest.param("stock", id="stock"),
+    ],
+)
+@pytest.mark.parametrize(
+    "mask",
+    [
+        pytest.param({"available_nodes": {"limited"}}, id="node-mask"),
+        pytest.param(
+            {"unavailable_pairs": {("exp-2", "child")}}, id="candidate-node-mask"
+        ),
+    ],
+)
+def test_recommendation_masks_return_empty_before_scoring(
+    recommender_path: str,
+    mask: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return no action when either mask removes the only executable plan."""
+    dag, data = _capacity_chain_state()
+    acquisition = {
+        "random": qExpectedImprovement(),
+        "direct": DirectPartialKnowledgeGradientFN(),
+        "graph-aware": _CapacityGraphPolicy(),
+        "stock": qExpectedImprovement(),
+    }[recommender_path]
+    campaign = MultiStepCampaign.from_dag(
+        dag, data=data, acquisition_function=acquisition
+    )
+    selected = (
+        campaign.recommender.initial_recommender
+        if recommender_path == "random"
+        else campaign.recommender.recommender
+    )
+    monkeypatch.setattr(
+        TwoPhaseMetaRecommender,
+        "select_recommender",
+        lambda self, **kwargs: selected,
+    )
+
+    def fail_if_fitted() -> None:
+        raise AssertionError("Masked plans must not be scored.")
+
+    monkeypatch.setattr(campaign, "_fit_node_models", fail_if_fitted)
+    previous_data = campaign.data
+
+    recommendations = campaign.recommend(**mask)
+
+    assert recommendations.empty
+    assert campaign.data is previous_data
+
+
+@pytest.mark.parametrize(
+    "mask",
+    [
+        pytest.param({"available_nodes": {"missing"}}, id="unknown-available-node"),
+        pytest.param(
+            {"unavailable_pairs": {("exp-1", "missing")}}, id="unknown-pair-node"
+        ),
+    ],
+)
+def test_recommendation_rejects_unknown_mask_nodes_before_scoring(
+    mask: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validate both mask forms before fitting node models."""
+    campaign = MultiStepCampaign.from_dag(_two_root_dag())
+
+    def fail_if_fitted() -> None:
+        raise AssertionError("Unknown mask nodes must fail before model fitting.")
+
+    monkeypatch.setattr(campaign, "_fit_node_models", fail_if_fitted)
+
+    with pytest.raises(ValueError, match="(?i)unknown.*node"):
+        campaign.recommend(**mask)
+
+
+def test_masked_recommendation_distinguishes_campaign_exhaustion() -> None:
+    """Keep the existing exhaustion error when no executable plan existed."""
+    dag = _single_node_dag(capacity=1)
+    data = MultiStepData.empty()
+    contexts, counter = register_action(
+        {},
+        0,
+        experiment_id="exp-1",
+        node="root",
+        inputs={"x": 0.25},
+        parent_refs={},
+        data=data,
+        dag=dag,
+    )
+    campaign = MultiStepCampaign.from_dag(
+        dag, data=data.with_process_state(contexts, counter)
+    )
+
+    with pytest.raises(
+        IncompatibilityError,
+        match="The random stage found no executable local action",
+    ):
+        campaign.recommend(available_nodes=set())
 
 
 def test_random_recommendation_underfill_does_not_publish_partial_reservations() -> (
