@@ -1125,9 +1125,19 @@ def test_fitted_local_inputs_accept_out_of_range_historical_feature():
     [
         pytest.param([0.5], (-0.5, 1.5), id="exactly_constant"),
         pytest.param(
+            [0.5, 0.50000001],
+            (-0.499999995, 1.500000005),
+            id="difference_1e-8",
+        ),
+        pytest.param(
             [0.5, 0.5000001],
-            (0.50000005 - 1.0, 0.50000005 + 1.0),
+            (-0.49999995, 1.50000005),
             id="near_constant",
+        ),
+        pytest.param(
+            [-1000.0001, -1000.0],
+            (-1500.000075, -500.000025),
+            id="negative_large_center",
         ),
         pytest.param([0.5, 0.50001], (0.5, 0.50001), id="above_tolerance"),
         pytest.param([], (0.0, 1.0), id="empty"),
@@ -1136,7 +1146,7 @@ def test_fitted_local_inputs_accept_out_of_range_historical_feature():
 def test_local_history_bounds_expand_only_for_near_constant_spans(
     history_values, expected_history_bounds
 ):
-    """Only near-constant derived history spans receive widened local bounds."""
+    """Only nearly constant derived history spans receive widened local bounds."""
     from baybe.multistep.data.data import _make_local_parameters
 
     x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
@@ -1165,7 +1175,83 @@ def test_local_history_bounds_expand_only_for_near_constant_spans(
     assert (
         history_bounds.lower,
         history_bounds.upper,
-    ) == pytest.approx(expected_history_bounds)
+    ) == pytest.approx(expected_history_bounds, rel=0.0, abs=1e-12)
+
+
+def test_near_constant_history_uses_stable_gp_scaling():
+    """A small historical span must not blow up later child-model inputs."""
+    import torch
+
+    from baybe.multistep.model import MultiStepModel
+
+    x0 = NumericalContinuousParameter("x0", bounds=(0.0, 1.0))
+    x1 = NumericalContinuousParameter("x1", bounds=(0.0, 1.0))
+    parent = MultiStepNode(name="parent", output="parent_out", inputs=(x0,))
+    child = MultiStepNode(
+        name="child", output="child_out", inputs=(x1,), parents=(parent,)
+    )
+    dag = MultiStepDAG(
+        nodes=(parent, child),
+        objective=SingleTargetObjective(NumericalTarget("child_out")),
+    )
+    parent_frame = pd.DataFrame({"x0": [0.1, 0.9], "parent_out": [0.5, 0.50000001]})
+    child_frame = pd.DataFrame(
+        {
+            "x1": [0.1, 0.9],
+            "parent_out": [0.5, 0.50000001],
+            "child_out": [1.0, 2.0],
+        }
+    )
+    model = MultiStepModel(dag=dag)
+    _seed_deterministic_fit()
+    model.fit_node_data({"parent": parent_frame, "child": child_frame})
+
+    inputs = model.transform_node_inputs(
+        "child", pd.DataFrame({"x1": [0.5], "parent_out": [0.6]})
+    )
+    node_model = model.get_node_model("child")
+    node_model.eval()
+    scaled = node_model.input_transform(inputs)
+    columns = model.get_node_model_columns("child")
+    assert scaled[0, columns.index("x1")].item() == pytest.approx(0.5)
+    assert scaled[0, columns.index("parent_out")].item() == pytest.approx(0.55)
+    posterior = node_model.posterior(inputs.unsqueeze(0))
+    assert torch.isfinite(posterior.mean).all()
+    assert torch.isfinite(posterior.variance).all()
+
+
+def test_near_constant_latent_bounds_remain_unchanged():
+    """History-only scaling must not change the separate latent feature policy."""
+    from baybe.multistep.data.data import _make_local_parameters
+
+    node = MultiStepNode(
+        name="root",
+        output="y",
+        inputs=(NumericalContinuousParameter("x", bounds=(0.0, 1.0)),),
+    )
+    dag = MultiStepDAG(nodes=(node,), objective=NumericalTarget("y").to_objective())
+    frame = pd.DataFrame({"x": [0.1, 0.9], "latent": [0.5, 0.50000001]})
+
+    parameters = _make_local_parameters(dag.context, node, frame, ("latent",))
+    latent = next(parameter for parameter in parameters if parameter.name == "latent")
+    assert latent.bounds.to_tuple() == (0.5, 0.50000001)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")], ids=["nan", "inf"])
+def test_local_latent_features_must_remain_finite(value):
+    """History scaling must not bypass latent-feature validation."""
+    from baybe.multistep.data.data import _make_local_parameters
+
+    node = MultiStepNode(
+        name="root",
+        output="y",
+        inputs=(NumericalContinuousParameter("x", bounds=(0.0, 1.0)),),
+    )
+    dag = MultiStepDAG(nodes=(node,), objective=NumericalTarget("y").to_objective())
+    frame = pd.DataFrame({"x": [0.5], "latent": [value]})
+
+    with pytest.raises(IncompatibilityError, match="Latent feature 'latent'.*finite"):
+        _make_local_parameters(dag.context, node, frame, ("latent",))
 
 
 def test_second_product_free_fit_copies_the_retained_surrogate():
