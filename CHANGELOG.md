@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Fixed
+- The `IterBest` and `CumBest` columns returned by the simulation functions now ignore
+  missing target measurements. Previously, a single missing value turned the best value
+  of its iteration into NaN and stopped all later updates of the cumulative best value
+
 ## [0.16.0] - 2026-12-18
 ### Breaking Changes
 - For pandas users: series/dataframe indices are no longer used as information carriers

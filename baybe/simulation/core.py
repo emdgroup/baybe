@@ -87,6 +87,9 @@ def simulate_experiment(
         * for each target a column ``{targetname}_Measurements``:
           The individual measurements obtained for the respective target and iteration
 
+        Missing (NaN) measurements are ignored when determining the best values. A
+        "best" value is only NaN if no measurement is available for it.
+
         Important: The calculation of "best" targets is done independently per target.
         For multi-target scenarios with batch_size > 1 this means that the "best" values
         do not necessarily belong to the same point. In practice, however, one wants to
@@ -237,6 +240,10 @@ def simulate_experiment(
             transformed = objective.transform(
                 pd.DataFrame(raw.flatten(), columns=[target.name])
             ).values.reshape(raw.shape)
+
+            # Rank missing measurements last, since NaN would otherwise be selected as
+            # the best value and block all updates of the cumulative best
+            transformed = np.where(np.isnan(transformed), -np.inf, transformed)
 
             # Compute the instantaneous best
             iterbest_idx = np.argmax(transformed, axis=1)
