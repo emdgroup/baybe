@@ -10,8 +10,13 @@ import pandas as pd
 import pytest
 from pytest import param
 
+from baybe.campaign import Campaign
+from baybe.exceptions import UnusedObjectWarning
+from baybe.objectives.pareto import ParetoObjective
+from baybe.parameters.numerical import NumericalDiscreteParameter
+from baybe.recommenders import RandomRecommender
 from baybe.settings import Settings
-from baybe.simulation import simulate_scenarios
+from baybe.simulation import simulate_experiment, simulate_scenarios
 from baybe.simulation.scenarios import _Rollouts
 from baybe.targets.numerical import NumericalTarget
 from baybe.utils.dataframe import create_fake_input
@@ -150,3 +155,59 @@ def test_simulate_scenarios_structure(
     groupby_cols = ["Scenario", "Random_Seed", "Initial_Data"]
     for _, group_df in result.groupby(groupby_cols):
         _validate_target_data(group_df, targets=campaign.targets)
+
+
+@pytest.mark.parametrize("minimize", [False, True], ids=["max", "min"])
+@pytest.mark.parametrize(
+    ("measurements", "iter_best", "cum_best"),
+    [
+        param(
+            [[1, 2], [np.nan, np.nan], [4, 3], [2, 1]],
+            [2, np.nan, 4, 2],
+            [2, 2, 4, 4],
+            id="full_batch",
+        ),
+        param(
+            [[np.nan, 1], [3, np.nan], [2, 1]],
+            [1, 3, 2],
+            [1, 3, 3],
+            id="partial_batch",
+        ),
+        param(
+            [[np.nan, np.nan], [2, 1], [1, 3]],
+            [np.nan, 2, 3],
+            [np.nan, 2, 3],
+            id="first_batch",
+        ),
+    ],
+)
+@Settings(default_dataframe_backend="pandas")
+def test_missing_measurements(measurements, iter_best, cum_best, minimize):
+    """Missing measurements do not affect the best values of the simulation."""
+    sign = -1 if minimize else 1
+    batches = iter(sign * np.asarray(measurements, dtype=float))
+
+    def lookup(df: pd.DataFrame, /) -> pd.DataFrame:
+        return pd.DataFrame({"complete": 0.0, "partial": next(batches)}, index=df.index)
+
+    campaign = Campaign(
+        NumericalDiscreteParameter("p", range(10)).to_searchspace(),
+        ParetoObjective(
+            [NumericalTarget("complete"), NumericalTarget("partial", minimize=minimize)]
+        ),
+        RandomRecommender(),
+    )
+    with pytest.warns(UnusedObjectWarning):
+        result = simulate_experiment(
+            campaign,
+            lookup,
+            batch_size=len(measurements[0]),
+            n_doe_iterations=len(measurements),
+        )
+
+    np.testing.assert_array_equal(
+        result["partial_IterBest"], sign * np.asarray(iter_best)
+    )
+    np.testing.assert_array_equal(
+        result["partial_CumBest"], sign * np.asarray(cum_best)
+    )
