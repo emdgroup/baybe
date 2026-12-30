@@ -441,6 +441,7 @@ _SEARCH_RETRY_MESSAGES: tuple[str, ...] = (
     "Optimization failed in `gen_candidates_scipy`",
     "Optimization failed on the second try",
 )
+_BOTORCH_RETRY_NOTICE: str = "Trying again with a new set of initial conditions."
 
 
 def _action_score(
@@ -561,10 +562,10 @@ def _make_action_acquisition(
     return _ActionAcquisition(model=model)
 
 
-def _raise_for_search_warnings(
+def _handle_search_warnings(
     caught: Sequence[warnings.WarningMessage], *, description: str
 ) -> None:
-    """Turn BoTorch optimization warnings in the search window into errors."""
+    """Report BoTorch retries and reject other optimization failures."""
     from botorch.exceptions.warnings import OptimizationWarning
 
     for warning in caught:
@@ -572,12 +573,22 @@ def _raise_for_search_warnings(
             raise IncompatibilityError(
                 f"{description} raised an optimization warning: {warning.message}"
             )
-        if issubclass(warning.category, RuntimeWarning) and any(
-            message in str(warning.message) for message in _SEARCH_RETRY_MESSAGES
-        ):
-            raise IncompatibilityError(
-                f"{description} failed with an optimization failure: {warning.message}"
-            )
+        if issubclass(warning.category, RuntimeWarning):
+            message = str(warning.message)
+            if (
+                _SEARCH_RETRY_MESSAGES[0] in message
+                and _BOTORCH_RETRY_NOTICE not in message
+            ):
+                raise IncompatibilityError(
+                    f"{description} failed with an optimization failure: "
+                    f"{warning.message}"
+                )
+            if any(
+                retry_message in message for retry_message in _SEARCH_RETRY_MESSAGES
+            ):
+                warnings.warn(
+                    f"{description}: {message}", warning.category, stacklevel=2
+                )
 
 
 def _validate_returned_candidate(
@@ -589,7 +600,7 @@ def _validate_returned_candidate(
     """Validate the shape, bounds, and integer codes of an optimizer result."""
     import torch
 
-    if candidate.dim() != 2 or candidate.shape[-1] != space.dimension:
+    if candidate.shape != (1, space.dimension):
         raise IncompatibilityError(
             f"{description} returned an invalid candidate shape "
             f"{tuple(candidate.shape)}."
@@ -741,7 +752,7 @@ def _optimize_action(
                         )
                     except (CandidateGenerationError, UnsupportedError) as ex:
                         raise IncompatibilityError(f"{description} failed.") from ex
-        _raise_for_search_warnings(caught, description=description)
+        _handle_search_warnings(caught, description=description)
         candidate = candidate.detach().reshape(-1, space.dimension)
         _validate_returned_candidate(candidate, space, description=description)
         score_tensor, admissible = evaluate_points(candidate)

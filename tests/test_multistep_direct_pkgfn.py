@@ -25,7 +25,7 @@ from baybe.multistep import (
 )
 from baybe.multistep.acquisition.kgfn import direct as multistep_direct
 from baybe.multistep.acquisition.kgfn.gain import compute_pkgfn_gain
-from baybe.multistep.data import _ExecutablePlan
+from baybe.multistep.data import _ExecutablePlan, _PendingAction
 from baybe.parameters.categorical import CategoricalParameter
 from baybe.parameters.custom import CustomDiscreteParameter
 from baybe.parameters.numerical import (
@@ -235,9 +235,7 @@ def test_custom_discrete_parameter_is_supported_by_direct_pkgfn():
         {"PC1": [0.0, 1.0, 0.5], "PC2": [1.0, 0.0, 0.5]},
         index=["molecule-a", "molecule-b", "molecule-c"],
     )
-    parameter = CustomDiscreteParameter(
-        "molecule_id", data=features, decorrelate=False
-    )
+    parameter = CustomDiscreteParameter("molecule_id", data=features, decorrelate=False)
     node = MultiStepNode(name="leaf", output="energy", inputs=(parameter,))
     dag = MultiStepDAG(
         nodes=(node,),
@@ -247,9 +245,7 @@ def test_custom_discrete_parameter_is_supported_by_direct_pkgfn():
     DirectPartialKnowledgeGradientFN().validate_context(
         dag, MultiStepData.empty(), batch_size=1
     )
-    space = multistep_direct._ActionSearchSpace.from_layout(
-        node._own_parameter_layout
-    )
+    space = multistep_direct._ActionSearchSpace.from_layout(node._own_parameter_layout)
     assert space.cat_dims == {0: [0.0, 1.0, 2.0]}
     assert not space.discrete_dims
 
@@ -468,6 +464,7 @@ def _optimize_test_action(
     threshold: float = 1e-6,
     cost: float = 1.0,
     profile: TerminalSearchProfile | None = None,
+    pending: tuple[_PendingAction, ...] = (),
 ):
     return multistep_direct._optimize_action(
         model=model,
@@ -483,7 +480,7 @@ def _optimize_test_action(
         ),
         feasibility_threshold=threshold,
         cost=cost,
-        pending=(),
+        pending=pending,
         context_index=0,
     )
 
@@ -910,7 +907,16 @@ def test_optimize_action_runs_with_a_real_excluded_region(mixed):
     assert diagnostics["admissible"] is True
 
 
-def test_optimize_action_fails_closed_on_optimization_warning(monkeypatch):
+@pytest.mark.parametrize(
+    ("warning_kind", "error"),
+    [
+        pytest.param("optimization", "optimization warning", id="optimization"),
+        pytest.param("no_retry", "optimization failure", id="no-retry"),
+    ],
+)
+def test_optimize_action_fails_closed_on_other_optimization_failures(
+    monkeypatch, warning_kind, error
+):
     import warnings
 
     import botorch.optim
@@ -920,7 +926,14 @@ def test_optimize_action_fails_closed_on_optimization_warning(monkeypatch):
     model = _OptimizationModel(node)
 
     def optimizer(*args, **kwargs):
-        warnings.warn("bad local step", OptimizationWarning)
+        if warning_kind == "optimization":
+            warnings.warn("bad local step", OptimizationWarning)
+        else:
+            warnings.warn(
+                "Optimization failed in `gen_candidates_scipy`; "
+                "optimization will not be retried.",
+                RuntimeWarning,
+            )
         return (
             torch.tensor([[0.5, 0.0, 1.0]], dtype=torch.double),
             torch.tensor([0.5], dtype=torch.double),
@@ -934,8 +947,155 @@ def test_optimize_action_fails_closed_on_optimization_warning(monkeypatch):
         num_branches=1,
         num_references=1,
     )
-    with pytest.raises(IncompatibilityError, match="optimization warning"):
+    with pytest.raises(IncompatibilityError, match=error):
         _optimize_test_action(model, context)
+
+
+def test_optimize_action_accepts_candidate_after_botorch_retry(monkeypatch):
+    import warnings
+
+    import botorch.optim
+
+    node = _action_node()
+    model = _OptimizationModel(node)
+
+    def optimizer(*args, **kwargs):
+        warnings.warn(
+            "Optimization failed in `gen_candidates_scipy` with status 2; "
+            "Trying again with a new set of initial conditions.",
+            RuntimeWarning,
+        )
+        return (
+            torch.tensor([[0.5, 0.0, 1.0]], dtype=torch.double),
+            torch.tensor([0.5], dtype=torch.double),
+        )
+
+    monkeypatch.setattr(botorch.optim, "optimize_acqf_mixed_alternating", optimizer)
+    context = multistep_direct._GainContext(
+        evaluate=lambda node_arg, inputs: torch.ones(
+            inputs.shape[:-2], dtype=torch.double
+        ),
+        num_branches=1,
+        num_references=1,
+    )
+
+    with pytest.warns(RuntimeWarning, match="status 2") as caught:
+        action, score, _ = _optimize_test_action(model, context)
+
+    assert action.inputs["x"] == pytest.approx(0.5)
+    assert score == pytest.approx(1.0)
+    assert "node 'leaf' in experiment 'exp-1'" in str(caught[0].message)
+
+
+def test_optimize_action_uses_best_candidate_after_exhausting_botorch_retry(
+    monkeypatch,
+):
+    import warnings
+
+    import botorch.optim.optimize
+    from botorch.exceptions.warnings import OptimizationWarning
+
+    node = MultiStepNode(
+        name="leaf",
+        output="y",
+        inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+    )
+    model = _OptimizationModel(node)
+    values = iter((0.2, 0.9, 0.4, 0.7))
+    calls = 0
+
+    def optimizer(initial_conditions, acquisition, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls in (1, 3):
+            warnings.warn(
+                f"simulated SciPy warning from restart {calls}",
+                OptimizationWarning,
+                stacklevel=2,
+            )
+        candidate = torch.full_like(initial_conditions, next(values))
+        return candidate, acquisition(candidate).detach()
+
+    monkeypatch.setattr(botorch.optim.optimize, "gen_candidates_scipy", optimizer)
+    context = multistep_direct._GainContext(
+        evaluate=lambda node_arg, inputs: inputs[..., 0, 0],
+        num_branches=1,
+        num_references=1,
+    )
+
+    with pytest.warns(RuntimeWarning) as caught:
+        action, score, diagnostics = _optimize_test_action(model, context)
+
+    assert calls == 4
+    assert action.inputs["x"] == pytest.approx(0.7)
+    assert score == pytest.approx(0.7)
+    assert diagnostics["best_value"] == pytest.approx(0.7)
+    messages = [str(warning.message) for warning in caught]
+    assert any("simulated SciPy warning from restart 1" in msg for msg in messages)
+    assert any("Optimization failed on the second try" in msg for msg in messages)
+    assert all("node 'leaf' in experiment 'exp-1'" in msg for msg in messages)
+
+
+@pytest.mark.parametrize(
+    ("coordinates", "mixed", "probability", "pending", "error"),
+    [
+        pytest.param([[float("nan")]], False, 1.0, (), "non-finite", id="nan"),
+        pytest.param([[1.5]], False, 1.0, (), "outside bounds", id="bounds"),
+        pytest.param(
+            [[0.25], [0.75]], False, 1.0, (), "invalid candidate shape", id="batch"
+        ),
+        pytest.param(
+            [[0.5, 0.5, 1.0]], True, 1.0, (), "non-integer", id="discrete-code"
+        ),
+        pytest.param([[0.5]], False, 0.0, (), "excluded action", id="infeasible"),
+        pytest.param(
+            [[0.5]],
+            False,
+            1.0,
+            (_PendingAction(node="leaf", inputs={"x": 0.5}, experiment_id="other"),),
+            "excluded action",
+            id="pending",
+        ),
+    ],
+)
+def test_optimize_action_rejects_invalid_candidate_after_botorch_retry(
+    monkeypatch, coordinates, mixed, probability, pending, error
+):
+    import warnings
+
+    import botorch.optim
+
+    node = (
+        _action_node()
+        if mixed
+        else MultiStepNode(
+            name="leaf",
+            output="y",
+            inputs=(NumericalContinuousParameter("x", (0.0, 1.0)),),
+        )
+    )
+    model = _OptimizationModel(node)
+    model._predict_feasibility_tensor = lambda name, inputs: torch.full(
+        inputs.shape[:-2], probability, dtype=torch.double
+    )
+
+    def optimizer(*args, **kwargs):
+        warnings.warn("Optimization failed on the second try", RuntimeWarning)
+        return torch.tensor(coordinates, dtype=torch.double), torch.ones(1)
+
+    optimizer_name = "optimize_acqf_mixed_alternating" if mixed else "optimize_acqf"
+    monkeypatch.setattr(botorch.optim, optimizer_name, optimizer)
+    context = multistep_direct._GainContext(
+        evaluate=lambda node_arg, inputs: torch.ones(
+            inputs.shape[:-2], dtype=torch.double
+        ),
+        num_branches=1,
+        num_references=1,
+    )
+
+    with pytest.warns(RuntimeWarning, match="second try"):
+        with pytest.raises(IncompatibilityError, match=error):
+            _optimize_test_action(model, context, pending=pending)
 
 
 def test_optimize_action_ignores_bad_initial_candidates_warning(monkeypatch):
