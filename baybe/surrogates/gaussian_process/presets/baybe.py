@@ -78,10 +78,6 @@ class _CustomScaledNumericalKernelFactory(_PureKernelFactory):
         objective: Objective,
         measurements: IntoDataFrame,
     ) -> Kernel | GPyTorchKernel:
-        from gpytorch.constraints import GreaterThan
-        from gpytorch.kernels import MaternKernel
-        from gpytorch.priors import GammaPrior
-
         parameter_names = self.get_parameter_names(searchspace)
 
         # For regular parameters, resolve parameter names to active dimension indices
@@ -93,6 +89,15 @@ class _CustomScaledNumericalKernelFactory(_PureKernelFactory):
                 is _ParameterKind.REGULAR
             )
         )
+        return self._make_for_dimensions(active_dims)
+
+    @staticmethod
+    def _make_for_dimensions(active_dims: list[int]) -> GPyTorchKernel:
+        """Create the default numerical kernel for the given input dimensions."""
+        from gpytorch.constraints import GreaterThan
+        from gpytorch.kernels import MaternKernel
+        from gpytorch.priors import GammaPrior
+
         ard_num_dims = len(active_dims)
 
         concentration = 3.0
@@ -110,6 +115,10 @@ class _CustomScaledNumericalKernelFactory(_PureKernelFactory):
         )
 
         return base_kernel
+
+
+_DEFAULT_NUMERICAL_KERNEL_FACTORY = _CustomScaledNumericalKernelFactory
+"""The default numerical kernel factory when no substance parameter is present."""
 
 
 @define
@@ -198,12 +207,17 @@ class _BayBENumericalKernelFactory(_PureKernelFactory):
 
         factory = _dispatch(
             _ChenNumericalKernelFactory(parameter_selector=self.parameter_selector),
-            _CustomScaledNumericalKernelFactory(
+            _DEFAULT_NUMERICAL_KERNEL_FACTORY(
                 parameter_selector=self.parameter_selector
             ),
             searchspace,
         )
         return factory(searchspace, objective, measurements)
+
+    @staticmethod
+    def _make_for_parent_inputs(active_dims: list[int]) -> GPyTorchKernel:
+        """Create the default numerical kernel for parent inputs."""
+        return _DEFAULT_NUMERICAL_KERNEL_FACTORY._make_for_dimensions(active_dims)
 
 
 BayBEKernelFactory = _enable_transfer_learning(

@@ -39,6 +39,7 @@ from baybe.objectives.desirability import DesirabilityObjective
 from baybe.objectives.single import SingleTargetObjective
 from baybe.searchspace.core import SearchSpace
 from baybe.surrogates.base import SurrogateProtocol
+from baybe.surrogates.multi_step import MultiStepSurrogate
 from baybe.targets.binary import BinaryTarget
 from baybe.targets.numerical import NumericalTarget
 from baybe.transformations import IdentityTransformation
@@ -114,6 +115,13 @@ class BotorchAcquisitionFunctionBuilder(Generic[IntoDataFrameT]):
     _args: BotorchAcquisitionArgs = field(init=False)
     _botorch_acqf_cls: type[BoAcquisitionFunction] = field(init=False)
     _signature: MappingProxyType = field(init=False)
+
+    @surrogate.validator
+    def _validate_surrogate(self, _: Any, value: SurrogateProtocol) -> None:
+        if self.acqf.is_analytic and isinstance(value, MultiStepSurrogate):
+            raise IncompatibilityError(
+                "Multi-step surrogates require a sample-based acquisition function."
+            )
 
     def __attrs_post_init__(self) -> None:
         """Initialize the building process."""

@@ -25,6 +25,10 @@ class MinimumCardinalityViolatedWarning(UserWarning):
     """Minimum cardinality constraints are violated."""
 
 
+class KernelCompositionWarning(UserWarning):
+    """A kernel is combined with a separate kernel for additional inputs."""
+
+
 ##### Exceptions #####
 
 

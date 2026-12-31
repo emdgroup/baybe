@@ -57,6 +57,9 @@ class CustomONNXSurrogate(IndependentGaussianSurrogate):
     Note that these surrogates cannot be retrained.
     """
 
+    supports_multiple_steps: ClassVar[bool] = True
+    # See base class.
+
     supports_transfer_learning: ClassVar[bool] = False
     # See base class.
 
@@ -104,8 +107,8 @@ class CustomONNXSurrogate(IndependentGaussianSurrogate):
         #   can be trained and attempts to do so for each new DOE iteration.
         #   Therefore, a refactoring is required in order to properly incorporate
         #   "static" surrogates and account for them in the exposed APIs.
-        assert self._searchspace is not None
-        CustomONNXSurrogate.validate_compatibility(self._searchspace)
+        if self._searchspace is not None:
+            CustomONNXSurrogate.validate_compatibility(self._searchspace)
 
     @classmethod
     def validate_compatibility(cls, searchspace: SearchSpace) -> None:

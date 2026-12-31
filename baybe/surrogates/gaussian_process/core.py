@@ -23,6 +23,7 @@ from baybe.exceptions import (
     DeprecationError,
     IncompatibleOverrideError,
     IncompatibleSearchSpaceError,
+    KernelCompositionWarning,
     ModelNotTrainedError,
     _UnsupportedSearchSpaceAttributeError,
 )
@@ -33,7 +34,7 @@ from baybe.parameters.base import Parameter
 from baybe.parameters.categorical import TaskParameter
 from baybe.parameters.enum import TransferLearningMode
 from baybe.searchspace.core import SearchSpace
-from baybe.surrogates.base import Surrogate
+from baybe.surrogates.base import Surrogate, _MultiStepFitContext
 from baybe.surrogates.gaussian_process import _override, _symmetry
 from baybe.surrogates.gaussian_process.components.fit_criterion import (
     FitCriterion,
@@ -70,7 +71,7 @@ from baybe.utils.dataframe import to_tensor
 if TYPE_CHECKING:
     from botorch.models import SingleTaskGP
     from botorch.models.model import Model
-    from botorch.models.transforms.input import InputTransform, Normalize
+    from botorch.models.transforms.input import InputTransform
     from botorch.models.transforms.outcome import OutcomeTransform, Standardize
     from botorch.posteriors import Posterior
     from gpytorch.kernels import Kernel as GPyTorchKernel
@@ -131,6 +132,40 @@ class _ModelContext:
         ]
 
 
+@define
+class _MultiStepGPContext:
+    """GP model context for a multi-step node."""
+
+    fit_context: _MultiStepFitContext = field()
+    """The node's multi-step fitting context."""
+
+    @property
+    def model_context(self) -> _ModelContext | None:
+        """The search-space model context, if the node uses parameters."""
+        context = self.fit_context
+        return (
+            _ModelContext(context.searchspace, context.objective, context.measurements)
+            if context.searchspace is not None
+            else None
+        )
+
+    @property
+    def n_searchspace_dimensions(self) -> int:
+        """The number of search-space input dimensions."""
+        searchspace = self.fit_context.searchspace
+        return 0 if searchspace is None else len(searchspace.comp_rep_columns)
+
+    @property
+    def n_input_dimensions(self) -> int:
+        """The total number of model input dimensions."""
+        return self.n_searchspace_dimensions + self.n_parent_dimensions
+
+    @property
+    def n_parent_dimensions(self) -> int:
+        """The number of measured parent input dimensions."""
+        return len(self.fit_context.node.parent_outputs)
+
+
 def _mark_custom_kernel(
     value: Kernel | KernelFactoryProtocol | None, self: GaussianProcessSurrogate
 ) -> Kernel | KernelFactoryProtocol | None:
@@ -164,6 +199,9 @@ class GaussianProcessSurrogate(Surrogate):
     # See base class.
 
     supports_transfer_learning: ClassVar[bool] = True
+    # See base class.
+
+    supports_multiple_steps: ClassVar[bool] = True
     # See base class.
 
     _custom_kernel: bool = field(init=False, default=False, repr=False, eq=False)
@@ -282,14 +320,44 @@ class GaussianProcessSurrogate(Surrogate):
         _symmetry.validate_symmetries(value)
 
     @staticmethod
-    def _make_input_transform(context: _ModelContext) -> Normalize:
+    def _make_input_transform(
+        context: _ModelContext | _MultiStepGPContext,
+    ) -> InputTransform:
         """Create the input transform for the Gaussian process."""
-        from botorch.models.transforms.input import Normalize
+        from botorch.models.transforms.input import ChainedInputTransform, Normalize
 
-        return Normalize(
-            len(context.searchspace.comp_rep_columns),
-            bounds=context.parameter_bounds,
-            indices=context.numerical_indices,
+        model_context: _ModelContext | None
+        if isinstance(context, _ModelContext):
+            model_context, n_parents = context, 0
+        else:
+            model_context, n_parents = (
+                context.model_context,
+                context.n_parent_dimensions,
+            )
+
+        if model_context is None:
+            return Normalize(n_parents, bounds=None)
+
+        n_searchspace = len(model_context.searchspace.comp_rep_columns)
+        if not n_parents:
+            return Normalize(
+                n_searchspace,
+                bounds=model_context.parameter_bounds,
+                indices=model_context.numerical_indices,
+            )
+
+        n_inputs = n_searchspace + n_parents
+        return ChainedInputTransform(
+            searchspace=Normalize(
+                n_inputs,
+                bounds=model_context.parameter_bounds,
+                indices=list(range(n_searchspace)),
+            ),
+            parents=Normalize(
+                n_inputs,
+                bounds=None,
+                indices=list(range(n_searchspace, n_inputs)),
+            ),
         )
 
     @staticmethod
@@ -671,8 +739,12 @@ class GaussianProcessSurrogate(Surrogate):
         _symmetry.validate_searchspace_context(self.symmetries, self._searchspace)
 
         context = _ModelContext(self._searchspace, self._objective, self._measurements)
+        self._fit_gp(train_x, train_y, context)
 
-        task_param = self._searchspace._task_parameter
+    @override
+    def _validate_searchspace(self, searchspace: SearchSpace) -> None:
+        super()._validate_searchspace(searchspace)
+        task_param = searchspace._task_parameter
 
         # Check for custom kernel + multi-task clash (only relevant when the task
         # parameter has no kernel override, since the override mechanism handles task
@@ -681,7 +753,7 @@ class GaussianProcessSurrogate(Surrogate):
             task_param is not None and task_param.override_kernel is not None
         )
         if (
-            context.is_multitask
+            searchspace.task_idx is not None
             and self._custom_kernel
             and not has_task_override
             and not strtobool(os.getenv("BAYBE_DISABLE_CUSTOM_KERNEL_WARNING", "False"))
@@ -699,7 +771,99 @@ class GaussianProcessSurrogate(Surrogate):
                 f"environment variable to a truthy value."
             )
 
-        kernel, mean, likelihood, criterion = self._resolve_components(context)
+    @override
+    def _fit_multi_step_model(
+        self, train_x: Tensor, train_y: Tensor, context: _MultiStepFitContext
+    ) -> None:
+        if context.searchspace is not None:
+            _symmetry.validate_searchspace_context(self.symmetries, context.searchspace)
+        self._fit_gp(train_x, train_y, _MultiStepGPContext(context))
+
+    def _fit_gp(
+        self,
+        train_x: Tensor,
+        train_y: Tensor,
+        context: _ModelContext | _MultiStepGPContext,
+    ) -> None:
+        """Fit a GP using the provided model context."""
+        model_context = (
+            context.model_context
+            if isinstance(context, _MultiStepGPContext)
+            else context
+        )
+        n_inputs = (
+            context.n_input_dimensions
+            if isinstance(context, _MultiStepGPContext)
+            else len(context.searchspace.comp_rep_columns)
+        )
+        if not n_inputs or train_x.shape[-1] != n_inputs:
+            raise ValueError(
+                "The prepared GP inputs have an invalid number of columns."
+            )
+
+        if isinstance(context, _MultiStepGPContext) and context.n_parent_dimensions:
+            import torch
+
+            parents = train_x[..., context.n_searchspace_dimensions :]
+            if not torch.isfinite(parents.amax(dim=-2) - parents.amin(dim=-2)).all():
+                raise ValueError("The range of parent inputs must be finite.")
+
+        kernel: GPyTorchKernel | None = None
+        mean: GPyTorchMean | None = None
+        likelihood: GPyTorchLikelihood | None = None
+        criterion = FitCriterion.MARGINAL_LOG_LIKELIHOOD
+        task_param: TaskParameter | None = None
+
+        if model_context is not None:
+            searchspace = model_context.searchspace
+            task_param = searchspace._task_parameter
+            kernel, mean, likelihood, criterion = self._resolve_components(
+                model_context
+            )
+            if isinstance(context, _MultiStepGPContext) and context.n_parent_dimensions:
+                import torch
+
+                from baybe.surrogates.gaussian_process.presets.baybe import (
+                    _BayBENumericalKernelFactory,
+                )
+
+                kernel = deepcopy(kernel)
+                if kernel.active_dims is None:
+                    kernel.active_dims = torch.arange(context.n_searchspace_dimensions)
+                elif any(
+                    i < 0 or i >= context.n_searchspace_dimensions
+                    for i in kernel.active_dims.tolist()
+                ):
+                    raise IncompatibleSearchSpaceError(
+                        "The search-space kernel cannot use parent input dimensions."
+                    )
+                parent_kernel = _BayBENumericalKernelFactory._make_for_parent_inputs(
+                    list(
+                        range(
+                            context.n_searchspace_dimensions, context.n_input_dimensions
+                        )
+                    )
+                )
+                if any(
+                    p.override_kernel is not None for p in searchspace.parameters
+                ) or (
+                    self.kernel_factory is not None
+                    and type(self.kernel_factory) is not BayBEKernelFactory
+                ):
+                    warnings.warn(
+                        "The configured search-space kernel is multiplied by a "
+                        "separate BayBE default kernel for the parent inputs.",
+                        KernelCompositionWarning,
+                    )
+                kernel = kernel * parent_kernel
+        else:
+            from baybe.surrogates.gaussian_process.presets.baybe import (
+                _BayBENumericalKernelFactory,
+            )
+
+            kernel = _BayBENumericalKernelFactory._make_for_parent_inputs(
+                list(range(n_inputs))
+            )
 
         import botorch
 
@@ -725,13 +889,14 @@ class GaussianProcessSurrogate(Surrogate):
             return model
 
         if (
-            task_param is not None
+            model_context is not None
+            and task_param is not None
             and task_param.override_transfer_learning_mode is TransferLearningMode.RGPE
         ):
             from baybe.surrogates.gaussian_process._rgpe import RGPEModel
 
             self._model = RGPEModel.from_searchspace(
-                context.searchspace,
+                model_context.searchspace,
                 train_x,
                 train_y,
                 partial(fit_gp, copy_components=True),
@@ -763,7 +928,7 @@ class GaussianProcessSurrogate(Surrogate):
 
 def _make_posterior_mean_module(
     model: Model,
-    input_transform: Normalize,
+    input_transform: InputTransform,
     outcome_transform: Standardize,
 ) -> GPyTorchMean:
     """Make a :class:`~gpytorch.means.Mean` that represents the posterior mean of a GP.

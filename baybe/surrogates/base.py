@@ -37,6 +37,25 @@ if TYPE_CHECKING:
     from torch import Tensor
 
     from baybe.surrogates.composite import CompositeSurrogate
+    from baybe.surrogates.multi_step import MultiStepNode
+
+
+@define(frozen=True)
+class _MultiStepFitContext:
+    """Training context for one multi-step node."""
+
+    node: MultiStepNode
+    """The node being fitted."""
+
+    searchspace: SearchSpace | None
+    """The node's search space, if it uses parameters."""
+
+    objective: Objective
+    """The objective associated with the measurements."""
+
+    measurements: nw.DataFrame
+    """The complete measurements required by the node."""
+
 
 PosteriorStatistic: TypeAlias = float | Literal["mean", "std", "var", "mode"]
 """Type alias for requestable statistics (a float yields the corresponding quantile)."""
@@ -100,6 +119,10 @@ class Surrogate(ABC, SurrogateProtocol, SerialMixin):
     supports_transfer_learning: ClassVar[bool]
     """Class variable encoding whether or not the surrogate supports transfer
     learning."""
+
+    supports_multiple_steps: ClassVar[bool] = False
+    """Class variable encoding whether or not the surrogate supports the
+    usage in as a node representation for a multi-step surrogate."""
 
     supports_multi_output: ClassVar[bool] = False
     """Class variable encoding whether or not the surrogate is multi-output
@@ -225,6 +248,72 @@ class Surrogate(ABC, SurrogateProtocol, SerialMixin):
 
         return scaler
 
+    def _make_training_data(
+        self,
+        searchspace: SearchSpace | None,
+        objective: Objective,
+        measurements: nw.DataFrame,
+        node: MultiStepNode | None = None,
+    ) -> tuple[Tensor, Tensor]:
+        """Prepare input and output tensors for a surrogate or multi-step node.
+
+        Args:
+            searchspace: The search space, if the model uses parameters.
+            objective: The objective associated with the measurements.
+            measurements: The measurements used for fitting.
+            node: The multi-step node, if applicable.
+
+        Raises:
+            ValueError: If multi-step inputs or outputs contain non-finite values.
+
+        Returns:
+            The input and output tensors in computational representation.
+        """
+        train_x = (
+            to_tensor(searchspace.transform(measurements, allow_extra=True))
+            if searchspace is not None
+            else None
+        )
+        if node is not None and node.parent_outputs:
+            import torch
+
+            parents = to_tensor(measurements.select(node.parent_outputs).to_native())
+            if not torch.isfinite(parents).all():
+                raise ValueError(
+                    f"Parent output measurement columns "
+                    f"{list(node.parent_outputs)} must contain only finite values."
+                )
+            train_x = (
+                parents if train_x is None else torch.cat((train_x, parents), dim=-1)
+            )
+        assert train_x is not None  # A node always has at least one input
+
+        if node is None:
+            outputs = objective._pre_transform(measurements, allow_extra=True)
+        elif node.output in objective._modeled_quantity_names:
+            transformed = nw.from_native(
+                objective._pre_transform(
+                    measurements.to_native(),
+                    allow_missing=objective.supports_partial_measurements,
+                    allow_extra=True,
+                ),
+                eager_only=True,
+            )
+            outputs = transformed.select([node.output]).to_native()
+        else:
+            outputs = measurements.select([node.output]).to_native()
+        train_y = to_tensor(outputs)
+
+        if node is not None:
+            import torch
+
+            if not torch.isfinite(train_x).all() or not torch.isfinite(train_y).all():
+                raise ValueError(
+                    f"Training inputs and outputs for node {node.output!r} "
+                    "must contain only finite values."
+                )
+        return train_x, train_y
+
     def posterior(self, candidates: IntoDataFrame, *, joint: bool = True) -> Posterior:
         """Compute the posterior for candidates in experimental representation.
 
@@ -252,7 +341,7 @@ class Surrogate(ABC, SurrogateProtocol, SerialMixin):
             lie in the same domain as the modelled targets/objective on which the
             surrogate was trained via :meth:`baybe.surrogates.base.Surrogate.fit`.
         """
-        if self._searchspace is None:
+        if self._searchspace is None or self._measurements_hash is None:
             raise ModelNotTrainedError(
                 "The surrogate must be trained before a posterior can be computed."
             )
@@ -451,24 +540,7 @@ class Surrogate(ABC, SurrogateProtocol, SerialMixin):
         ):
             return
 
-        # Check if transfer learning capabilities are needed
-        # TODO: Surrogates without transfer learning support could handle NAIVE mode
-        #   by dropping the task column in `fit` and `_posterior_comp`
-        if (searchspace.n_tasks > 1) and (not self.supports_transfer_learning):
-            raise ValueError(
-                f"The search space contains task parameters but the selected "
-                f"surrogate model type ({self.__class__.__name__}) does not "
-                f"support transfer learning."
-            )
-
-        if not self.supports_kernel_overrides and (
-            names := [p.name for p in searchspace.parameters if p.override_kernel]
-        ):
-            warnings.warn(
-                f"The selected surrogate model ({self.__class__.__name__}) does not "
-                f"use the kernel overrides specified for parameters {names}.",
-                UnusedObjectWarning,
-            )
+        self._validate_searchspace(searchspace)
 
         # Block partial measurements
         handle_missing_values(measurements_pd, [t.name for t in objective.targets])
@@ -490,9 +562,8 @@ class Surrogate(ABC, SurrogateProtocol, SerialMixin):
         #    values, enabling predictions with input from the pre-transformed domain
         #   (this allows us to control precisely on which level the model is placed)
         #  * The main transformation is part of the computational backpropagation graph
-        pre_transformed = objective._pre_transform(measurements, allow_extra=True)
-        train_x_comp_rep, train_y_tensor = to_tensor(
-            searchspace.transform(measurements, allow_extra=True), pre_transformed
+        train_x_comp_rep, train_y_tensor = self._make_training_data(
+            searchspace, objective, measurements
         )
         train_x = self._input_scaler.transform(train_x_comp_rep)
         train_y = (
@@ -506,6 +577,85 @@ class Surrogate(ABC, SurrogateProtocol, SerialMixin):
     @abstractmethod
     def _fit(self, train_x: Tensor, train_y: Tensor) -> None:
         """Perform the actual fitting logic."""
+
+    def _fit_multi_step_model(
+        self, train_x: Tensor, train_y: Tensor, context: _MultiStepFitContext
+    ) -> None:
+        """Fit the model with access to its multi-step context."""
+        self._fit(train_x, train_y)
+
+    def _fit_multi_step(self, context: _MultiStepFitContext) -> None:
+        """Fit one multi-step node from its training context."""
+        train_x, train_y = self._make_training_data(
+            context.searchspace, context.objective, context.measurements, context.node
+        )
+        searchspace = context.searchspace
+        measurements = context.measurements
+        measurements_pd = measurements.to_pandas()
+        measurements_hash = hash(
+            (
+                measurements_pd,
+                train_x.detach().cpu().numpy(),
+                train_y.detach().cpu().numpy(),
+                context.node.output,
+            )
+        )
+        if (
+            self._input_scaler is not None
+            and self._searchspace == searchspace
+            and self._objective is None
+            and measurements_hash == self._measurements_hash
+        ):
+            return
+
+        self._searchspace = searchspace
+        self._objective = None
+        self._measurements = measurements
+        self._measurements_hash = None
+        self._input_scaler = (
+            self._make_input_scaler(searchspace)
+            if searchspace is not None
+            else ColumnTransformer({})
+        )
+        if searchspace is None:
+            self._input_scaler.fit(train_x)
+
+        train_x = self._input_scaler.transform(train_x)
+        if (factory := self._make_target_scaler_factory()) is None:
+            self._output_scaler = _IDENTITY_TRANSFORM
+        else:
+            self._output_scaler = factory(1)
+            train_y = self._output_scaler(train_y)[0]
+            self._output_scaler.eval()
+
+        self._fit_multi_step_model(train_x, train_y, context)
+        self._measurements_hash = measurements_hash
+
+    def _validate_searchspace(self, searchspace: SearchSpace) -> None:
+        """Validate the surrogate's compatibility with a search space.
+
+        Args:
+            searchspace: The search space used to fit the surrogate.
+
+        Raises:
+            ValueError: If transfer learning is required but not supported.
+        """
+        # TODO: Surrogates without transfer learning support could handle NAIVE mode
+        #   by dropping the task column in `fit` and `_posterior_comp`
+        if searchspace.n_tasks > 1 and not self.supports_transfer_learning:
+            raise ValueError(
+                f"The search space contains task parameters but the selected "
+                f"surrogate model type ({type(self).__name__}) "
+                f"does not support transfer learning."
+            )
+        if not self.supports_kernel_overrides and (
+            names := [p.name for p in searchspace.parameters if p.override_kernel]
+        ):
+            warnings.warn(
+                f"The selected surrogate model ({type(self).__name__}) does not use "
+                f"the kernel overrides specified for parameters {names}.",
+                UnusedObjectWarning,
+            )
 
     @override
     def __str__(self) -> str:

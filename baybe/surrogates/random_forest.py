@@ -64,6 +64,9 @@ class RandomForestSurrogate(Surrogate):
     supports_transfer_learning: ClassVar[bool] = False
     # See base class.
 
+    supports_multiple_steps: ClassVar[bool] = True
+    # See base class.
+
     model_params: _RandomForestRegressorParams = field(
         factory=dict,
         converter=dict,
