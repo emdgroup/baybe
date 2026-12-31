@@ -17,7 +17,11 @@ from baybe.acquisition import qLogEI, qLogNEHVI, qTS, qUCB
 from baybe.campaign import Campaign
 from baybe.constraints.conditions import SubSelectionCondition
 from baybe.constraints.discrete import DiscreteSelectionConstraint
-from baybe.exceptions import IncompatibilityError, NotEnoughPointsLeftError
+from baybe.exceptions import (
+    IncompatibilityError,
+    IncompleteMeasurementsError,
+    NotEnoughPointsLeftError,
+)
 from baybe.objectives import DesirabilityObjective, ParetoObjective
 from baybe.parameters.numerical import (
     NumericalContinuousParameter,
@@ -518,6 +522,168 @@ def test_replace_batch(ongoing_campaign, batch_index, parameter_names):
     assert updated_batch[p_name][0] == 1337
     assert updated_batch[t_name][0] == 1337
     assert ongoing_campaign._cached_recommendation is None
+
+
+@Settings(default_dataframe_backend="pandas", cache_campaign_recommendations=True)
+@pytest.mark.parametrize("parameter_names", [["Num_disc_2"]], ids=["numerical"])
+def test_gp_campaign_recommends_after_updating_measurements(campaign):
+    """Recompute recommendations and GP predictions after an update."""
+    campaign.add_measurements(
+        pd.DataFrame({"Num_disc_2": [-1.1, 0, 1], "Target_max": [1.0, 2.0, 3.0]})
+    )
+    assert not campaign.recommender.supports_partial_measurements
+    recommendation = campaign.recommend(1)
+    assert len(recommendation) == 1
+    assert campaign._cached_recommendation is not None
+    candidates = pd.DataFrame({"Num_disc_2": [-1.1]})
+    before = campaign.posterior_stats(candidates, stats=("mean",))[
+        "Target_max_mean"
+    ].iloc[0]
+
+    with pytest.raises(IncompleteMeasurementsError, match="missing values"):
+        campaign.update_measurement_values(
+            pd.DataFrame({"Num_disc_2": [0], "Target_max": [float("nan")]})
+        )
+    assert campaign.measurements["Target_max"].tolist() == [1.0, 2.0, 3.0]
+    assert campaign._cached_recommendation is not None
+    pd.testing.assert_frame_equal(
+        campaign._cached_recommendation.to_native(), recommendation
+    )
+
+    campaign.update_measurement_values(
+        pd.DataFrame({"Num_disc_2": [-1.1], "Target_max": [10.0]})
+    )
+
+    assert campaign.n_batches == 1
+    assert campaign.measurements["Target_max"].tolist() == [10.0, 2.0, 3.0]
+    assert campaign._cached_recommendation is None
+    after = campaign.posterior_stats(candidates, stats=("mean",))[
+        "Target_max_mean"
+    ].iloc[0]
+    assert after > before + 1.0
+    assert len(campaign.recommend(1)) == 1
+
+
+@pytest.mark.parametrize("parameter_names", [["Num_disc_2"]], ids=["numerical"])
+@pytest.mark.parametrize(
+    ("data", "batch_index", "exception", "message"),
+    [
+        param(
+            pd.DataFrame({"Target_max": [4.0]}),
+            None,
+            KeyError,
+            "Num_disc_2",
+            id="missing-parameter",
+        ),
+        param(
+            pd.DataFrame({"Num_disc_2": [], "Target_max": []}),
+            None,
+            ValueError,
+            "measurement values",
+            id="empty",
+        ),
+        param(
+            pd.DataFrame({"Num_disc_2": [-1.1, 1.1], "Target_max": [4.0, 5.0]}),
+            None,
+            ValueError,
+            "no matching measurement",
+            id="unmatched-configuration",
+        ),
+        param(
+            pd.DataFrame({"Num_disc_2": [-1.1, -1.1], "Target_max": [4.0, 5.0]}),
+            None,
+            ValueError,
+            "configurations must be unique",
+            id="duplicate-configuration",
+        ),
+        param(
+            pd.DataFrame({"Num_disc_2": [-1.1], "Target_max": [4.0]}),
+            10,
+            IndexError,
+            "index out of range",
+            id="invalid-batch",
+        ),
+        param(
+            pd.DataFrame({"Num_disc_2": [-1.1, 0], "Target_max": [4.0, float("nan")]}),
+            None,
+            IncompleteMeasurementsError,
+            "missing values",
+            id="incomplete-target",
+        ),
+        param(
+            pd.DataFrame({"Num_disc_2": [-1.1], "Target_max": ["invalid"]}),
+            None,
+            TypeError,
+            "non-numeric|Invalid value",
+            id="non-numeric-target",
+            marks=pytest.mark.filterwarnings(
+                "ignore:Setting an item of incompatible dtype:FutureWarning"
+            ),
+        ),
+    ],
+)
+def test_gp_campaign_rejects_invalid_measurement_updates(
+    campaign, data, batch_index, exception, message
+):
+    """Reject invalid updates without changing the campaign."""
+    campaign.add_measurements(
+        pd.DataFrame({"Num_disc_2": [-1.1, 0, 1], "Target_max": [1.0, 2.0, 3.0]})
+    )
+    before = campaign.to_json()
+    with pytest.raises(exception, match=message):
+        campaign.update_measurement_values(data, batch_index=batch_index)
+    assert campaign.to_json() == before
+
+
+@Settings(default_dataframe_backend="pandas", cache_campaign_recommendations=True)
+@pytest.mark.parametrize("parameter_names", [["Num_disc_2"]], ids=["numerical"])
+def test_gp_campaign_cross_batch_update_is_atomic_and_clears_cache(campaign):
+    """A failed update preserves the cache, while a successful update clears it."""
+    campaign.add_measurements(
+        pd.DataFrame({"Num_disc_2": [-1.1, 0], "Target_max": [1.0, 2.0]})
+    )
+    campaign.add_measurements(pd.DataFrame({"Num_disc_2": [1], "Target_max": [3.0]}))
+    recommendation = campaign.recommend(1)
+    before = campaign.to_json()
+
+    with pytest.raises(IncompleteMeasurementsError, match="missing values"):
+        campaign.update_measurement_values(
+            pd.DataFrame({"Num_disc_2": [-1.1, 1], "Target_max": [9.0, float("nan")]})
+        )
+
+    assert campaign.to_json() == before
+    assert campaign._cached_recommendation is not None
+    pd.testing.assert_frame_equal(
+        campaign._cached_recommendation.to_native(), recommendation
+    )
+    campaign.update_measurement_values(
+        pd.DataFrame({"Num_disc_2": [-1.1, 1], "Target_max": [9.0, 8.0]})
+    )
+    assert campaign.n_batches == 2
+    assert campaign.measurements["Target_max"].tolist() == [9.0, 2.0, 8.0]
+    assert campaign._cached_recommendation is None
+
+
+@pytest.mark.parametrize("backend", [pd, pl], ids=["pandas", "polars"])
+def test_update_measurement_values_adds_new_column(backend):
+    """Add a measurement column without changing other rows or retaining the input."""
+    campaign = Campaign(NumericalDiscreteParameter("x", [0, 1]), NumericalTarget("y"))
+    campaign.add_measurements(backend.DataFrame({"x": [0, 1], "y": [1.0, 2.0]}))
+    update = backend.DataFrame({"x": [0], "intermediate": [5.0]})
+    campaign.update_measurement_values(update)
+    if backend is pd:
+        update.loc[0, "intermediate"] = 99.0
+        actual = campaign.measurements
+    else:
+        update[0, "intermediate"] = 99.0
+        actual = campaign.measurements.to_pandas()
+
+    pd.testing.assert_frame_equal(
+        actual,
+        pd.DataFrame(
+            {"x": [0.0, 1.0], "y": [1.0, 2.0], "intermediate": [5.0, float("nan")]}
+        ),
+    )
 
 
 @pytest.mark.parametrize("batch_index", [0, 1, -1])

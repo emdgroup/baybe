@@ -1,17 +1,22 @@
 """Surrogate serialization tests."""
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 
 from baybe._optional.info import NGBOOST_INSTALLED, ONNX_INSTALLED
 from baybe.surrogates.base import Surrogate
 from baybe.surrogates.composite import CompositeSurrogate
 from baybe.surrogates.custom import CustomONNXSurrogate
 from baybe.surrogates.gaussian_process.core import GaussianProcessSurrogate
+from baybe.surrogates.multi_step import MultiStepNode, MultiStepSurrogate
 from baybe.surrogates.ngboost import NGBoostSurrogate
 from baybe.surrogates.random_forest import RandomForestSurrogate
 from baybe.utils.basic import get_subclasses
-from tests.hypothesis_strategies.surrogates import gaussian_process_surrogates
+from tests.hypothesis_strategies.surrogates import (
+    gaussian_process_surrogates,
+    multi_step_nodes,
+    multi_step_surrogates,
+)
 from tests.serialization.utils import assert_roundtrip_consistency
 
 
@@ -40,6 +45,59 @@ def test_surrogate_roundtrip(request, surrogate_cls: type[Surrogate]):
 @given(gaussian_process_surrogates())
 def test_gaussian_process_surrogate_roundtrip(surrogate: GaussianProcessSurrogate):
     """A serialization roundtrip yields an equivalent GP surrogate for all configs."""
+    assert_roundtrip_consistency(surrogate)
+
+
+@given(multi_step_nodes())
+@example(
+    MultiStepNode(
+        "target",
+        RandomForestSurrogate(model_params={"n_estimators": 5, "max_depth": 2}),
+        parameters=("x",),
+        parent_outputs=("a",),
+    )
+)
+@example(
+    MultiStepNode(
+        "target",
+        NGBoostSurrogate(model_params={"n_estimators": 7, "learning_rate": 0.1}),
+        parameters=("x",),
+        parent_outputs=("a",),
+    )
+)
+def test_multi_step_node_roundtrip(node: MultiStepNode):
+    """A multi-step node serializes and deserializes consistently."""
+    assert_roundtrip_consistency(node)
+
+
+@given(multi_step_surrogates())
+@example(
+    MultiStepSurrogate(
+        [
+            MultiStepNode(
+                "target",
+                RandomForestSurrogate(model_params={"n_estimators": 5, "max_depth": 2}),
+                parent_outputs=("b", "c"),
+            ),
+            MultiStepNode("b", GaussianProcessSurrogate(), parent_outputs=("a",)),
+            MultiStepNode(
+                "c",
+                GaussianProcessSurrogate(),
+                parameters=("x",),
+                parent_outputs=("a",),
+            ),
+            MultiStepNode(
+                "a",
+                NGBoostSurrogate(
+                    model_params={"n_estimators": 7, "learning_rate": 0.1}
+                ),
+                parameters=("x",),
+            ),
+        ]
+    )
+)
+def test_multi_step_surrogate_roundtrip(surrogate: MultiStepSurrogate):
+    """A multi-step surrogate serializes and deserializes consistently."""
     assert_roundtrip_consistency(surrogate)
 
 
