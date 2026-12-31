@@ -22,6 +22,11 @@ class NonPredictiveRecommender(PureRecommender, ABC):
     """Abstract base class for all nonpredictive recommenders."""
 
     @override
+    @property
+    def supports_partial_measurements(self) -> bool:
+        return True
+
+    @override
     def recommend(
         self,
         batch_size: int,

@@ -62,6 +62,11 @@ class SurrogateProtocol(Protocol):
     # TODO: Final layout still to be optimized. For example, shall we require a
     #   `posterior` method?
 
+    @property
+    def supports_partial_measurements(self) -> bool:
+        """Whether the surrogate can train with partial measurements."""
+        return False
+
     def fit(
         self,
         searchspace: SearchSpace,

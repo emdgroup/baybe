@@ -19,6 +19,11 @@ class RecommenderProtocol(Protocol):
     # See also: https://www.attrs.org/en/stable/glossary.html#term-slotted-classes
     __slots__ = ()
 
+    @property
+    def supports_partial_measurements(self) -> bool:
+        """Whether this recommender supports partial measurements."""
+        return False
+
     def recommend(
         self,
         batch_size: int,

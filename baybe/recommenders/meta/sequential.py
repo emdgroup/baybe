@@ -73,6 +73,14 @@ class TwoPhaseMetaRecommender(MetaRecommender):
     _has_switched: bool = field(init=False, default=False, alias="_has_switched")
     """Indicates if the switch has already occurred."""
 
+    @override
+    @property
+    def supports_partial_measurements(self) -> bool:
+        return (
+            self.initial_recommender.supports_partial_measurements
+            and self.recommender.supports_partial_measurements
+        )
+
     @classmethod
     def with_llm_initial_recommender(
         cls,

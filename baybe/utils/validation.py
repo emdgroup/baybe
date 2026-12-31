@@ -195,12 +195,18 @@ def validate_target_input(data: IntoDataFrame, targets: Iterable[Target]) -> Non
                 )
 
 
-def validate_objective_input(data: IntoDataFrame, objective: Objective) -> None:
+def validate_objective_input(
+    data: IntoDataFrame,
+    objective: Objective,
+    *,
+    allow_partial_measurements: bool = False,
+) -> None:
     """Validate the input dataframe for the given objective.
 
     Args:
         data: The input dataframe to be validated.
         objective: The objective to validate against.
+        allow_partial_measurements: Whether missing target values are allowed.
 
     Raises:
         IncompleteMeasurementsError: If the objective requires complete measurements
@@ -209,13 +215,17 @@ def validate_objective_input(data: IntoDataFrame, objective: Objective) -> None:
     data_nw = nw.from_native(data, eager_only=True).select(
         [t.name for t in objective.targets]
     )
-    if not objective.supports_partial_measurements and (
-        cols := [
-            name
-            for name in data_nw.columns
-            if (column := data_nw[name]).is_null().any()
-            or (column.dtype.is_float() and column.is_nan().any())
-        ]
+    if (
+        not objective.supports_partial_measurements
+        and not allow_partial_measurements
+        and (
+            cols := [
+                name
+                for name in data_nw.columns
+                if (column := data_nw[name]).is_null().any()
+                or (column.dtype.is_float() and column.is_nan().any())
+            ]
+        )
     ):
         raise IncompleteMeasurementsError(
             f"The used objective requires complete measurements of all "
@@ -382,6 +392,7 @@ def preprocess_dataframe(
     numerical_measurements_must_be_within_tolerance: bool = True,
     *,
     allow_extra: bool = True,
+    allow_partial_measurements: bool = False,
 ) -> IntoDataFrameT:
     """Preprocess an experimental dataframe by validating and normalizing its contents.
 
@@ -396,6 +407,7 @@ def preprocess_dataframe(
         numerical_measurements_must_be_within_tolerance:
             See :meth:`validate_parameter_input`.
         allow_extra: Whether to allow columns that do not correspond to parameters.
+        allow_partial_measurements: Whether missing target values are allowed.
 
     Returns:
         The preprocessed dataframe.
@@ -416,7 +428,9 @@ def preprocess_dataframe(
     if objective is not None:
         targets = objective.targets
         validate_target_input(df, targets)
-        validate_objective_input(df, objective)
+        validate_objective_input(
+            df, objective, allow_partial_measurements=allow_partial_measurements
+        )
     else:
         targets = ()
 

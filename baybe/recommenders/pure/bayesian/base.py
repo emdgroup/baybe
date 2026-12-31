@@ -78,6 +78,12 @@ class BayesianRecommender(PureRecommender, ABC):
     _botorch_acqf = field(default=None, init=False, eq=False)
     """The induced BoTorch acquisition function."""
 
+    @override
+    @property
+    def supports_partial_measurements(self) -> bool:
+        """Whether the configured surrogate supports partial measurements."""
+        return self._surrogate_model.supports_partial_measurements
+
     def _get_acquisition_function(self, objective: Objective) -> AcquisitionFunction:
         """Select the appropriate default acquisition function for the given context."""
         if self.acquisition_function is None:
@@ -176,6 +182,7 @@ class BayesianRecommender(PureRecommender, ABC):
             searchspace,
             objective,
             numerical_measurements_must_be_within_tolerance=False,
+            allow_partial_measurements=self.supports_partial_measurements,
         )
 
         if pending_experiments is not None:

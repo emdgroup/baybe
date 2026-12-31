@@ -366,6 +366,7 @@ class Campaign(SerialMixin):
                 self.searchspace,
                 self.objective,
                 numerical_measurements_must_be_within_tolerance,
+                allow_partial_measurements=self.recommender.supports_partial_measurements,
             ),
             eager_only=True,
         )
@@ -421,6 +422,7 @@ class Campaign(SerialMixin):
                 self.searchspace,
                 self.objective,
                 numerical_measurements_must_be_within_tolerance,
+                allow_partial_measurements=self.recommender.supports_partial_measurements,
             ),
             eager_only=True,
         )

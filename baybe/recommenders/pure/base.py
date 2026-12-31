@@ -128,6 +128,7 @@ class PureRecommender(ABC, RecommenderProtocol, SerialMixin):
                 searchspace,
                 objective,
                 numerical_measurements_must_be_within_tolerance=False,
+                allow_partial_measurements=self.supports_partial_measurements,
             )
 
         if pending_experiments is not None:

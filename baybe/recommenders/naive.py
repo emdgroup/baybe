@@ -55,6 +55,14 @@ class NaiveHybridSpaceRecommender(PureRecommender):
     :class:`baybe.recommenders.pure.bayesian.botorch.core.BotorchRecommender`"""
 
     @override
+    @property
+    def supports_partial_measurements(self) -> bool:
+        return (
+            self.disc_recommender.supports_partial_measurements
+            and self.cont_recommender.supports_partial_measurements
+        )
+
+    @override
     def recommend(
         self,
         batch_size: int,
