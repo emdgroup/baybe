@@ -390,6 +390,88 @@ class Campaign(SerialMixin):
 
     # <<<<<<<<<< Deprecation
 
+    def update_measurement_values(
+        self, data: IntoDataFrame, /, *, batch_index: int | None = None
+    ) -> None:
+        """Update measurement values for configurations in existing batches.
+
+        Parameter configurations must identify exactly one measurement each. Supplied
+        values, including missing values, overwrite existing values. For repeated
+        measurements within a batch, use :meth:`replace_batch`.
+
+        Args:
+            data: Parameter configurations and their updated measurement values.
+            batch_index: The index of the batch to update. If omitted, search all
+                batches for each configuration.
+
+        Raises:
+            ValueError: If the input is empty or a configuration has no or multiple
+                matches.
+            KeyError: If parameter columns are missing.
+            IndexError: If the batch index is out of range.
+        """
+        names = list(self.searchspace.parameter_names)
+        update = nw.from_native(data, eager_only=True).to_pandas().set_index(names)
+        if update.empty:
+            raise ValueError("The update must contain measurement values.")
+        if not update.index.is_unique:
+            raise ValueError("Input parameter configurations must be unique.")
+
+        indices = (
+            range(self.n_batches)
+            if batch_index is None
+            else (range(self.n_batches)[batch_index],)
+        )
+        batches = {
+            i: nw.from_native(self.drop_batch(i, dry_run=True), eager_only=True)
+            for i in indices
+        }
+        indexed = {
+            i: batch.to_pandas().set_index(names) for i, batch in batches.items()
+        }
+        selected: dict[int, list[Any]] = {}
+        for configuration in update.index:
+            matches = []
+            for i, batch in indexed.items():
+                matches.extend([i] * (batch.index == configuration).sum())
+            if not matches:
+                raise ValueError(
+                    f"Configuration {configuration!r} has no matching measurement."
+                )
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Configuration {configuration!r} matches multiple measurements "
+                    f"in batches {sorted(set(matches))}. Specify batch_index, or use "
+                    "replace_batch for repeated measurements within a batch."
+                )
+            selected.setdefault(matches[0], []).append(configuration)
+
+        updated_batches = {}
+        for index, configurations in selected.items():
+            batch_nw, batch = batches[index], indexed[index]
+            batch.loc[configurations, update.columns] = update.loc[configurations]
+            updated = _df_with_backend(
+                nw.from_native(batch.reset_index()), batch_nw.implementation
+            )
+            updated = nw.from_native(
+                preprocess_dataframe(
+                    updated.to_native(),
+                    self.searchspace,
+                    self.objective,
+                    allow_partial_measurements=(
+                        self.recommender.supports_partial_measurements
+                    ),
+                ),
+                eager_only=True,
+            )
+            updated_batches[index] = nw.maybe_reset_index(updated).clone()
+
+        self._measurements = [
+            updated_batches.get(index, batch)
+            for index, batch in enumerate(self._measurements)
+        ]
+        self.clear_cache()
+
     def replace_batch(
         self,
         df: IntoDataFrameT,
